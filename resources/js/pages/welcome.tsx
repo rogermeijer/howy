@@ -54,9 +54,8 @@ import openOffice from '../../images/welcome/open-office.jpg';
 
 const questions = [
     'Which discount did we give that customer?',
-    "Where's the signed contract?",
-    'Why do we do it this way?',
-    "Who knows the supplier's contact person?",
+    'What are the details of the project schedule?',
+    'Who knows our contact person at the supplier?',
 ];
 
 const blueprintTopics = [
@@ -71,7 +70,7 @@ const blueprintCards: { tag: string; title: string; meta: string }[] = [
     {
         tag: 'Agreement',
         title: 'Annual price agreement and delivery terms',
-        meta: 'Verified · updated today',
+        meta: 'Verified by Peter · updated today',
     },
     {
         tag: 'Decision',
@@ -90,22 +89,14 @@ const blueprintCards: { tag: string; title: string; meta: string }[] = [
     },
 ];
 
-const steps: { label: string; title: string; desc: string }[] = [
-    {
-        label: 'Step 1 · 10 minutes',
-        title: 'Install in 10 minutes.',
-        desc: 'Connect Howy to your company tools and introduce Howy to your team. Done.',
-    },
-    {
-        label: 'Step 2 · one click',
-        title: 'Your team keeps working as always.',
-        desc: 'When something is worth keeping (an agreement, a decision, a customer detail), sharing it with Howy takes one click.',
-    },
+const steps: { label: string; title: string }[] = [
+    { label: 'Step 1 · 10 minutes', title: 'Install in 10 minutes.' },
+    { label: 'Step 2 · one click', title: 'Your team just keeps working.' },
     {
         label: 'Step 3 · every day',
-        title: 'Your blueprint grows by itself.',
-        desc: 'Howy organizes and checks every piece of knowledge, and puts it where the right people can find it.',
+        title: 'Your company knowledge grows by itself.',
     },
+    { label: 'Step 4 · always', title: 'Ask Howy anything.' },
 ];
 
 const photos: { src: string; alt: string; position: string }[] = [
@@ -149,8 +140,8 @@ const securityPoints: { icon: LucideIcon; title: string; desc: string }[] = [
     },
     {
         icon: Home,
-        title: 'Yours, always.',
-        desc: 'The knowledge belongs to your company. Not to us, and not to any one employee.',
+        title: 'Always yours, and in the EU.',
+        desc: 'The knowledge belongs to your company. Not to us, and not to any one employee. European cloud and AI. Your knowledge is never used to train models.',
     },
 ];
 
@@ -171,8 +162,12 @@ const plans: {
     {
         name: 'Basic',
         price: '€4.99',
-        desc: 'For small companies starting to safeguard their knowledge.',
-        features: ['Email capture', 'Company blueprint', 'Onboarding'],
+        desc: 'For small companies that want to safeguard their knowledge.',
+        features: [
+            'Knowledge capture',
+            'Central company knowledge',
+            'Onboarding',
+        ],
     },
     {
         name: 'Business',
@@ -210,19 +205,23 @@ const faqs: { q: string; a: string }[] = [
     },
     {
         q: 'How long does it take to get started?',
-        a: 'About 10 minutes. Install, invite your team, and your blueprint starts growing the same day.',
+        a: 'About 10 minutes. Install, invite your team, and Howy starts learning the same day.',
     },
     {
         q: 'What happens when someone leaves?',
         a: 'Their knowledge stays where it belongs: in your company. Their successor can pick up where they left off.',
     },
     {
-        q: 'We already have SharePoint, a wiki or Copilot. Why Howy?',
-        a: 'Those tools store or search documents, and only work if someone keeps them up to date. Howy builds and maintains your knowledge as your team works, so it is always current, verified and organized.',
+        q: 'We already have SharePoint, a wiki or an AI chatbot. Why Howy?',
+        a: 'SharePoint and wikis only work if someone keeps them up to date, and that rarely happens. Chatbots and AI agents answer from whatever files they find, current or not, and rarely show where an answer comes from. Howy builds verified company knowledge while your team works: every answer shows its source, and every change is confirmed by the person who knows.',
+    },
+    {
+        q: 'How do I know an answer from Howy is right?',
+        a: 'Every answer shows where it comes from: who shared it, when it changed and who verified it. When something changes, Howy first checks with the person who knows. People stay in control; AI helps.',
     },
     {
         q: 'Who owns the data?',
-        a: 'You do. All knowledge in Howy belongs to your company, is stored securely and handled 100% in line with GDPR.',
+        a: 'You do. All knowledge in Howy belongs to your company, is stored securely in the EU and handled 100% in line with GDPR.',
     },
 ];
 
@@ -315,15 +314,7 @@ function Stat({
     );
 }
 
-function Step({
-    label,
-    title,
-    desc,
-}: {
-    label: string;
-    title: string;
-    desc: string;
-}) {
+function Step({ label, title }: { label: string; title: string }) {
     return (
         <li className="flex flex-col gap-3.5 border-t-2 border-cc-ink pt-6">
             <span className="text-sm font-bold text-cc-accent-deep">
@@ -332,7 +323,6 @@ function Step({
             <h3 className="m-0 text-2xl leading-[1.25] font-bold tracking-[-0.025em]">
                 {title}
             </h3>
-            <p className="m-0 text-cc-muted">{desc}</p>
         </li>
     );
 }
@@ -462,7 +452,11 @@ export default function Welcome() {
 
     return (
         <>
-            <Head title={t('Your company blueprint')} />
+            <Head
+                title={t(
+                    'Everything your company knows. Always at hand. Always up to date.',
+                )}
+            />
 
             <div className="min-h-screen overflow-x-clip bg-white text-base leading-[1.65] text-cc-ink antialiased">
                 {/* Nav — sticky: once the page scrolls it tightens and lifts.
@@ -560,90 +554,103 @@ export default function Welcome() {
                     id="top"
                     className={cn(
                         container,
-                        'flex scroll-mt-32 flex-wrap items-center gap-[clamp(40px,6vw,80px)] pt-14 pb-[clamp(72px,9vw,128px)] sm:pt-[clamp(40px,6vw,88px)] lg:flex-nowrap lg:items-start',
+                        'flex scroll-mt-32 flex-col gap-[clamp(64px,7vw,88px)] pt-14 pb-[clamp(72px,9vw,128px)] sm:pt-[clamp(40px,6vw,88px)]',
                     )}
                 >
-                    {/* The first heading line runs on over the image column,
+                    <div className="flex flex-wrap items-center gap-[clamp(40px,6vw,80px)] lg:flex-nowrap lg:items-start">
+                        {/* The first heading line runs on over the image column,
                         above the photo, which starts lower (lg:mt-28). */}
-                    <div className="relative z-10 flex min-w-0 flex-[1_1_500px] flex-col gap-7">
-                        <div className="relative">
-                            <Burst className="absolute -top-10 -left-2 size-9 sm:-top-[34px] sm:-left-10 sm:size-12" />
-                            {/* Only the first line may run on over the photo
+                        <div className="relative z-10 flex min-w-0 flex-[1_1_500px] flex-col gap-7">
+                            <div className="relative">
+                                <Burst className="absolute -top-10 -left-2 size-9 sm:-top-[34px] sm:-left-10 sm:size-12" />
+                                {/* Only the first line may run on over the photo
                                 column (it sits above the photo); the rest wraps
                                 inside the text column, so it never covers it. */}
-                            <h1 className="m-0 text-[clamp(46px,6.2vw,80px)] leading-none font-extrabold tracking-[-0.045em]">
-                                <span className="lg:whitespace-nowrap">
-                                    {t('Your people move on.')}
-                                </span>
-                                <br />
-                                {withMark(
-                                    t('The knowledge :mark'),
-                                    <Marker>{t('stays.')}</Marker>,
+                                <h1 className="m-0 text-[clamp(46px,6.2vw,80px)] leading-none font-extrabold tracking-[-0.045em]">
+                                    <span className="lg:whitespace-nowrap">
+                                        {t("Your team's knowledge")}
+                                    </span>
+                                    <br />
+                                    {withMark(
+                                        t('is your :mark'),
+                                        <Marker>
+                                            {t('business capital.')}
+                                        </Marker>,
+                                    )}
+                                </h1>
+                            </div>
+                            <p className="m-0 max-w-[540px] text-xl leading-[1.6] text-cc-muted">
+                                {t(
+                                    'Your team builds and shares knowledge all day long. Howy turns that expertise and those insights into an up-to-date source of knowledge. Always up to date, easy to access, a new asset for your company.',
                                 )}
-                            </h1>
+                            </p>
+                            <div className="flex flex-wrap gap-3">
+                                <PillLink href={register()} arrow>
+                                    {t('Start your free build-up phase')}
+                                </PillLink>
+                            </div>
                         </div>
-                        <p className="m-0 max-w-[540px] text-xl leading-[1.6] text-cc-muted">
-                            {t(
-                                'Howy turns what your team knows into knowledge your company owns: always up to date, always at hand, never walking out the door.',
-                            )}
-                        </p>
-                        <div className="flex flex-wrap gap-3">
-                            <PillLink href={register()} arrow>
-                                {t('Start your free build-up phase')}
-                            </PillLink>
+
+                        <div className="relative w-full min-w-0 lg:mt-28 lg:w-[44%] lg:max-w-[540px] lg:shrink-0">
+                            <img
+                                src={heroTeam}
+                                alt={t(
+                                    'Three colleagues working together on laptops in a bright office',
+                                )}
+                                fetchPriority="high"
+                                className="block aspect-square w-full rounded-[32px] object-cover object-[42%_50%]"
+                            />
+                            <div
+                                aria-hidden="true"
+                                className="absolute top-[14%] left-[18px] flex max-w-[calc(100%-2rem)] -rotate-5 flex-col items-start"
+                            >
+                                <HandNote
+                                    boxed
+                                    className="text-[22px] sm:text-[26px]"
+                                >
+                                    {t('company knowledge, kept forever')}
+                                </HandNote>
+                                <CurvedArrow className="ml-[18px]" />
+                            </div>
+                            <div className="absolute -bottom-8 left-4 flex max-w-[300px] items-center gap-3.5 rounded-[20px] bg-white px-[18px] py-4 shadow-[0_12px_40px_color-mix(in_oklab,var(--color-cc-ink)_12%,transparent)] sm:-left-6 lg:top-[72%] lg:bottom-auto lg:-left-16">
+                                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-cc-accent">
+                                    <Check
+                                        aria-hidden="true"
+                                        className="size-5 text-cc-ink"
+                                        strokeWidth={2.2}
+                                    />
+                                </span>
+                                <span className="flex flex-col leading-[1.35]">
+                                    <span className="text-[15px] font-bold">
+                                        {t('Saved to your company knowledge')}
+                                    </span>
+                                    <span className="text-[13px] text-cc-muted">
+                                        {t(
+                                            'Customer agreement · shared by Sales',
+                                        )}
+                                    </span>
+                                </span>
+                            </div>
                         </div>
-                        <ul className="m-0 mt-9 flex list-none flex-col gap-3 p-0 font-semibold">
-                            <CheckItem tone="lime">
-                                {t('Up and running in 10 minutes')}
-                            </CheckItem>
-                            <CheckItem tone="lime">
-                                {t('No new tools to learn')}
-                            </CheckItem>
-                            <CheckItem tone="lime">
-                                {t('100% GDPR-compliant')}
-                            </CheckItem>
-                        </ul>
                     </div>
 
-                    <div className="relative w-full min-w-0 lg:mt-28 lg:-mb-28 lg:w-[44%] lg:max-w-[540px] lg:shrink-0">
-                        <img
-                            src={heroTeam}
-                            alt={t(
-                                'Three colleagues working together on laptops in a bright office',
-                            )}
-                            fetchPriority="high"
-                            className="block aspect-square w-full rounded-[32px] object-cover object-[42%_50%]"
-                        />
-                        <div
-                            aria-hidden="true"
-                            className="absolute top-[14%] left-[18px] flex max-w-[calc(100%-2rem)] -rotate-5 flex-col items-start"
-                        >
-                            <HandNote
-                                boxed
-                                className="text-[22px] sm:text-[26px]"
-                            >
-                                {t('company knowledge, kept forever')}
-                            </HandNote>
-                            <CurvedArrow className="ml-[18px]" />
-                        </div>
-                        <div className="absolute -bottom-8 left-4 flex max-w-[300px] items-center gap-3.5 rounded-[20px] bg-white px-[18px] py-4 shadow-[0_12px_40px_color-mix(in_oklab,var(--color-cc-ink)_12%,transparent)] sm:-left-6 lg:top-[72%] lg:bottom-auto lg:-left-16">
-                            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-cc-accent">
-                                <Check
-                                    aria-hidden="true"
-                                    className="size-5 text-cc-ink"
-                                    strokeWidth={2.2}
-                                />
-                            </span>
-                            <span className="flex flex-col leading-[1.35]">
-                                <span className="text-[15px] font-bold">
-                                    {t('Saved to your blueprint')}
-                                </span>
-                                <span className="text-[13px] text-cc-muted">
-                                    {t('Customer agreement · shared by Sales')}
-                                </span>
-                            </span>
-                        </div>
-                    </div>
+                    {/* The promises run in one row under both columns:
+                        stacked on phones, two by two from sm, a row from xl
+                        (below that the Dutch row would leave one behind). */}
+                    <ul className="m-0 grid list-none grid-cols-1 gap-x-10 gap-y-3 border-t border-cc-border p-0 pt-7 font-semibold sm:grid-cols-2 xl:flex xl:flex-wrap xl:justify-between xl:gap-x-8">
+                        <CheckItem tone="lime">
+                            {t('Up and running in 10 minutes')}
+                        </CheckItem>
+                        <CheckItem tone="lime">
+                            {t('No AI watching over your shoulder')}
+                        </CheckItem>
+                        <CheckItem tone="lime">
+                            {t('100% GDPR-compliant, stored in the EU')}
+                        </CheckItem>
+                        <CheckItem tone="lime">
+                            {t('No new tools to learn')}
+                        </CheckItem>
+                    </ul>
                 </section>
 
                 {/* 2. Recognition */}
@@ -660,13 +667,13 @@ export default function Welcome() {
                                 <SectionHeading>
                                     {withMark(
                                         t('You know :mark'),
-                                        <Marker color="yellow" shape="wave">
+                                        <Marker shape="wave">
                                             {t('the moment.')}
                                         </Marker>,
                                     )}
                                 </SectionHeading>
                                 <p className="m-0 text-xl leading-[1.6]">
-                                    {t('A key employee hands in their notice.')}
+                                    {t('An employee hands in their notice.')}
                                     <br />
                                     {t(
                                         "Four weeks later, they're gone. And then the questions start.",
@@ -674,7 +681,7 @@ export default function Welcome() {
                                 </p>
                                 <p className="m-0 max-w-[480px] text-xl leading-[1.6]">
                                     {t(
-                                        "Nobody knows. Because the answers were never the company's. They lived in one person's head and one person's inbox, and they left with them.",
+                                        "Nobody knows for sure. Because the answers were never the company's. They lived in one person's head and mailbox, and they're gone.",
                                     )}
                                 </p>
                             </div>
@@ -699,11 +706,10 @@ export default function Welcome() {
                                     {withMark(
                                         t('The answer :mark'),
                                         <Marker
-                                            color="yellow"
                                             shape="wave"
                                             className="font-semibold text-cc-ink"
                                         >
-                                            {t('left with them.')}
+                                            {t('walked out the door.')}
                                         </Marker>,
                                     )}
                                 </li>
@@ -712,22 +718,22 @@ export default function Welcome() {
 
                         <div className="grid grid-cols-1 rounded-[32px] bg-white p-2 lg:grid-cols-3">
                             <Stat
-                                value={<Circled>{t('Almost half')}</Circled>}
+                                value={<Circled>{t('42%')}</Circled>}
                                 label={t(
-                                    'of what a company knows is known by just one person.',
+                                    'of company knowledge sits with one person, in that one role.',
                                 )}
                             />
                             <Stat
-                                value={t('300,000')}
+                                value={t('305,000')}
                                 label={t(
-                                    'people in the Netherlands change jobs every quarter.',
+                                    'people in the Netherlands change employers every quarter.',
                                 )}
                                 className="border-t border-cc-border lg:border-t-0 lg:border-l"
                             />
                             <Stat
-                                value={t('Every exit')}
+                                value={t('1 in 4')}
                                 label={t(
-                                    'hits harder the smaller your company is.',
+                                    'employees at small companies leave every year.',
                                 )}
                                 className="border-t border-cc-border lg:border-t-0 lg:border-l"
                             />
@@ -738,9 +744,9 @@ export default function Welcome() {
                             <br />
                             <span className="text-cc-muted">
                                 {withMark(
-                                    t('Losing what they know :mark'),
+                                    t('Their knowledge leaving :mark'),
                                     <Squiggle className="text-cc-ink">
-                                        {t("shouldn't be.")}
+                                        {t("doesn't have to be.")}
                                     </Squiggle>,
                                 )}
                             </span>
@@ -754,13 +760,25 @@ export default function Welcome() {
                 >
                     <div className="flex flex-wrap items-end gap-x-20 gap-y-6">
                         <SectionHeading className="min-w-0 flex-[1_1_460px]">
-                            {t('Meet Howy: your company blueprint.')}
-                        </SectionHeading>
-                        <p className="m-0 min-w-0 flex-[1_1_420px] text-lg text-cc-muted">
-                            {t(
-                                "One central place where your company's knowledge lives: customer agreements, decisions, projects, processes, who does what. Not in people's heads. Not scattered across inboxes and folders. In your company.",
+                            {t("Your company's knowledge. In one place.")}
+                            <br />
+                            {withMark(
+                                t('Always at hand. :mark'),
+                                <Marker>{t('Always up to date.')}</Marker>,
                             )}
-                        </p>
+                        </SectionHeading>
+                        <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-4 text-lg text-cc-muted">
+                            <p className="m-0">
+                                {t(
+                                    "A SharePoint or wiki is outdated the moment it's written. A chatbot or AI agent answers from whatever files it finds, current or not.",
+                                )}
+                            </p>
+                            <p className="m-0">
+                                {t(
+                                    "Howy works differently: the knowledge grows every day with your team's work, and every change is verified by the person who knows. No documents to write. No systems to maintain. Just verified knowledge, always up to date.",
+                                )}
+                            </p>
+                        </div>
                     </div>
 
                     {/* Product panel */}
@@ -768,7 +786,7 @@ export default function Welcome() {
                         <div className="grid grid-cols-1 overflow-hidden rounded-[20px] border border-cc-border bg-white md:grid-cols-[200px_minmax(0,1fr)]">
                             <div className="flex flex-wrap gap-0.5 border-b border-cc-border px-[18px] py-6 text-sm font-medium md:flex-col md:flex-nowrap md:border-r md:border-b-0">
                                 <div className="mx-2.5 mb-3.5 w-full text-[17px] font-extrabold tracking-[-0.03em] md:w-auto">
-                                    {t('Your blueprint')}
+                                    {t('Company knowledge')}
                                 </div>
                                 {blueprintTopics.map((topic, index) => (
                                     <div
@@ -791,7 +809,7 @@ export default function Welcome() {
                                         className="size-4 shrink-0"
                                         strokeWidth={2}
                                     />
-                                    {t('Ask anything your company knows')}
+                                    {t('Ask Howy anything about your work')}
                                 </div>
                                 <div className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-3">
                                     {blueprintCards.map(
@@ -822,20 +840,6 @@ export default function Welcome() {
                                 </div>
                             </div>
                         </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-20 gap-y-6">
-                        <p className="m-0 min-w-0 flex-[1_1_460px] text-lg text-cc-muted">
-                            {t(
-                                "Unlike a wiki or a SharePoint that's outdated the day after it's written, Howy grows every day as your team works. No documents to write. No systems to maintain. It simply stays up to date, because your work keeps it up to date.",
-                            )}
-                        </p>
-                        <p className="m-0 min-w-0 flex-[1_1_420px] text-[clamp(22px,2.4vw,28px)] leading-[1.3] font-bold tracking-[-0.03em]">
-                            {withMark(
-                                t('Howy turns team knowledge into :mark'),
-                                <Marker>{t('company value.')}</Marker>,
-                            )}
-                        </p>
                     </div>
                 </section>
 
@@ -871,12 +875,11 @@ export default function Welcome() {
                             </p>
                         </div>
                         <ol className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(260px,100%),1fr))] gap-10 p-0">
-                            {steps.map(({ label, title, desc }) => (
+                            {steps.map(({ label, title }) => (
                                 <Step
                                     key={label}
                                     label={t(label)}
                                     title={t(title)}
-                                    desc={t(desc)}
                                 />
                             ))}
                         </ol>
@@ -889,7 +892,7 @@ export default function Welcome() {
                             <p className="m-0">
                                 <strong>{t('Want a head start?')}</strong>{' '}
                                 {t(
-                                    'Import knowledge from the past months on day one, and your blueprint is useful from the very first week.',
+                                    'Import existing knowledge on day one, and Howy is useful from the very first week.',
                                 )}
                             </p>
                         </div>
@@ -956,12 +959,10 @@ export default function Welcome() {
                             icon={Search}
                             title={withMark(
                                 t('Answers in :mark not hours.'),
-                                <Marker color="yellow" shape="wave">
-                                    {t('seconds,')}
-                                </Marker>,
+                                <Marker shape="wave">{t('seconds,')}</Marker>,
                             )}
                             desc={t(
-                                "Teams lose up to a quarter of their week searching for information. With Howy, it's one place, always current.",
+                                "Teams lose up to a quarter of their week searching. In a company of 50 people, that's about 12 people searching full-time. Howy costs about 0.5% of that.",
                             )}
                         />
                         <Benefit
@@ -996,11 +997,17 @@ export default function Welcome() {
                     <div className="mx-auto flex max-w-[1400px] flex-col gap-14 rounded-[32px] bg-cc-dark px-[clamp(24px,6vw,80px)] py-[clamp(40px,7vw,96px)] text-white">
                         <div className="flex flex-wrap items-end gap-x-20 gap-y-6">
                             <SectionHeading className="min-w-0 flex-[1_1_460px]">
-                                {t('Your knowledge.')}
+                                {/* Two lines, as in the design: the first
+                                    stays whole from sm up. */}
+                                <span className="sm:whitespace-nowrap">
+                                    {t('Your knowledge.')} {t('Your rules.')}
+                                </span>
                                 <br />
-                                {t('Your rules.')}{' '}
-                                <Squiggle color="lime">
-                                    {t('Fully protected.')}
+                                <Squiggle
+                                    color="lime"
+                                    className="whitespace-nowrap"
+                                >
+                                    {t('Well protected.')}
                                 </Squiggle>
                             </SectionHeading>
                             <p className="m-0 min-w-0 flex-[1_1_360px] text-lg text-cc-dark-text">
@@ -1053,9 +1060,9 @@ export default function Welcome() {
                         <div className="flex min-w-0 flex-[1_1_440px] flex-col gap-5">
                             <SectionHeading>
                                 {withMark(
-                                    t('Made for businesses of :mark'),
-                                    <Marker color="yellow" shape="wave">
-                                        {t('5 to 250 people.')}
+                                    t('Made for businesses with :mark'),
+                                    <Marker shape="wave">
+                                        {t('5 to 500 people.')}
                                     </Marker>,
                                 )}
                             </SectionHeading>
@@ -1087,14 +1094,14 @@ export default function Welcome() {
                             </h3>
                             <p className="m-0 text-[17px] text-cc-muted">
                                 {t(
-                                    "Howy comes with a simple rollout for your employees, so everyone knows why and how to use it. Contributors earn points and recognition, and Howy shows who helps build the company's knowledge most. Good news for their next performance review.",
+                                    'Howy comes with a simple rollout: a kick-off, a 15-minute team session and a welcome challenge to become a Howy Hero. Contributors earn credits for the Howy Shop, get a thank-you when colleagues find their knowledge valuable, and see their contribution in their annual review. Only positive, never to judge.',
                                 )}
                             </p>
                         </div>
                         <div className="relative min-w-0 flex-[1_1_400px]">
                             <blockquote className="m-0 rounded-[32px] bg-cc-accent px-9 py-8 text-[clamp(22px,2.4vw,28px)] leading-[1.3] font-bold tracking-[-0.03em]">
                                 {t(
-                                    '"You\'re one of our top contributors to company knowledge."',
+                                    '"Your knowledge saved colleagues about 103 hours this year."',
                                 )}
                             </blockquote>
                             <Sparkle className="absolute -top-[26px] -right-2 sm:-right-3.5" />
@@ -1103,7 +1110,7 @@ export default function Welcome() {
                                 className="mt-4 ml-7 block -rotate-3 sm:absolute sm:-bottom-10 sm:left-7 sm:m-0"
                             >
                                 <HandNote>
-                                    ↑ {t('your next performance review')}
+                                    ↑ {t('your next annual review')}
                                 </HandNote>
                             </span>
                         </div>
@@ -1169,7 +1176,7 @@ export default function Welcome() {
                                         {t('Your first 4 months are on us.')}
                                     </strong>{' '}
                                     {t(
-                                        'Every company blueprint needs a build-up phase, so with a 12-month contract the first 4 months are free. We can also import past email, so your blueprint is useful from week one.',
+                                        'Company knowledge takes time to build, so with a 12-month contract the first 4 months are free. We can also import existing knowledge, so Howy is useful from week one.',
                                     )}
                                 </p>
                             </div>
@@ -1200,10 +1207,8 @@ export default function Welcome() {
                     <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
                         <SectionHeading className="text-[clamp(36px,4.4vw,52px)]">
                             {withMark(
-                                t('Questions, :mark'),
-                                <Marker color="yellow" shape="wave">
-                                    {t('answered.')}
-                                </Marker>,
+                                t('Your questions, :mark'),
+                                <Marker shape="wave">{t('answered.')}</Marker>,
                             )}
                         </SectionHeading>
                         <p className="m-0 text-cc-muted">
@@ -1255,7 +1260,7 @@ export default function Welcome() {
                             </h2>
                             <p className="m-0 max-w-[560px] text-[19px]">
                                 {t(
-                                    'Start building your company blueprint today. Up and running in 10 minutes, free for your first 4 months.',
+                                    'Start building your company knowledge today. Live within 10 minutes, free for the first 4 months.',
                                 )}
                             </p>
                         </div>
