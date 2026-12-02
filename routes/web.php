@@ -25,6 +25,7 @@ use App\Http\Controllers\Knowledge\EntityRelationController;
 use App\Http\Controllers\Knowledge\KnowledgeController;
 use App\Http\Controllers\Knowledge\KnowledgeSearchController;
 use App\Http\Controllers\Knowledge\KnowledgeTopicController;
+use App\Http\Controllers\Knowledge\LinkRunController;
 use App\Http\Controllers\LocaleController;
 use App\Http\Controllers\MailLinks\MailLinkController;
 use App\Http\Controllers\MailLinks\RateAnswerController;
@@ -176,6 +177,11 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
             Route::delete('entities/{entity}/identifiers/{identifier}', [EntityIdentifierController::class, 'destroy'])->scopeBindings()->name('entities.identifiers.destroy');
             Route::post('entities/{entity}/relations', [EntityRelationController::class, 'store'])->name('entities.relations.store');
             Route::delete('entities/{entity}/relations/{relation}', [EntityRelationController::class, 'destroy'])->withoutScopedBindings()->name('entities.relations.destroy');
+
+            // Finding what is known already, and taking that back.
+            Route::post('entities/{entity}/find', [LinkRunController::class, 'entity'])->name('link-runs.entity');
+            Route::post('entity-types/{entityType}/find', [LinkRunController::class, 'type'])->name('link-runs.type');
+            Route::delete('link-runs/{run}', [LinkRunController::class, 'destroy'])->name('link-runs.destroy');
 
             // What something is about.
             Route::post('facts/{fact}/entities', [EntityLinkController::class, 'fact'])->name('entity-links.fact');

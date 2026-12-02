@@ -6,6 +6,7 @@ use App\Enums\AccountTopic;
 use App\Enums\EntityIdentifierKind;
 use App\Enums\EntityOrigin;
 use App\Enums\MentionAnswer;
+use App\Enums\RunKind;
 use App\Events\AccountChanged;
 use App\Jobs\Knowledge\JudgeClaims;
 use App\Models\Entity;
@@ -72,7 +73,7 @@ class EntityQuestions
 
             // What is new has nothing known of it, what stays out is not
             // compared: the rest was held against something else.
-            if ($mention->scopeId() !== $before && $mention->answer !== MentionAnswer::Outside && ($mention->scopeId() ?? 1) > 0) {
+            if ($mention->run?->kind !== RunKind::Link && $mention->scopeId() !== $before && $mention->answer !== MentionAnswer::Outside && ($mention->scopeId() ?? 1) > 0) {
                 $mention->update(['judging_at' => now()]);
                 $changed->push($mention->id);
             }
@@ -112,7 +113,7 @@ class EntityQuestions
 
             if ($entity !== null) {
                 foreach ($targets as $target) {
-                    $this->link($entity, $target, $origin, $by);
+                    $this->link($entity, $target, $origin, $by, $mention->run);
                 }
 
                 $this->linkMail($entity, $mention, $origin, $by);
@@ -128,20 +129,6 @@ class EntityQuestions
                 'judging_at' => null,
                 'settled_at' => now(),
             ]);
-        }
-    }
-
-    /**
-     * Sure enough to say without asking, of what is published already.
-     */
-    public function settleCertain(EntityMention $mention): void
-    {
-        if (! $mention->certain || $mention->answer !== MentionAnswer::Existing || $mention->entity === null) {
-            return;
-        }
-
-        foreach ($mention->targets()->with(['statement', 'fact', 'documentVersion'])->get() as $target) {
-            $this->link($mention->entity, $target, EntityOrigin::Ai, null);
         }
     }
 
@@ -184,12 +171,19 @@ class EntityQuestions
         );
     }
 
-    private function link(Entity $entity, EntityMentionTarget $target, EntityOrigin $origin, ?User $by): void
+    private function link(Entity $entity, EntityMentionTarget $target, EntityOrigin $origin, ?User $by, ?Run $run): void
     {
         $on = $target->statement ?? $target->fact ?? $target->documentVersion;
 
-        if ($on !== null) {
-            $this->links->link($entity, $on, $origin, $by);
+        if ($on === null) {
+            return;
+        }
+
+        $link = $this->links->link($entity, $on, $origin, $by);
+
+        // Found by going through what was known: that can be taken back.
+        if ($run?->kind === RunKind::Link && $link->wasRecentlyCreated) {
+            $link->update(['run_id' => $run->id]);
         }
     }
 

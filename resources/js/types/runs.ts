@@ -9,7 +9,7 @@ import type {
 } from './interpretations';
 
 /** Mirrors App\Enums\RunKind. */
-export type RunKind = 'read' | 'answer' | 'learn';
+export type RunKind = 'read' | 'answer' | 'learn' | 'link';
 
 /** Mirrors App\Enums\RunStatus. */
 export type RunStatus =
@@ -32,6 +32,7 @@ export type RunOutcome =
     | 'published'
     | 'rejected'
     | 'replaced'
+    | 'linked'
     | 'no_action';
 
 export type RunStepView = {

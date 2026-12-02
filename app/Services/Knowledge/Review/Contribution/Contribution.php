@@ -2,6 +2,7 @@
 
 namespace App\Services\Knowledge\Review\Contribution;
 
+use App\Enums\RunKind;
 use App\Enums\RunStepType;
 use App\Models\Email;
 use App\Models\Run;
@@ -52,13 +53,21 @@ class Contribution
             ->values();
     }
 
+    /**
+     * It went through what is known already and is not sure of some of it.
+     */
+    public function waitsForNames(): bool
+    {
+        return $this->root->kind === RunKind::Link && $this->root->waitingStep(RunStepType::ConfirmEntities) !== null;
+    }
+
     public function waits(): bool
     {
-        return $this->waitingTexts()->isNotEmpty() || $this->waitingDocuments()->isNotEmpty();
+        return $this->waitingTexts()->isNotEmpty() || $this->waitingDocuments()->isNotEmpty() || $this->waitsForNames();
     }
 
     public function isEmpty(): bool
     {
-        return $this->texts->isEmpty() && $this->documents->isEmpty();
+        return $this->texts->isEmpty() && $this->documents->isEmpty() && $this->root->kind !== RunKind::Link;
     }
 }

@@ -6,6 +6,9 @@ use App\Enums\EntityIdentifierKind;
 use App\Enums\EntityOrigin;
 use App\Enums\EntityStatus;
 use App\Enums\FactStatus;
+use App\Enums\RunKind;
+use App\Enums\RunStatus;
+use App\Enums\RunStepType;
 use App\Enums\StatementVerdict;
 use App\Facades\Tenancy;
 use App\Http\Controllers\Controller;
@@ -19,6 +22,7 @@ use App\Models\EntityRelation;
 use App\Models\EntityRelationType;
 use App\Models\EntityType;
 use App\Models\KnowledgeFact;
+use App\Models\Run;
 use App\Models\Statement;
 use App\Services\Knowledge\Entities\EntityAwareness;
 use App\Services\Knowledge\Entities\EntityCatalog;
@@ -91,6 +95,7 @@ class EntityController extends Controller
             'q' => $q,
             'archived' => $archived,
             'enabled' => EntityAwareness::enabled(),
+            'find' => $type === null ? null : $this->find(fn (Builder $query) => $query->where('entity_type_id', $type->id)),
             'canManage' => $request->user()->isAdminOf(Tenancy::account()),
         ]);
     }
@@ -164,6 +169,7 @@ class EntityController extends Controller
             'facts' => $facts,
             'sharing' => $sharing->map(fn (Entity $other): array => ['id' => $other->id, 'name' => $other->name])->values(),
             'related' => $related,
+            'find' => $this->find(fn (Builder $query) => $query->where('entity_id', $entity->id)),
             'documents' => $links->whereNotNull('document_version_id')->map(fn (EntityLink $link): array => [
                 'linkId' => $link->id,
                 'id' => $link->documentVersion?->document_id,
@@ -324,6 +330,33 @@ class EntityController extends Controller
         }
 
         return $rules;
+    }
+
+    /**
+     * The last time Howy looked for what is known already, if it did.
+     *
+     * @param  callable(Builder<Run>): mixed  $on
+     * @return array<string, mixed>|null
+     */
+    private function find(callable $on): ?array
+    {
+        $run = Run::query()->current()->with('steps')->where('kind', RunKind::Link)->where($on(...))->latest('id')->first();
+
+        if ($run === null) {
+            return null;
+        }
+
+        $meta = $run->steps->firstWhere('step', RunStepType::Link)->meta ?? [];
+
+        return [
+            'runId' => $run->id,
+            'active' => $run->status->isActive(),
+            'failed' => $run->status === RunStatus::Failed,
+            'waits' => $run->waitingStep(RunStepType::ConfirmEntities) !== null,
+            'looked' => (int) ($meta['looked'] ?? 0),
+            'linked' => EntityLink::query()->where('run_id', $run->id)->count(),
+            'at' => $run->created_at?->toIso8601String(),
+        ];
     }
 
     /**

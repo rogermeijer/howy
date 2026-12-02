@@ -288,6 +288,8 @@ export type ContributionQuestion = {
     statements: number;
     facts: number;
     documents: string[];
+    /** What it stands in, of what is known already. */
+    samples: string[];
 };
 
 /** Everything of a contribution that contradicts one known fact. */
@@ -416,6 +418,8 @@ export type Contribution = {
         summary: string | null;
         text: string | null;
     } | null;
+    /** Found in what is known already. */
+    find: boolean;
     upload: { by: string | null; at: string | null } | null;
     brought: ContributionItem[];
     questions: ContributionQuestion[];
@@ -468,6 +472,10 @@ export type ContributionRow = {
     open: number;
     processing: number;
     requests: number;
+    /** Found in what is known already, not brought by a mail or upload. */
+    find: boolean;
+    /** Names in it, placed or not. */
+    questions: number;
 };
 
 export type TopicFact = {

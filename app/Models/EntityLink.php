@@ -24,6 +24,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $knowledge_topic_id
  * @property EntityOrigin $origin
  * @property float|null $confidence
+ * @property int|null $run_id the run that found it, to take it back
  * @property int|null $created_by_user_id
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -35,7 +36,7 @@ use Illuminate\Support\Carbon;
  * @property-read Email|null $email
  * @property-read KnowledgeTopic|null $topic
  */
-#[Fillable(['entity_id', 'statement_id', 'knowledge_fact_id', 'document_version_id', 'email_id', 'knowledge_topic_id', 'origin', 'confidence', 'created_by_user_id'])]
+#[Fillable(['entity_id', 'statement_id', 'knowledge_fact_id', 'document_version_id', 'email_id', 'knowledge_topic_id', 'origin', 'confidence', 'run_id', 'created_by_user_id'])]
 class EntityLink extends Model
 {
     use BelongsToAccount;

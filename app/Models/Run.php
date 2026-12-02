@@ -42,6 +42,8 @@ use Illuminate\Support\Carbon;
  * @property int|null $triggered_by_user_id
  * @property int|null $email_id
  * @property int|null $document_version_id
+ * @property int|null $entity_id what it looks for knowledge about
+ * @property int|null $entity_type_id or a whole kind
  * @property string|null $title
  * @property RunStatus $status
  * @property RunOutcome|null $outcome
@@ -68,7 +70,7 @@ use Illuminate\Support\Carbon;
  * @property-read Collection<int, OutboundMail> $outboundMails
  */
 #[Fillable([
-    'parent_id', 'root_id', 'kind', 'trigger', 'triggered_by_user_id', 'email_id', 'document_version_id', 'title',
+    'parent_id', 'root_id', 'kind', 'trigger', 'triggered_by_user_id', 'email_id', 'document_version_id', 'entity_id', 'entity_type_id', 'title',
     'status', 'outcome', 'error', 'previous_run_id', 'superseded_at', 'started_at', 'worked_at', 'finished_at',
 ])]
 class Run extends Model

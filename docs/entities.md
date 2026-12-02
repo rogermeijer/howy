@@ -3,23 +3,23 @@
 Knowledge can be about a client, a project or any other kind of thing an account defines. In code that is an
 **entity**; in the app the word is never used, people see the names of their own kinds.
 
-What is built: the store, the settings, curation and linking by hand, and what a link means for search, conflicts and
-answers. Recognition in mail and documents comes later: until then nothing is linked unless a person does it, and a
-question by mail is never asked _about_ something.
+Howy recognises them in mail and documents and fills in what it thinks on the check page; people curate and link by
+hand too. What a link means for search, conflicts and answers is below.
 
 ## Data
 
 Every table has `account_id` and its model uses `BelongsToAccount`.
 
-| Table                                       | Holds                                                                                                                                           |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `entity_types`                              | the kinds: name, what it is, how to spot it, whether it is recognised (`is_enabled`) and whether the AI may propose new ones (`ai_may_propose`) |
-| `entities`                                  | name, `normalized_name`, description, `status` (active, archived), `origin`; `summary` and `embedding` are for later steps                      |
-| `entity_identifiers`                        | what it is recognised by: `name`, `alias`, `email_domain`, `email_address`, `code`. The `name` row follows the entity's own name                |
-| `entity_external_refs`                      | `provider` + `external_id` (+ `url`) in another system, such as a CRM. Read-only in the app; nothing is synced yet                              |
-| `entity_relation_types`, `entity_relations` | how kinds relate, named from both sides (`inverse_name` null: the same both ways), and whether the relation shares knowledge                    |
-| `entity_links`                              | what is about an entity: exactly one of a statement, fact, document version, email or folder, by a real foreign key (check constraint on it)    |
-| `accounts.entity_awareness`                 | on or off                                                                                                                                       |
+| Table                                       | Holds                                                                                                                                                             |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entity_types`                              | the kinds: name, what it is, how to spot it, whether it is recognised (`is_enabled`) and whether the AI may propose new ones (`ai_may_propose`)                   |
+| `entities`                                  | name, `normalized_name`, description, `status` (active, archived), `origin`; `summary` and `embedding` are for later steps                                        |
+| `entity_identifiers`                        | what it is recognised by: `name`, `alias`, `email_domain`, `email_address`, `code`. The `name` row follows the entity's own name                                  |
+| `entity_external_refs`                      | `provider` + `external_id` (+ `url`) in another system, such as a CRM. Read-only in the app; nothing is synced yet                                                |
+| `entity_relation_types`, `entity_relations` | how kinds relate, named from both sides (`inverse_name` null: the same both ways), and whether the relation shares knowledge                                      |
+| `entity_links`                              | what is about an entity: exactly one of a statement, fact, document version, email or folder, by a real foreign key (check constraint on it)                      |
+| `entity_mentions`, `entity_mention_targets` | a name in a mail or document, what Howy makes of it, what a person said, and which waiting statement, fact or version is about it; later the memory of the answer |
+| `accounts.entity_awareness`                 | on or off                                                                                                                                                         |
 
 - **What has no link is about the whole organisation.**
 - **Never `attach()` on a pivot:** it skips `BelongsToAccount`, so there is no `account_id`. Always
@@ -60,6 +60,39 @@ Every table has `account_id` and its model uses `BelongsToAccount`.
   entity's own fact before the rule, and asked in general says what goes for whom.
 - **The profile** is written from what is about the whole organisation, and names the kinds it keeps track of.
 
+## Recognition
+
+Nothing exists and nothing is linked before it is approved. Until then a waiting claim is about a **mention**:
+`entity_mentions.answer` and `entity_id` are what counts now (the person's `resolution`, else Howy's `suggestion`), and
+`EntityScope` counts them in; a mention that is new or that nobody could place is told apart as a negative id. Live
+facts never wait for a mention.
+
+1. **Candidates** (`EntityCandidates`): domain, address and code (compared here, never sent), the thread, names and other
+   names (n-grams; up to three letters only as written in capitals), abbreviations, what is known (the linked facts most
+   like the text) and spelling (embedding, `EmbedEntities`). At most `candidates_per_type` of each kind.
+2. **The model** gets the kinds, the candidates with a few facts, and earlier answers (`EntityPrompt`): mail in
+   `EmailClassifier(entities: true)`, a document and its facts in `EntityLinker` (step `entity_link`, with what was
+   written along as the best evidence of a tie). Switched off, prompt and schema are as they always were.
+3. **`MentionReading`** holds the answer to what is known: only ids it was offered, no new one of a closed kind or by a
+   known name, and certain only where something says who it is. An abbreviation is always a guess.
+4. **The check page** asks each name once for the whole contribution (`ContributionQuestions`, `QuestionCard`): certain,
+   a guess, new, another organisation (what is it to us?), or without a suggestion, and then someone has to choose. An
+   organisation that does not belong has what is about it left out. `knowledge.contributions.answer`.
+5. **`EntityQuestions`**: an answer counts at once, goes for the rest of the thread and judges again what depends on it
+   (`JudgeClaims`; it cannot be approved meanwhile). Approving creates what is new, makes the links and remembers the
+   answer; the name itself only when that was asked.
+
+A published document that is processed again gets only what is certain. Reading a mail again looks again at its waiting
+documents (`RecogniseInDocument`), without processing them. `DocumentFit` is told what a document is about that we have
+to do with: that is a tie, so it belongs.
+
+**Overviews** (`EntitySummaryWriter`, step `entity_summary`) are written from live facts, documents and relations, and
+rewritten when one of them changes (`EntityLinks::changed()`).
+
+**Finding what is known already** is a run (`RunKind::Link`, `LinkKnowledge`, `ExistingKnowledge`), for one or a whole
+kind: identifiers link by themselves, a name goes to `EntityMatchJudge` and is linked from `backfill_min_confidence`,
+asked on the run's own check page from `backfill_ask_confidence`. Its links carry `run_id` and can be taken back.
+
 ## Code
 
 In `App\Services\Knowledge\Entities`:
@@ -93,4 +126,5 @@ Everyone in the account reads, its administrators change.
 A snapshot (`knowledge:export-seed`) takes entities and their links along, not those of mail.
 
 Tests: `EntityAwarenessSettingsTest`, `EntityCurationTest`, `EntityKnowledgeTest`, `EntityIsolationTest`,
+`MailEntityRecognitionTest`, `DocumentEntityLinkingTest`, `EntitySummaryTest`, `ExistingKnowledgeTest`,
 `KnowledgeSnapshotTest`.

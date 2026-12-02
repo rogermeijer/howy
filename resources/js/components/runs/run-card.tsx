@@ -1,6 +1,7 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import {
     BookPlus,
+    Link2,
     ChevronDown,
     MailOpen,
     MessageCircleQuestion,
@@ -31,6 +32,7 @@ const icons: Record<RunKind, typeof MailOpen> = {
     read: MailOpen,
     answer: MessageCircleQuestion,
     learn: BookPlus,
+    link: Link2,
 };
 
 export function RunIcon({

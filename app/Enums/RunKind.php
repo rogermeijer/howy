@@ -16,12 +16,16 @@ enum RunKind: string
     /** Adds to the knowledge base: statements, or a document. */
     case Learn = 'learn';
 
+    /** Finds what is known already about a client, a project and so on. */
+    case Link = 'link';
+
     public function label(): string
     {
         return match ($this) {
             self::Read => __('Reading'),
             self::Answer => __('Answering'),
             self::Learn => __('Learning'),
+            self::Link => __('Finding existing knowledge'),
         };
     }
 }

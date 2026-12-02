@@ -2,6 +2,7 @@
 
 namespace App\Services\Knowledge\Entities;
 
+use App\Enums\FactStatus;
 use App\Models\EntityLink;
 use App\Models\EntityMentionTarget;
 use App\Models\KnowledgeFact;
@@ -39,7 +40,10 @@ class EntityScope
             ->mapWithKeys(fn (EntityLink $link): array => [$link->entity_id => $link->entity->name])
             ->all();
 
-        foreach ($claim->mentionTargets as $target) {
+        // What counts already is not about what is only being asked.
+        $waits = $claim instanceof Statement || $claim->status === FactStatus::Proposed;
+
+        foreach ($waits ? $claim->mentionTargets : [] as $target) {
             /** @var EntityMentionTarget $target */
             $id = $target->mention->scopeId();
 

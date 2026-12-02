@@ -117,7 +117,7 @@ class KnowledgeSnapshot
             'entity_relations' => $this->rows(EntityRelation::query()->orderBy('id')->get()),
             // Mail is not part of it, so neither is what mail is about.
             'entity_links' => array_map(
-                fn (array $row): array => array_diff_key($row, ['created_by_user_id' => true]),
+                fn (array $row): array => array_diff_key($row, ['created_by_user_id' => true, 'run_id' => true]),
                 $this->rows(EntityLink::query()->whereNull('email_id')->whereNull('statement_id')->orderBy('id')->get()),
             ),
         ];

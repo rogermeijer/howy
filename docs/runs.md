@@ -23,6 +23,10 @@ version it is) and `document_sources` (one document, several mails).
 | `answer` | answers a question from the knowledge base                                      | `Answer`                                            |
 | `learn`  | adds statements (has an `email_id`) or a document (has a `document_version_id`) | `Statement` rows, or the version's content          |
 
+A `link` run finds what is known already about a client, a project or a whole kind (`runs.entity_id`,
+`runs.entity_type_id`; see [`entities.md`](entities.md)). It belongs to no mail or document, may wait for someone in a
+`confirm_entities` step, and is started anew instead of run again.
+
 `AnswerQuestion` and `LearnStatements` (`app/Services/Knowledge/Actions`) know nothing of mail: the jobs
 `AnswerFromMail` and `LearnFromMail` bring the question or statements and get the result to whoever is due it.
 

@@ -8,6 +8,18 @@ export type EntityChip = {
     type: string;
 };
 
+/** The last time Howy looked for what is known already about it. */
+export type EntityFind = {
+    runId: number;
+    active: boolean;
+    failed: boolean;
+    /** Someone has to say whether some of it is. */
+    waits: boolean;
+    looked: number;
+    linked: number;
+    at: string | null;
+};
+
 /** One in the picker. */
 export type EntityOption = {
     id: number;

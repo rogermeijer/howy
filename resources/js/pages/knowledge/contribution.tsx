@@ -155,15 +155,23 @@ export default function ContributionPage({ contribution, canManage }: Props) {
 
                 {contribution.waits && contribution.questions.length > 0 && (
                     <Part
-                        title={t('What is this about?')}
+                        title={
+                            contribution.find
+                                ? t('Is this also about it?')
+                                : t('What is this about?')
+                        }
                         caption={
-                            counts.openQuestions > 0
+                            contribution.find
                                 ? t(
-                                      'This decides what contradicts what, and who finds it later. Where Howy has no idea, choose.',
+                                      'This is in the knowledge base already. It changes only when you approve.',
                                   )
-                                : t(
-                                      'This decides what contradicts what, and who finds it later.',
-                                  )
+                                : counts.openQuestions > 0
+                                  ? t(
+                                        'This decides what contradicts what, and who finds it later. Where Howy has no idea, choose.',
+                                    )
+                                  : t(
+                                        'This decides what contradicts what, and who finds it later.',
+                                    )
                         }
                     >
                         {contribution.questions.map((question) => (
@@ -232,7 +240,7 @@ export default function ContributionPage({ contribution, canManage }: Props) {
                     </Part>
                 )}
 
-                {contribution.waits && (
+                {contribution.waits && !contribution.find && (
                     <Part
                         title={t('What holds?')}
                         caption={
@@ -266,7 +274,7 @@ export default function ContributionPage({ contribution, canManage }: Props) {
                     </Part>
                 )}
 
-                {contribution.waits && (
+                {contribution.waits && !contribution.find && (
                     <Part
                         title={t('What is added?')}
                         caption={t(
@@ -539,13 +547,15 @@ function Intro({
                     <h1 className="cc-title break-words">{title}</h1>
                     <div className="cc-body text-cc-subtle">
                         {[
-                            mail
-                                ? t('Email from :name', {
-                                      name: mail.from ?? t('unknown'),
-                                  })
-                                : t('Uploaded by :name', {
-                                      name: upload?.by ?? t('unknown'),
-                                  }),
+                            contribution.find
+                                ? t('Found in what is known already')
+                                : mail
+                                  ? t('Email from :name', {
+                                        name: mail.from ?? t('unknown'),
+                                    })
+                                  : t('Uploaded by :name', {
+                                        name: upload?.by ?? t('unknown'),
+                                    }),
                             at &&
                                 formatDate(at, {
                                     dateStyle: 'medium',

@@ -133,6 +133,15 @@ export function QuestionCard({
                     {question.reason && <WithHowy text={question.reason} />}
                 </p>
             )}
+            {question.samples.length > 1 && (
+                <ul className="flex list-disc flex-col gap-1 pl-5 text-[14px] leading-[1.55]">
+                    {question.samples.map((sample) => (
+                        <li key={sample}>
+                            <Marked text={sample} mark={mention} />
+                        </li>
+                    ))}
+                </ul>
+            )}
             {question.judging && (
                 <p
                     role="status"

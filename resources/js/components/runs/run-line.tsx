@@ -145,7 +145,13 @@ function lineOf(run: DetailedRun, siblings: DetailedRun[], t: Translate): Line {
             ? readLine(run, siblings, t)
             : run.kind === 'answer'
               ? answerLine(run, t)
-              : learnLine(run, t);
+              : run.kind === 'link'
+                ? ({
+                      lead: run.kindLabel,
+                      text: run.title ?? '',
+                      tone: 'quiet',
+                  } satisfies Line)
+                : learnLine(run, t);
 
     // Waiting for a document or a person further down the tree is theirs to say.
     if (run.status === 'queued' || isUnderway(run)) {

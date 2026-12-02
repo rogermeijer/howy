@@ -84,6 +84,11 @@ function Row({ row }: { row: ContributionRow }) {
             : row.statements > 1
               ? t(':count facts from the email', { count: row.statements })
               : null,
+        row.questions === 1
+            ? t('1 name to place')
+            : row.questions > 1
+              ? t(':count names to place', { count: row.questions })
+              : null,
         ...row.documents.map((document) =>
             document.replaces === null
                 ? document.title
@@ -139,10 +144,12 @@ function Row({ row }: { row: ContributionRow }) {
                     </span>
                     <span className="cc-caption">
                         {[
-                            row.from ??
-                                t('Uploaded by :name', {
-                                    name: row.uploadedBy ?? t('unknown'),
-                                }),
+                            row.find
+                                ? t('Found in what is known already')
+                                : (row.from ??
+                                  t('Uploaded by :name', {
+                                      name: row.uploadedBy ?? t('unknown'),
+                                  })),
                             row.at &&
                                 formatDate(row.at, {
                                     dateStyle: 'medium',

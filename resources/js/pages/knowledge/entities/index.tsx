@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Pager } from '@/components/admin/pager';
 import { WithHowy } from '@/components/brand/howy-name';
+import { FindPanel } from '@/components/knowledge/entities/find-panel';
 import { PageHeader } from '@/components/cc/page-header';
 import { EntityFormDialog } from '@/components/knowledge/entities/entity-dialogs';
 import { Button } from '@/components/ui/button';
@@ -13,7 +14,8 @@ import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
 import { knowledge } from '@/routes';
 import entityRoutes from '@/routes/knowledge/entities';
-import type { EntityListItem, Paginated } from '@/types';
+import linkRunRoutes from '@/routes/knowledge/link-runs';
+import type { EntityFind, EntityListItem, Paginated } from '@/types';
 
 type Props = {
     types: { id: number; name: string; count: number }[];
@@ -22,6 +24,7 @@ type Props = {
     q: string;
     archived: boolean;
     enabled: boolean;
+    find: EntityFind | null;
     canManage: boolean;
 };
 
@@ -36,6 +39,7 @@ export default function Entities({
     q,
     archived,
     enabled,
+    find,
     canManage,
 }: Props) {
     const t = useTranslations();
@@ -166,6 +170,15 @@ export default function Entities({
                             : t('Show the archive')}
                     </Button>
                 </form>
+
+                {canManage && type && type.count > 0 && !archived && (
+                    <FindPanel
+                        find={find}
+                        startUrl={linkRunRoutes.type.url(type.id)}
+                        name={type.name}
+                        only={['find', 'entities']}
+                    />
+                )}
 
                 {entities.data.length === 0 ? (
                     <div className="cc-panel flex flex-col items-start gap-3 px-6 py-8">

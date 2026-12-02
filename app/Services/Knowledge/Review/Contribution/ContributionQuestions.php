@@ -39,7 +39,9 @@ class ContributionQuestions
                 ->whereHas('targets', fn (Builder $targets) => $targets
                     ->whereIn('statement_id', $statements)
                     ->orWhereIn('document_version_id', $versions)
-                    ->orWhereIn('knowledge_fact_id', KnowledgeFact::query()->whereIn('document_version_id', $versions)->select('id'))))
+                    ->orWhereIn('knowledge_fact_id', KnowledgeFact::query()->whereIn('document_version_id', $versions)->select('id')))
+                // Asked while going through what is known already.
+                ->when($contribution->waitsForNames(), fn (Builder $query) => $query->orWhere(fn (Builder $query) => $query->where('run_id', $contribution->root->id)->whereHas('targets'))))
             ->orderBy('id')
             ->get();
 

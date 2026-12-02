@@ -8,6 +8,7 @@ use App\Enums\EntityIdentifierKind;
 use App\Enums\FactStatus;
 use App\Enums\MentionAnswer;
 use App\Enums\ProcessingStatus;
+use App\Enums\RunKind;
 use App\Enums\RunStepType;
 use App\Enums\StatementVerdict;
 use App\Models\DocumentSection;
@@ -61,7 +62,8 @@ class ContributionPresenter
                 'summary' => $reading?->summary,
                 'text' => trim((string) ($email->content_text ?? $email->body_text ?? $email->snippet)) ?: null,
             ],
-            'upload' => $email !== null ? null : [
+            'find' => $contribution->root->kind === RunKind::Link,
+            'upload' => $email !== null || $contribution->root->kind === RunKind::Link ? null : [
                 'by' => $first?->documentVersion?->uploadedBy?->name,
                 'at' => $contribution->root->created_at?->toIso8601String(),
             ],
@@ -148,6 +150,8 @@ class ContributionPresenter
             'open' => $this->openConflicts($claims) + $claims->questions->open($claims->claims)->count(),
             'processing' => $contribution->texts->concat($contribution->documents)->filter(fn (Run $run): bool => $run->status->isActive() && $run->worked_at === null)->count(),
             'requests' => count($this->requests($contribution)),
+            'find' => $contribution->root->kind === RunKind::Link,
+            'questions' => $claims->questions->questions->count(),
         ];
     }
 
@@ -197,8 +201,25 @@ class ContributionPresenter
                 'statements' => $targets->pluck('statement_id')->filter()->unique()->count(),
                 'facts' => $targets->pluck('knowledge_fact_id')->filter()->unique()->count() - $this->proposedByText($targets, $contribution),
                 'documents' => array_values($contribution->waitingDocuments()->filter(fn (Run $run): bool => $documents->contains($run->document_version_id))->map(fn (Run $run): string => (string) $run->documentVersion?->document->title)->all()),
+                // Found in what is known already: what it stands in.
+                'samples' => $contribution->waitsForNames() ? $this->samples($targets) : [],
             ];
         })->all());
+    }
+
+    /**
+     * @param  Collection<int, EntityMentionTarget>  $targets
+     * @return list<string>
+     */
+    private function samples(Collection $targets): array
+    {
+        $facts = KnowledgeFact::query()->whereKey($targets->pluck('knowledge_fact_id')->filter())->orderBy('id')->limit(8)->get();
+        $versions = DocumentVersion::query()->with('document')->whereKey($targets->pluck('document_version_id')->filter())->limit(4)->get();
+
+        return [
+            ...$facts->map(fn (KnowledgeFact $fact): string => $fact->statement)->all(),
+            ...$versions->map(fn (DocumentVersion $version): string => $version->document->title)->all(),
+        ];
     }
 
     /**
@@ -579,8 +600,10 @@ class ContributionPresenter
     {
         $items = [];
 
-        foreach ($contribution->texts->concat($contribution->documents) as $run) {
-            $step = $run->steps->first(fn (RunStep $step): bool => in_array($step->step, [RunStepType::ConfirmStatements, RunStepType::ConfirmPublish], true) && $step->resolved_at !== null);
+        $own = $contribution->root->kind === RunKind::Link ? collect([$contribution->root->loadMissing('steps.resolvedBy')]) : collect();
+
+        foreach ($contribution->texts->concat($contribution->documents)->concat($own) as $run) {
+            $step = $run->steps->first(fn (RunStep $step): bool => in_array($step->step, [RunStepType::ConfirmStatements, RunStepType::ConfirmPublish, RunStepType::ConfirmEntities], true) && $step->resolved_at !== null);
 
             if ($step === null) {
                 continue;

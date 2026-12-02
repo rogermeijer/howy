@@ -26,6 +26,7 @@ tab).
 | embed               | `EmbedChunks`                                        | `text-embedding-3-large` @ 1024 dims; then swaps this version in (`is_current`) → **searchable**                                                                                                            | skipped, searchable by full text          |
 | enrich              | `EnrichDocumentVersion` (+ `CollectEnrichmentBatch`) | carries over unchanged sections; summary + facts per section via the Batch API (or sync)                                                                                                                    | skipped → ready                           |
 | topics, embed_facts | `FinishEnrichment`                                   | document summary, folder tree / filing, fact embeddings → **ready**; queues `RefreshTopicSummaries`                                                                                                         | —                                         |
+| entities            | `FinishEnrichment`                                   | what the document and each fact are about (`DocumentEntities`), when the account keeps track of that; before anything is compared                                                                           | skipped                                   |
 | reconcile           | `FinishEnrichment`                                   | waiting for approval: each new fact against other documents and mail (`FactReconciler`)                                                                                                                     | —                                         |
 | fit                 | `FinishEnrichment`                                   | waiting for approval: the document as a whole against what the knowledge base is about (`DocumentFit`) → **review**                                                                                         | —                                         |
 
@@ -238,7 +239,9 @@ no batch support).
 
 What leaves the application: document text (and, for scanned pages, those pages), images shared as documents,
 attachment file names, what the knowledge base is about, earlier mails of a mail's thread as context, and the senders' names and dates of those and of
-quoted history (addresses masked), and the names of the clients or projects a claim, a question or a source is about, and the account's own kinds — never account or
+quoted history (addresses masked), and, while it keeps track of clients and projects, the kinds with what the account wrote of them, the names, other names and
+descriptions of the ones a text may be about with a few of their facts, what people said before of a name, and the mail's date
+— never their mail domains, addresses or codes, account or
 user names, ids or addresses. `OPENAI_STORE=false` is the default.
 
 | Setting                                                  | Default                                            |

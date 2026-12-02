@@ -90,6 +90,7 @@ return [
             'document_fit' => env('KNOWLEDGE_MODEL_DOCUMENT_FIT', 'gpt-6-luna'),
             // What a document and its facts are about.
             'entity_link' => env('KNOWLEDGE_MODEL_ENTITY_LINK', 'gpt-6-luna'),
+            'entity_backfill' => env('KNOWLEDGE_MODEL_ENTITY_BACKFILL', 'gpt-6-luna'),
             'entity_summary' => env('KNOWLEDGE_MODEL_ENTITY_SUMMARY', 'gpt-6-luna'),
             // What was written in another language, into the knowledge base's.
             'translate' => env('KNOWLEDGE_MODEL_TRANSLATE', 'gpt-6-luna'),
@@ -206,6 +207,11 @@ return [
         // The overview of one: how many facts, and how long to wait for more changes.
         'summary_max_facts' => 60,
         'summary_delay_seconds' => 20,
+        // Finding what is known already: names per call, from where a match is
+        // linked, and from where someone is asked.
+        'backfill_group_size' => 40,
+        'backfill_min_confidence' => 0.7,
+        'backfill_ask_confidence' => 0.3,
         // Facts of a document per call that says what they are about.
         'link_group_size' => 60,
         // What a source mail tells of what its document is.

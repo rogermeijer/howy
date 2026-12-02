@@ -208,9 +208,11 @@ class KnowledgeFact extends Model
     protected function inScope(Builder $query, array $entityIds): void
     {
         $mentioned = fn (Builder $mention) => $mention->whereNull('answer')->orWhereIn('answer', [MentionAnswer::Existing, MentionAnswer::New]);
+        // What counts already is not about what is only being asked.
+        $waits = fn (Builder $query) => $query->where('knowledge_facts.status', FactStatus::Proposed);
 
         if ($entityIds === []) {
-            $query->whereDoesntHave('entityLinks')->whereDoesntHave('mentionTargets.mention', $mentioned);
+            $query->whereDoesntHave('entityLinks')->whereNot(fn (Builder $query) => $query->where($waits)->whereHas('mentionTargets.mention', $mentioned));
 
             return;
         }
@@ -219,8 +221,9 @@ class KnowledgeFact extends Model
 
         $query->where(fn (Builder $query) => $query
             ->whereHas('entityLinks', fn (Builder $links) => $links->whereIn('entity_id', $entityIds))
-            ->orWhereHas('mentionTargets.mention', fn (Builder $mention) => $mention->whereIn('entity_id', $entityIds))
-            ->when($mentions !== [], fn (Builder $query) => $query->orWhereHas('mentionTargets', fn (Builder $targets) => $targets->whereIn('entity_mention_id', $mentions))));
+            ->orWhere(fn (Builder $query) => $query->where($waits)->where(fn (Builder $query) => $query
+                ->whereHas('mentionTargets.mention', fn (Builder $mention) => $mention->whereIn('entity_id', $entityIds))
+                ->when($mentions !== [], fn (Builder $query) => $query->orWhereHas('mentionTargets', fn (Builder $targets) => $targets->whereIn('entity_mention_id', $mentions))))));
     }
 
     /**

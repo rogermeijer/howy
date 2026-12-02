@@ -22,6 +22,9 @@ enum RunTrigger: string
     /** The app itself: what a version was held against has changed. */
     case System = 'system';
 
+    /** An administrator, on the page of a client, a project or a kind. */
+    case Entity = 'entity';
+
     public function label(): string
     {
         return match ($this) {
@@ -31,6 +34,7 @@ enum RunTrigger: string
             self::Thread => __('Email thread'),
             self::Manual => __('Run again'),
             self::System => __('Automatic'),
+            self::Entity => __('Started by hand'),
         };
     }
 }

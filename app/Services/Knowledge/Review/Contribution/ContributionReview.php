@@ -2,7 +2,10 @@
 
 namespace App\Services\Knowledge\Review\Contribution;
 
+use App\Enums\ConfirmationResolution;
 use App\Enums\FactStatus;
+use App\Enums\RunOutcome;
+use App\Enums\RunStepType;
 use App\Jobs\Knowledge\RefreshEntitySummaries;
 use App\Jobs\Knowledge\RefreshKnowledgeProfile;
 use App\Models\DocumentSection;
@@ -19,6 +22,7 @@ use App\Services\Knowledge\Facts\FactSources;
 use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Knowledge\Review\DocumentReview;
 use App\Services\Mail\Interpretation\StatementReview;
+use App\Services\Runs\RunLedger;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -38,6 +42,7 @@ class ContributionReview
         private readonly FactSources $sources,
         private readonly FactWriter $facts,
         private readonly EntityQuestions $questions,
+        private readonly RunLedger $ledger,
     ) {}
 
     /**
@@ -103,6 +108,10 @@ class ContributionReview
             $written = [...$written, ...$this->decideText($contribution, $claims, $reviewer)];
             $this->settleRepeats($contribution, $claims, $reviewer);
 
+            if ($contribution->waitsForNames()) {
+                $this->ledger->resolve($contribution->root, RunStepType::ConfirmEntities, ConfirmationResolution::Approved, $reviewer, RunOutcome::Linked);
+            }
+
             return $added;
         });
 
@@ -139,7 +148,7 @@ class ContributionReview
             $counts = $group->contains(fn (EntityMention $mention): bool => $going->contains($mention->id)
                 || $mention->targets->contains(fn (EntityMentionTarget $target): bool => $versions->contains($target->document_version_id)));
 
-            if ($counts) {
+            if ($counts || $contribution->waitsForNames()) {
                 $this->questions->settle($group, $reviewer);
             }
         }
@@ -182,7 +191,7 @@ class ContributionReview
     public function reject(Run $root, User $reviewer, array $seen): void
     {
         DB::transaction(function () use ($root, $reviewer, $seen): void {
-            [$contribution] = $this->open($root, $seen);
+            [$contribution, $claims] = $this->open($root, $seen);
 
             foreach ($contribution->waitingDocuments() as $run) {
                 if ($run->documentVersion !== null) {
@@ -198,6 +207,12 @@ class ContributionReview
 
             foreach ($pending as $statement) {
                 $this->statements->reject($statement, $reviewer);
+            }
+
+            if ($contribution->waitsForNames()) {
+                // Not about any of it: what is known stays as it was.
+                EntityMentionTarget::query()->whereIn('entity_mention_id', $claims->questions->mentions()->pluck('id'))->delete();
+                $this->ledger->resolve($contribution->root, RunStepType::ConfirmEntities, ConfirmationResolution::Rejected, $reviewer);
             }
         });
     }

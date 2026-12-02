@@ -10,6 +10,7 @@ import {
     MergeDialog,
     RelationDialog,
 } from '@/components/knowledge/entities/entity-dialogs';
+import { FindPanel } from '@/components/knowledge/entities/find-panel';
 import { FactSources } from '@/components/knowledge/fact-sources';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,10 +29,12 @@ import knowledgeRoutes from '@/routes/knowledge';
 import documentRoutes from '@/routes/knowledge/documents';
 import entityRoutes from '@/routes/knowledge/entities';
 import entityLinkRoutes from '@/routes/knowledge/entity-links';
+import linkRunRoutes from '@/routes/knowledge/link-runs';
 import topicRoutes from '@/routes/knowledge/topics';
 import type {
     EntityDetail,
     EntityFact,
+    EntityFind,
     EntityIdentifier,
     EntityRelation,
     EntityRelationOption,
@@ -55,6 +58,7 @@ type Props = {
     sharing: { id: number; name: string }[];
     /** Facts about those are on the page too. */
     related: boolean;
+    find: EntityFind | null;
     documents: { linkId: number; id: number; title: string }[];
     threads: {
         linkId: number;
@@ -80,6 +84,7 @@ export default function EntityPage({
     facts,
     sharing,
     related,
+    find,
     documents,
     threads,
     folders,
@@ -190,6 +195,15 @@ export default function EntityPage({
                 />
 
                 <AskForm entity={entity} />
+
+                {canManage && !entity.archived && (
+                    <FindPanel
+                        find={find}
+                        startUrl={linkRunRoutes.entity.url(entity.id)}
+                        name={entity.name}
+                        only={['find', 'facts', 'documents', 'threads']}
+                    />
+                )}
 
                 <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
                     <div className="flex min-w-0 flex-col gap-5">
