@@ -437,7 +437,7 @@ function Tag({ question }: { question: ContributionQuestion }) {
           : question.certain
             ? [t('Certain'), 'bg-cc-raised text-cc-muted']
             : question.suggestion === 'new'
-              ? [t('New'), 'bg-cc-knowledge-bg text-cc-knowledge-fg']
+              ? [t('New to us'), 'bg-cc-knowledge-bg text-cc-knowledge-fg']
               : [t('Guess of Howy'), 'bg-cc-action-bg text-cc-action-fg'];
 
     return (
