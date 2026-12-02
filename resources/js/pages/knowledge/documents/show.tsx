@@ -8,11 +8,7 @@ import { isProcessing } from '@/components/knowledge/labels';
 import { SectionTree, changeLabels } from '@/components/knowledge/section-tree';
 import { RunCard } from '@/components/runs/run-card';
 import { StatusPipeline } from '@/components/knowledge/status-pipeline';
-import {
-    ReviewDecision,
-    ReviewTab,
-    useReviewChoices,
-} from '@/components/knowledge/version-review';
+import { MisfitNotice } from '@/components/knowledge/misfit-notice';
 import { Button } from '@/components/ui/button';
 import {
     Select,
@@ -30,6 +26,7 @@ import {
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
 import { knowledge } from '@/routes';
+import contributionRoutes from '@/routes/knowledge/contributions';
 import documentRoutes from '@/routes/knowledge/documents';
 import topicRoutes from '@/routes/knowledge/topics';
 import type {
@@ -39,7 +36,7 @@ import type {
     SectionDetail,
     SectionNode,
     VersionOption,
-    VersionReview,
+    Misfit,
 } from '@/types';
 
 type Props = {
@@ -50,11 +47,16 @@ type Props = {
     section: SectionDetail | null;
     /** Every time the version was processed, newest first. */
     runs: RunView[];
-    review: VersionReview | null;
+    /** It waits for approval, with everything that came along with it. */
+    waiting: {
+        runId: number;
+        subject: string | null;
+        misfit: Misfit | null;
+    } | null;
     canManage: boolean;
 };
 
-type Tab = 'review' | 'structure' | 'processing';
+type Tab = 'structure' | 'processing';
 
 const factStatusStyles = {
     core: 'bg-cc-knowledge-bg text-cc-knowledge-fg',
@@ -94,20 +96,12 @@ export default function DocumentInspector({
     sections,
     section,
     runs,
-    review,
+    waiting,
     canManage,
 }: Props) {
     const t = useTranslations();
     const formatDate = useFormatDate();
-    // A version waiting for approval opens on what there is to decide.
-    const [chosenTab, setTab] = useState<Tab>(review ? 'review' : 'structure');
-    const tab: Tab =
-        chosenTab === 'review' && !review ? 'structure' : chosenTab;
-    const choices = useReviewChoices(
-        review,
-        document.id,
-        review ? (version?.id ?? null) : null,
-    );
+    const [tab, setTab] = useState<Tab>('structure');
 
     const current = versions.find((item) => item.id === version?.id);
     const processing = isProcessing(current?.status);
@@ -121,7 +115,7 @@ export default function DocumentInspector({
                 'sections',
                 'section',
                 'runs',
-                'review',
+                'waiting',
             ],
         },
         { autoStart: false },
@@ -256,35 +250,39 @@ export default function DocumentInspector({
                     }
                 />
 
-                {review && current && (
-                    <ReviewDecision
-                        documentId={document.id}
-                        versionId={current.id}
-                        versionNumber={current.number}
-                        review={review}
-                        choices={choices}
-                        canManage={canManage}
-                    />
+                {waiting && (
+                    <section className="flex flex-col gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-2xl bg-cc-pending-bg px-5 py-4">
+                            <p className="min-w-0 flex-[1_1_320px] text-[14px] leading-[1.55] text-cc-pending-fg">
+                                <strong className="font-bold">
+                                    {t('Waits for approval')}
+                                </strong>
+                                {waiting.subject &&
+                                    `, ${t('together with the email “:subject”.', { subject: waiting.subject })}`}
+                            </p>
+                            <Button className="h-11" asChild>
+                                <Link
+                                    href={contributionRoutes.show(
+                                        waiting.runId,
+                                    )}
+                                >
+                                    {canManage ? t('Check') : t('Look at it')}
+                                </Link>
+                            </Button>
+                        </div>
+                        {waiting.misfit && (
+                            <MisfitNotice
+                                misfit={waiting.misfit}
+                                conflicts={0}
+                            />
+                        )}
+                    </section>
                 )}
 
                 <div className="flex flex-wrap items-end justify-between gap-3 border-b border-cc-border">
                     <div className="flex flex-wrap gap-1.5" role="tablist">
                         {(
                             [
-                                ...(review
-                                    ? [
-                                          [
-                                              'review',
-                                              t('Review'),
-                                              t(':count to look at', {
-                                                  count:
-                                                      review.conflicts.length +
-                                                      review.newFacts.length +
-                                                      review.expiring.length,
-                                              }),
-                                          ] as const,
-                                      ]
-                                    : []),
                                 [
                                     'structure',
                                     t('Document'),
@@ -332,19 +330,7 @@ export default function DocumentInspector({
                     )}
                 </div>
 
-                {tab === 'review' && review ? (
-                    <ReviewTab
-                        documentId={document.id}
-                        review={review}
-                        choices={choices}
-                        canManage={canManage}
-                        fileUrl={fileUrl()}
-                        onOpenSection={(id) => {
-                            setTab('structure');
-                            visit({ section: id });
-                        }}
-                    />
-                ) : tab === 'processing' ? (
+                {tab === 'processing' ? (
                     <div className="flex flex-col gap-3">
                         {runs.length === 0 && (
                             <p className="cc-panel cc-caption px-6 py-10 text-center">

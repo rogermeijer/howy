@@ -2,7 +2,6 @@ import { Link, usePage } from '@inertiajs/react';
 import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import { WithHowy } from '@/components/brand/howy-name';
-import { StatementDecision } from '@/components/mail/statement-decision';
 import type { NodeTone, TimelinePlace } from '@/components/mail/timeline';
 import { TimelineItem, TimelineNode } from '@/components/mail/timeline';
 import { RerunButton, RunIcon } from '@/components/runs/run-card';
@@ -10,6 +9,7 @@ import { RunDetails } from '@/components/runs/run-details';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
 import activity from '@/routes/activity';
+import contributionRoutes from '@/routes/knowledge/contributions';
 import documentRoutes from '@/routes/knowledge/documents';
 import type { Auth, DetailedRun } from '@/types';
 
@@ -103,34 +103,22 @@ export function RunLine({
                                 {run.error}
                             </p>
                         )}
-                        <RunDetails
-                            details={run.details}
-                            inThread
-                            decision={
-                                canReview && run.email
-                                    ? (statement) =>
-                                          (statement.review === 'pending' ||
-                                              (statement.senderRequest !==
-                                                  null &&
-                                                  !statement.senderRequest
-                                                      .handled)) && (
-                                              <StatementDecision
-                                                  emailId={run.email!.id}
-                                                  statement={statement}
-                                              />
-                                          )
-                                    : undefined
-                            }
-                        />
+                        <RunDetails details={run.details} inThread />
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] font-semibold">
+                            {run.waitsFor && (
+                                <Link
+                                    href={contributionRoutes.show(run.id)}
+                                    className="inline-flex min-h-10 items-center underline underline-offset-4"
+                                >
+                                    {canReview ? t('Check') : t('Look at it')}
+                                </Link>
+                            )}
                             {run.document && (
                                 <Link
                                     href={documentRoutes.show(run.document.id)}
                                     className="inline-flex min-h-10 items-center underline underline-offset-4"
                                 >
-                                    {run.waitsFor && canReview
-                                        ? t('Review document')
-                                        : t('Open document')}
+                                    {t('Open document')}
                                 </Link>
                             )}
                             {auth.isAccountAdmin && (

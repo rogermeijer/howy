@@ -119,9 +119,16 @@ class ReviewContributionTest extends TestCase
         $this->actingAs($admin)
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->has('groups', 1)
-                ->has('groups.0.statements', 1)
-                ->where('groups.0.statements.0.id', $this->id(1)));
+                ->has('contributions', 1)
+                ->where('contributions.0.requests', 1));
+
+        $this->actingAs($admin)
+            ->get(route('knowledge.contributions.show', Tenancy::for($this->account, fn () => $this->email->readRun()->value('id'))))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('contribution.waits', false)
+                ->has('contribution.requests', 1)
+                ->where('contribution.requests.0.id', $this->id(1))
+                ->where('contribution.requests.0.correction', 'Het kantoor sluit om 17 uur.'));
 
         $this->assertSame(1, Tenancy::for($this->account, fn () => app(ApprovalQueue::class)->count()));
 

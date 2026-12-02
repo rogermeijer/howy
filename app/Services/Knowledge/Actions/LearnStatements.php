@@ -34,7 +34,7 @@ use Illuminate\Support\Facades\DB;
  * one proposed and nobody decided on goes, what someone did decide stays
  * decided.
  *
- * @phpstan-type Judged array{verdict: StatementVerdict, fact: KnowledgeFact|null, existing: KnowledgeFact|null, explanation: string|null}
+ * @phpstan-type Judged array{verdict: StatementVerdict, fact: KnowledgeFact|null, existing: KnowledgeFact|null, explanation: string|null, holds?: 'new'|'known'|null}
  */
 class LearnStatements
 {
@@ -187,6 +187,7 @@ class LearnStatements
                     'fact' => null,
                     'existing' => $judgement['existing'],
                     'explanation' => $judgement['explanation'],
+                    'holds' => $judgement['holds'],
                 ];
             }
         }
@@ -270,6 +271,7 @@ class LearnStatements
                 'existing_fact_id' => $judgement['existing']?->id,
                 'existing_statement' => $judgement['existing']?->statement,
                 'explanation' => filled($judgement['explanation']) ? $judgement['explanation'] : null,
+                'holds' => $judgement['holds'] ?? null,
                 // What would change the knowledge base waits for a person.
                 'review' => $judgement['verdict'] === StatementVerdict::Duplicate ? null : StatementReviewStatus::Pending,
             ]);

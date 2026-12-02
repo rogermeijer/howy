@@ -44,32 +44,33 @@ class DocumentReview
         private readonly FactSources $sources,
         private readonly RunLedger $ledger,
         private readonly DocumentRuns $runs,
+        private readonly ClaimRelease $claims,
     ) {}
 
     /**
-     * @param  list<int>  $keepExisting  new facts that contradict a known fact the
-     *                                   reviewer keeps instead: these new ones go
-     * @param  list<int>  $omit  new facts the reviewer leaves out: never added
+     * @param  list<int>  $omit  new facts the reviewer leaves out: never added, also
+     *                           those that contradict a known fact that is kept
      */
-    public function approve(DocumentVersion $version, User $reviewer, array $keepExisting = [], array $omit = []): void
+    public function approve(DocumentVersion $version, User $reviewer, array $omit = []): void
     {
-        if (! $version->awaitsApproval()) {
-            throw new InvalidArgumentException('This version is not waiting for approval.');
-        }
+        DB::transaction(function () use ($version, $reviewer, $omit): void {
+            $this->lock($version);
 
-        DB::transaction(function () use ($version, $reviewer, $keepExisting, $omit): void {
+            if (! $version->awaitsApproval()) {
+                throw new InvalidArgumentException('This version is not waiting for approval.');
+            }
+
             $document = $version->document;
 
             // What the reviewer left out does not go in.
-            KnowledgeTopicLink::query()->where('linkable_type', 'knowledge_fact')->whereIn('linkable_id', $omit)->delete();
-            KnowledgeFact::query()->where('document_version_id', $version->id)->where('status', FactStatus::Proposed)->whereKey($omit)->delete();
+            $this->leaveOut($version, $omit);
 
             $version->update(['approved_at' => now(), 'approved_by_user_id' => $reviewer->id]);
             $version->makeCurrent();
             $document->update(['current_version_id' => $version->id]);
 
             $this->enrichment->handOver($version);
-            $this->settleConflicts($version, $keepExisting);
+            $this->settleConflicts($version);
             $this->confirmKnown($version);
 
             KnowledgeFact::query()
@@ -103,6 +104,28 @@ class DocumentReview
     }
 
     /**
+     * The version as it is now, for as long as this takes: not as whoever
+     * asks loaded it, a moment or an approval ago.
+     */
+    private function lock(DocumentVersion $version): void
+    {
+        DocumentVersion::query()->whereKey($version->id)->lockForUpdate()->first();
+        $version->refresh();
+    }
+
+    /**
+     * @param  list<int>  $factIds
+     */
+    private function leaveOut(DocumentVersion $version, array $factIds): void
+    {
+        $facts = KnowledgeFact::query()->where('document_version_id', $version->id)->where('status', FactStatus::Proposed)->whereKey($factIds)->pluck('id');
+
+        $this->claims->release(array_values(array_map(intval(...), $facts->all())));
+        KnowledgeTopicLink::query()->where('linkable_type', 'knowledge_fact')->whereIn('linkable_id', $facts)->delete();
+        KnowledgeFact::query()->whereKey($facts)->delete();
+    }
+
+    /**
      * A claim the knowledge base already holds is not added again: this
      * version becomes one more source of the known fact. One that is itself
      * still waiting is not relied on and goes in as a fact of its own.
@@ -125,13 +148,17 @@ class DocumentReview
 
     public function reject(DocumentVersion $version, ?User $reviewer = null): void
     {
-        $failed = $version->currentRun?->status === RunStatus::Failed;
+        DB::transaction(function () use ($version, $reviewer): void {
+            $this->lock($version);
 
-        if ($version->isApproved() || $version->isRejected() || (! $version->awaitsApproval() && ! $failed)) {
-            throw new InvalidArgumentException('This version is not waiting for approval.');
-        }
+            $failed = $version->currentRun?->status === RunStatus::Failed;
 
-        DB::transaction(fn () => $this->strip($version, ConfirmationResolution::Rejected, $reviewer, null));
+            if ($version->isApproved() || $version->isRejected() || (! $version->awaitsApproval() && ! $failed)) {
+                throw new InvalidArgumentException('This version is not waiting for approval.');
+            }
+
+            $this->strip($version, ConfirmationResolution::Rejected, $reviewer, null);
+        });
     }
 
     /**
@@ -147,6 +174,13 @@ class DocumentReview
             ->whereIn('linkable_id', $sectionIds)
             ->pluck('topic_id')
             ->unique();
+
+        // What was only known from it, or held against it, stands on its own.
+        $this->claims->release(array_values(array_map(intval(...), KnowledgeFact::query()
+            ->where('document_version_id', $version->id)
+            ->where('status', FactStatus::Proposed)
+            ->pluck('id')
+            ->all())));
 
         // Polymorphic, so no cascade reaches these.
         KnowledgeTopicLink::query()->where('linkable_type', 'document_section')->whereIn('linkable_id', $sectionIds)->delete();
@@ -179,26 +213,20 @@ class DocumentReview
 
     /**
      * A new fact that contradicts a known one replaces it, as an approved
-     * mail statement does, unless the reviewer keeps the known one: then the
-     * new fact goes.
-     *
-     * @param  list<int>  $keepExisting
+     * mail statement does; one left out in favour of the known one is gone by
+     * now. Only a fact that still waits replaces anything: one that another
+     * approval replaced in the meantime does not hold itself.
      */
-    private function settleConflicts(DocumentVersion $version, array $keepExisting): void
+    private function settleConflicts(DocumentVersion $version): void
     {
         $conflicts = KnowledgeFact::query()
             ->where('document_version_id', $version->id)
+            ->where('status', FactStatus::Proposed)
             ->where('review_verdict', 'conflict')
             ->whereNotNull('related_fact_id')
             ->get();
 
         foreach ($conflicts as $fact) {
-            if (in_array($fact->id, $keepExisting, true)) {
-                $fact->delete();
-
-                continue;
-            }
-
             KnowledgeFact::query()
                 ->whereKey($fact->related_fact_id)
                 ->where('status', '!=', FactStatus::Expired)

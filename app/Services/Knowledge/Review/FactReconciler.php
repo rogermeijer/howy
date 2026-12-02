@@ -5,6 +5,7 @@ namespace App\Services\Knowledge\Review;
 use App\Enums\FactStatus;
 use App\Enums\Locale;
 use App\Models\DocumentVersion;
+use App\Models\Email;
 use App\Models\KnowledgeFact;
 use App\Services\Knowledge\Ai\Agents\FactConflictChecker;
 use App\Services\Knowledge\Ai\AiGateway;
@@ -24,7 +25,7 @@ use Illuminate\Database\Eloquent\Model;
  * fact already has, so the check costs no extra embedding.
  *
  * @phpstan-type Claim array{statement: string, valid_from: string|null, candidates: list<KnowledgeFact>}
- * @phpstan-type Judgement array{verdict: 'new'|'duplicate'|'conflict', existing: KnowledgeFact|null, explanation: string|null}
+ * @phpstan-type Judgement array{verdict: 'new'|'duplicate'|'conflict', existing: KnowledgeFact|null, explanation: string|null, holds: 'new'|'known'|null}
  */
 class FactReconciler
 {
@@ -44,9 +45,9 @@ class FactReconciler
         $judged = [];
 
         foreach (array_chunk($open, max(1, (int) config('knowledge.review.conflict_group_size')), true) as $group) {
-            $response = $this->ai->structured(new FactConflictChecker, $this->prompt($group, $locale), $step, $subject);
+            $response = $this->ai->structured(new FactConflictChecker, $this->prompt($group, $locale, $subject), $step, $subject);
 
-            /** @var list<array{id?: string, verdict?: string, existing_fact_id?: int|null, explanation?: string}> $verdicts */
+            /** @var list<array{id?: string, verdict?: string, existing_fact_id?: int|null, explanation?: string, holds?: string}> $verdicts */
             $verdicts = is_array($response['verdicts'] ?? null) ? $response['verdicts'] : [];
             $byId = [];
 
@@ -61,9 +62,15 @@ class FactReconciler
 
                 // A verdict that points at no fact we offered cannot be acted on.
                 $judged[$id] = match ($existing === null ? 'new' : ($verdict['verdict'] ?? 'new')) {
-                    'duplicate' => ['verdict' => 'duplicate', 'existing' => $existing, 'explanation' => null],
-                    'contradicts' => ['verdict' => 'conflict', 'existing' => $existing, 'explanation' => $explanation !== '' ? $explanation : null],
-                    default => ['verdict' => 'new', 'existing' => null, 'explanation' => null],
+                    'duplicate' => ['verdict' => 'duplicate', 'existing' => $existing, 'explanation' => null, 'holds' => null],
+                    'contradicts' => [
+                        'verdict' => 'conflict',
+                        'existing' => $existing,
+                        'explanation' => $explanation !== '' ? $explanation : null,
+                        // Unsure, or not said: a person decides.
+                        'holds' => in_array($verdict['holds'] ?? null, ['new', 'known'], true) ? $verdict['holds'] : null,
+                    ],
+                    default => ['verdict' => 'new', 'existing' => null, 'explanation' => null, 'holds' => null],
                 };
             }
         }
@@ -129,6 +136,7 @@ class FactReconciler
                 'review_verdict' => $judgement['verdict'],
                 'related_fact_id' => $judgement['existing']?->id,
                 'review_explanation' => $judgement['explanation'],
+                'review_holds' => $judgement['holds'],
             ]);
             $counts[$judgement['verdict']]++;
         }
@@ -171,19 +179,35 @@ class FactReconciler
     /**
      * @param  array<string, Claim>  $open
      */
-    private function prompt(array $open, string $locale): string
+    private function prompt(array $open, string $locale, Model $subject): string
     {
         $blocks = [];
+        $from = $this->origin($subject);
 
         foreach ($open as $id => $claim) {
             $facts = array_map(
-                fn (KnowledgeFact $fact): string => "  <fact id=\"{$fact->id}\"".($fact->valid_from ? " valid_from=\"{$fact->valid_from->toDateString()}\"" : '').">{$fact->statement}</fact>",
+                fn (KnowledgeFact $fact): string => "  <fact id=\"{$fact->id}\"".($fact->valid_from ? " valid_from=\"{$fact->valid_from->toDateString()}\"" : '').$this->origin($fact->source).">{$fact->statement}</fact>",
                 $claim['candidates'],
             );
 
-            $blocks[] = "<statement id=\"{$id}\"".($claim['valid_from'] ? " valid_from=\"{$claim['valid_from']}\"" : '').">\n  {$claim['statement']}\n".implode("\n", $facts)."\n</statement>";
+            $blocks[] = "<statement id=\"{$id}\"".($claim['valid_from'] ? " valid_from=\"{$claim['valid_from']}\"" : '').$from.">\n  {$claim['statement']}\n".implode("\n", $facts)."\n</statement>";
         }
 
         return 'Explain in: '.(Locale::tryFrom($locale)?->label() ?? $locale)."\n\n".implode("\n\n", $blocks);
+    }
+
+    /**
+     * What kind of source a claim comes from and from when, to weigh one
+     * against another: never whose mail it is, or what a document is called.
+     */
+    private function origin(?Model $source): string
+    {
+        [$kind, $date] = match (true) {
+            $source instanceof Email => ['mail', $source->received_at],
+            $source instanceof DocumentVersion => [$source->document->is_core ? 'core document' : 'document', $source->document->effective_date ?? $source->created_at],
+            default => [null, null],
+        };
+
+        return $kind === null ? '' : " source=\"{$kind}\"".($date === null ? '' : " dated=\"{$date->toDateString()}\"");
     }
 }

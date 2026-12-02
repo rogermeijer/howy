@@ -74,7 +74,7 @@ class RunAgain
 
             foreach ($run->statements as $statement) {
                 Statement::create(['run_id' => $again->id, ...$statement->only([
-                    'position', 'statement', 'content_hash', 'subject', 'valid_from', 'flag', 'from_history', 'corrects_id',
+                    'position', 'statement', 'content_hash', 'subject', 'valid_from', 'flag', 'from_history', 'corrects_id', 'choice',
                 ])]);
             }
 

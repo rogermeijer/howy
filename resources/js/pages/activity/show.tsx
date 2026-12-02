@@ -9,7 +9,7 @@ import { useAccountUpdates } from '@/hooks/use-account-updates';
 import { useTranslations } from '@/hooks/use-translations';
 import activity from '@/routes/activity';
 import emailRoutes from '@/routes/emails';
-import knowledgeRoutes from '@/routes/knowledge';
+import contributionRoutes from '@/routes/knowledge/contributions';
 import documentRoutes from '@/routes/knowledge/documents';
 import type { DetailedRun, LocalizationProps } from '@/types';
 
@@ -90,8 +90,10 @@ export default function ActivityShow({
                         <>
                             {waits && (
                                 <Button className="h-10" asChild>
-                                    <Link href={knowledgeRoutes.approvals()}>
-                                        {t('Go to approvals')}
+                                    <Link
+                                        href={contributionRoutes.show(root.id)}
+                                    >
+                                        {t('Check')}
                                     </Link>
                                 </Button>
                             )}

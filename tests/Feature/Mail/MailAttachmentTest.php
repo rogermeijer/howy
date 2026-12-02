@@ -164,10 +164,9 @@ class MailAttachmentTest extends TestCase
         $this->actingAs(User::factory()->withAccount($this->account)->create())
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('groups.0.mail.emailId', $email->id)
-                ->where('groups.0.documents.0.title', 'Verlofregeling 2027')
-                ->where('groups.0.documents.0.sources.0.emailId', $email->id)
-                ->has('groups.0.statements', 0));
+                ->where('contributions.0.runId', Tenancy::for($this->account, fn () => $email->readRun()->value('id')))
+                ->where('contributions.0.documents.0.title', 'Verlofregeling 2027')
+                ->where('contributions.0.statements', 0));
     }
 
     public function test_an_attachment_judged_not_to_be_knowledge_stays_out(): void

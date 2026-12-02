@@ -136,6 +136,7 @@ class SectionEnrichment
             ->where('document_version_id', $version->id)
             ->where('change_type', SectionChange::Changed)
             ->whereNotNull('previous_section_id')
+            ->whereNotIn('content_hash', $version->leftOutHashes())
             ->get()
             ->keyBy('id');
 
@@ -227,7 +228,8 @@ class SectionEnrichment
             );
         }
 
-        if (! $this->extractsFacts($version)) {
+        // A section left out of a published version stays out.
+        if (! $this->extractsFacts($version) || ($version->isApproved() && in_array($section->content_hash, $version->leftOutHashes(), true))) {
             return 0;
         }
 
@@ -295,7 +297,8 @@ class SectionEnrichment
     }
 
     /**
-     * This version's unchanged sections, by the section they were before.
+     * This version's unchanged sections, by the section they were before. One
+     * that is left out takes its facts along no more.
      *
      * @return array<int, DocumentSection>
      */
@@ -303,7 +306,7 @@ class SectionEnrichment
     {
         $unchanged = [];
 
-        foreach ($this->unchangedSections($version) as $section) {
+        foreach ($this->unchangedSections($version)->whereNotIn('content_hash', $version->leftOutHashes()) as $section) {
             $unchanged[(int) $section->previous_section_id] = $section;
         }
 

@@ -39,9 +39,9 @@ class ApprovalsIsolationTest extends TestCase
         $this->actingAs($admin)
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->has('groups', 1)
-                ->where('groups.0.documents.0.versionId', $mine->id)
-                ->has('groups.0.statements', 0)
+                ->has('contributions', 1)
+                ->where('contributions.0.runId', Tenancy::for($ours, fn () => $mine->currentRun()->value('id')))
+                ->where('contributions.0.statements', 0)
                 ->where('knowledge.awaitingApproval', 1));
     }
 }

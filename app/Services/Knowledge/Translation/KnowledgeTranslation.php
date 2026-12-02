@@ -294,7 +294,7 @@ class KnowledgeTranslation
             KnowledgeFact::query()
                 ->where('document_version_id', $version->id)
                 ->where('status', FactStatus::Proposed)
-                ->update(['review_verdict' => null, 'related_fact_id' => null, 'review_explanation' => null]);
+                ->update(['review_verdict' => null, 'related_fact_id' => null, 'review_explanation' => null, 'review_holds' => null, 'review_choice' => null]);
 
             $this->reconciler->reconcile($version);
         }

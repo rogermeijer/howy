@@ -28,6 +28,7 @@ import { cn } from '@/lib/utils';
 import { inbox } from '@/routes';
 import documentRoutes from '@/routes/knowledge/documents';
 import knowledgeRoutes from '@/routes/knowledge';
+import contributionRoutes from '@/routes/knowledge/contributions';
 import type { ThreadFeedback, ThreadMessage as Message } from '@/types';
 
 type Props = {
@@ -119,12 +120,15 @@ export default function EmailShow({
         }
     };
 
-    const waiting = new Set(
-        messages
-            .flatMap((message) => message.runs)
-            .filter((run) => run.waitsFor !== null)
-            .map((run) => run.id),
-    ).size;
+    const waitingRuns = messages.flatMap((message) =>
+        message.runs.filter((run) => run.waitsFor !== null),
+    );
+    const waiting = new Set(waitingRuns.map((run) => run.id)).size;
+    // Of one email: its own page. Of several: the list they are on.
+    const oneEmail =
+        messages.filter((message) =>
+            message.runs.some((run) => run.waitsFor !== null),
+        ).length === 1;
     const waitingLabel =
         waiting === 1
             ? t('1 thing waits for approval')
@@ -346,7 +350,13 @@ export default function EmailShow({
                         {waiting > 0 &&
                             (canReview ? (
                                 <Link
-                                    href={knowledgeRoutes.approvals()}
+                                    href={
+                                        oneEmail
+                                            ? contributionRoutes.show(
+                                                  waitingRuns[0].id,
+                                              )
+                                            : knowledgeRoutes.approvals()
+                                    }
                                     className="cc-tag cc-tag-pending min-h-10 px-4 text-[13px] hover:underline"
                                 >
                                     {waitingLabel}

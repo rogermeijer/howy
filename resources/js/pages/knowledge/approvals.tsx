@@ -1,36 +1,28 @@
 import { Head, Link } from '@inertiajs/react';
-import { FileText, Mail, Upload } from 'lucide-react';
+import { FileText, Mail } from 'lucide-react';
 import { WithHowy } from '@/components/brand/howy-name';
 import { PageHeader } from '@/components/cc/page-header';
-import { Tag } from '@/components/cc/tag';
-import { EmailSourceChip } from '@/components/knowledge/source-chip';
-import { SenderRequestNote } from '@/components/mail/sender-request';
-import { StatementCard } from '@/components/mail/statement-card';
-import { StatementDecision } from '@/components/mail/statement-decision';
-import { Button } from '@/components/ui/button';
-import { useFormatDate } from '@/hooks/use-format-date';
 import { useAccountUpdates } from '@/hooks/use-account-updates';
+import { useFormatDate } from '@/hooks/use-format-date';
 import { useTranslations } from '@/hooks/use-translations';
 import { knowledge } from '@/routes';
-import emailRoutes from '@/routes/emails';
-import documentRoutes from '@/routes/knowledge/documents';
-import type { ApprovalDocument, ApprovalGroup } from '@/types';
+import contributionRoutes from '@/routes/knowledge/contributions';
+import type { ContributionRow } from '@/types';
 
 type Props = {
-    groups: ApprovalGroup[];
+    contributions: ContributionRow[];
 };
 
 /**
- * Everything that waits before it reaches the knowledge base, in one place,
- * with what one mail brought together: processed documents, each judged on
- * its own page, and what mail would add or change, decided here, statement by
- * statement.
+ * What waits before it reaches the knowledge base, one row per mail or upload.
+ * Each is checked and approved on a page of its own.
  */
-export default function Approvals({ groups }: Props) {
+export default function Approvals({ contributions }: Props) {
     const t = useTranslations();
 
     // What comes to wait, or is dealt with elsewhere, shows as it happens.
-    useAccountUpdates('approvals', ['groups']);
+    useAccountUpdates('approvals', ['contributions']);
+    useAccountUpdates('runs', ['contributions']);
 
     return (
         <>
@@ -62,212 +54,121 @@ export default function Approvals({ groups }: Props) {
                     }
                 />
 
-                {groups.length === 0 && (
+                {contributions.length === 0 ? (
                     <div className="cc-panel cc-caption px-6 py-10 text-center">
                         {t('Nothing waits for your approval.')}
                     </div>
-                )}
-
-                {groups.length > 0 && (
-                    <div className="flex flex-col gap-4">
-                        {groups.map((group) =>
-                            group.mail ? (
-                                <MailCard
-                                    key={group.id}
-                                    mail={group.mail}
-                                    group={group}
-                                />
-                            ) : (
-                                <div
-                                    key={group.id}
-                                    className="cc-panel overflow-hidden"
-                                >
-                                    {group.documents.map((document) => (
-                                        <DocumentRow
-                                            key={document.versionId}
-                                            document={document}
-                                        />
-                                    ))}
-                                </div>
-                            ),
-                        )}
-                    </div>
+                ) : (
+                    <ul className="flex flex-col gap-2.5">
+                        {contributions.map((row) => (
+                            <li key={row.runId}>
+                                <Row row={row} />
+                            </li>
+                        ))}
+                    </ul>
                 )}
             </div>
         </>
     );
 }
 
-function DocumentRow({ document }: { document: ApprovalDocument }) {
+function Row({ row }: { row: ContributionRow }) {
     const t = useTranslations();
     const formatDate = useFormatDate();
-    const [first, ...others] = document.sources;
+    const Icon = row.from === null ? FileText : Mail;
+    const misfit = row.documents.find((document) => document.misfit)?.misfit;
+
+    const brought = [
+        row.statements === 1
+            ? t('1 fact from the email')
+            : row.statements > 1
+              ? t(':count facts from the email', { count: row.statements })
+              : null,
+        ...row.documents.map((document) =>
+            document.replaces === null
+                ? document.title
+                : t(':title, replaces version :version', {
+                      title: document.title ?? '',
+                      version: document.replaces,
+                  }),
+        ),
+    ].filter(Boolean);
+
+    const tags = [
+        row.open === 1
+            ? { label: t('1 to choose'), style: 'cc-tag-action' }
+            : row.open > 1
+              ? {
+                    label: t(':count to choose', { count: row.open }),
+                    style: 'cc-tag-action',
+                }
+              : null,
+        row.open === 0 && row.conflicts > 0
+            ? {
+                  label:
+                      row.conflicts === 1
+                          ? t('1 conflict')
+                          : t(':count conflicts', { count: row.conflicts }),
+                  style: 'cc-tag-noise',
+              }
+            : null,
+        misfit ? { label: misfit, style: 'cc-tag-pending' } : null,
+        row.requests > 0
+            ? {
+                  label: t('The sender asked something'),
+                  style: 'cc-tag-question',
+              }
+            : null,
+        row.processing > 0
+            ? { label: t('Something still follows'), style: 'cc-tag-question' }
+            : null,
+    ].filter((tag) => tag !== null);
 
     return (
-        <div className="grid grid-cols-[20px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-b border-cc-border px-6 py-4 last:border-b-0 lg:grid-cols-[28px_minmax(0,1fr)_minmax(0,280px)_110px_auto] lg:gap-5">
-            <FileText className="size-5 text-cc-ink" strokeWidth={1.8} />
-
-            <div className="flex min-w-0 flex-col gap-1">
-                <Link
-                    href={documentRoutes.show(document.documentId)}
-                    className="truncate text-[15px] font-semibold hover:underline"
-                >
-                    {document.title}
-                </Link>
-                <div className="cc-caption flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span>
-                        {document.replaces !== null
-                            ? t('Version :number, replaces version :replaces', {
-                                  number: document.versionNumber,
-                                  replaces: document.replaces,
-                              })
-                            : t('New document')}
+        <Link
+            href={contributionRoutes.show(row.runId)}
+            className="cc-panel flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4 transition-colors hover:border-cc-border-strong sm:px-6"
+        >
+            <span className="flex min-w-0 flex-[1_1_360px] items-start gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-cc-raised">
+                    <Icon className="size-[18px]" strokeWidth={1.8} />
+                </span>
+                <span className="flex min-w-0 flex-col gap-1">
+                    <span className="text-[16px] leading-[1.4] font-bold break-words">
+                        {row.title || t('(no subject)')}
                     </span>
-                    {document.hint && (
-                        <Tag
-                            kind="pending"
-                            label={
-                                document.hint.kind === 'same_content'
-                                    ? t('Same text as :title', {
-                                          title: document.hint.title ?? '',
-                                      })
-                                    : t('Looks like :title', {
-                                          title: document.hint.title ?? '',
-                                      })
-                            }
-                        />
-                    )}
-                    {document.misfit && (
-                        <Tag kind="pending" label={document.misfit.label} />
-                    )}
-                </div>
-                {document.misfit?.reason && (
-                    <p className="text-[13px] leading-[1.5] text-cc-pending-fg">
-                        {document.misfit.reason}
-                    </p>
-                )}
-                {document.error && (
-                    <p className="text-[13px] text-cc-pending-fg">
-                        {document.error}
-                    </p>
-                )}
-            </div>
-
-            <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-1.5 lg:col-start-auto">
-                {first?.kind === 'mail' ? (
-                    <EmailSourceChip
-                        subject={[
-                            first.from,
-                            first.subject || t('(no subject)'),
-                        ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        emailId={first.emailId}
-                    />
-                ) : (
-                    <span className="cc-caption inline-flex items-center gap-1.5">
-                        <Upload className="size-3.5 shrink-0" />
-                        {t('Uploaded by :name', {
-                            name: first?.user ?? t('unknown'),
-                        })}
-                    </span>
-                )}
-                {others.length > 0 && (
-                    <span className="cc-caption">+{others.length}</span>
-                )}
-            </div>
-
-            <div className="cc-caption col-start-2 lg:col-start-auto">
-                {document.processedAt &&
-                    formatDate(document.processedAt, {
-                        dateStyle: undefined,
-                        day: 'numeric',
-                        month: 'short',
-                    })}
-            </div>
-
-            <Button
-                variant="outline"
-                className="col-start-2 h-10 justify-self-start lg:col-start-auto"
-                asChild
-            >
-                <Link href={documentRoutes.show(document.documentId)}>
-                    {t('Review')}
-                </Link>
-            </Button>
-        </div>
-    );
-}
-
-/** What one mail brought: its documents, then its statements. */
-function MailCard({
-    mail,
-    group,
-}: {
-    mail: NonNullable<ApprovalGroup['mail']>;
-    group: ApprovalGroup;
-}) {
-    const t = useTranslations();
-    const formatDate = useFormatDate();
-
-    return (
-        <article className="cc-panel flex flex-col gap-4 p-6">
-            <div className="flex items-start gap-3">
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-cc-raised text-cc-ink">
-                    <Mail className="size-[18px]" strokeWidth={1.8} />
-                </div>
-                <div className="flex min-w-0 flex-col gap-0.5">
-                    <Link
-                        href={emailRoutes.show(mail.emailId)}
-                        className="truncate text-[15px] font-semibold hover:underline"
-                    >
-                        {mail.subject || t('(no subject)')}
-                    </Link>
-                    <div className="cc-caption">
+                    <span className="cc-caption">
                         {[
-                            mail.from,
-                            mail.receivedAt &&
-                                formatDate(mail.receivedAt, {
+                            row.from ??
+                                t('Uploaded by :name', {
+                                    name: row.uploadedBy ?? t('unknown'),
+                                }),
+                            row.at &&
+                                formatDate(row.at, {
                                     dateStyle: 'medium',
                                     timeStyle: 'short',
                                 }),
                         ]
                             .filter(Boolean)
                             .join(' · ')}
-                    </div>
-                </div>
-            </div>
-
-            {mail.summary && (
-                <p className="text-[14px] leading-[1.55] text-cc-muted">
-                    {mail.summary}
-                </p>
-            )}
-
-            {group.documents.length > 0 && (
-                <div className="overflow-hidden rounded-xl border border-cc-border">
-                    {group.documents.map((document) => (
-                        <DocumentRow
-                            key={document.versionId}
-                            document={document}
-                        />
-                    ))}
-                </div>
-            )}
-
-            {group.statements.length > 0 && (
-                <ul className="flex flex-col gap-3">
-                    {group.statements.map((statement) => (
-                        <StatementCard key={statement.id} statement={statement}>
-                            <SenderRequestNote statement={statement} />
-                            <StatementDecision
-                                emailId={mail.emailId}
-                                statement={statement}
-                            />
-                        </StatementCard>
-                    ))}
-                </ul>
-            )}
-        </article>
+                    </span>
+                    {brought.length > 0 && (
+                        <span className="text-[14px] leading-[1.5] break-words">
+                            {brought.join(' · ')}
+                        </span>
+                    )}
+                </span>
+            </span>
+            <span className="flex flex-wrap items-center gap-2">
+                {tags.map((tag) => (
+                    <span key={tag.label} className={`cc-tag ${tag.style}`}>
+                        {tag.label}
+                    </span>
+                ))}
+                <span className="inline-flex min-h-11 items-center rounded-full border-[1.5px] border-cc-border-strong px-4 text-[14px] font-semibold">
+                    {t('Check')}
+                </span>
+            </span>
+        </Link>
     );
 }

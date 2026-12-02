@@ -12,6 +12,7 @@ use App\Http\Controllers\EmailController;
 use App\Http\Controllers\EmailStatementController;
 use App\Http\Controllers\InboxController;
 use App\Http\Controllers\Knowledge\ApprovalController;
+use App\Http\Controllers\Knowledge\ContributionController;
 use App\Http\Controllers\Knowledge\DocumentController;
 use App\Http\Controllers\Knowledge\DocumentFactSourceController;
 use App\Http\Controllers\Knowledge\DocumentInspectorController;
@@ -90,15 +91,9 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
         ->whereNumber('attachment')
         ->name('emails.attachments.show');
 
-    // What a mail would add to the knowledge base: its admins decide, as they
-    // curate it, from the knowledge base's approvals (knowledge.approvals).
+    // What a sender asked to change, and attachments that were left out: its
+    // admins deal with them, from the check page (knowledge.contributions.show).
     Route::middleware('account.admin')->group(function () {
-        Route::post('emails/{email}/statements/{statement}/approve', [EmailStatementController::class, 'approve'])
-            ->scopeBindings()
-            ->name('emails.statements.approve');
-        Route::post('emails/{email}/statements/{statement}/reject', [EmailStatementController::class, 'reject'])
-            ->scopeBindings()
-            ->name('emails.statements.reject');
         Route::post('emails/{email}/statements/{statement}/handled', [EmailStatementController::class, 'handled'])
             ->scopeBindings()
             ->name('emails.statements.handled');
@@ -141,11 +136,16 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
         Route::get('documents/{document}/versions/{version}/file', [DocumentVersionController::class, 'file'])
             ->scopeBindings()
             ->name('documents.versions.file');
+        // What one mail or upload brought, checked on one page.
+        Route::get('approvals/{run}', [ContributionController::class, 'show'])->whereNumber('run')->name('contributions.show');
 
         // Everyone in the account reads the knowledge base; its admins curate it.
         Route::middleware('account.admin')->group(function () {
             // Everything that waits for approval, documents and mail alike.
             Route::get('approvals', [ApprovalController::class, 'index'])->name('approvals');
+            Route::patch('approvals/{run}/choices', [ContributionController::class, 'choose'])->whereNumber('run')->name('contributions.choose');
+            Route::post('approvals/{run}/approve', [ContributionController::class, 'approve'])->whereNumber('run')->name('contributions.approve');
+            Route::post('approvals/{run}/reject', [ContributionController::class, 'reject'])->whereNumber('run')->name('contributions.reject');
 
             Route::post('documents', [DocumentController::class, 'store'])->name('documents.store');
             Route::patch('documents/{document}', [DocumentController::class, 'update'])->name('documents.update');
@@ -153,15 +153,9 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
             Route::delete('documents/{document}', [DocumentController::class, 'destroy'])->name('documents.destroy');
             Route::post('documents/{document}/reprocess', [DocumentController::class, 'reprocess'])->name('documents.reprocess');
             Route::post('documents/{document}/versions', [DocumentVersionController::class, 'store'])->name('documents.versions.store');
-            Route::post('documents/{document}/versions/{version}/approve', [DocumentReviewController::class, 'approve'])
-                ->scopeBindings()
-                ->name('documents.versions.approve');
             Route::post('documents/{document}/versions/{version}/reject', [DocumentReviewController::class, 'reject'])
                 ->scopeBindings()
                 ->name('documents.versions.reject');
-            Route::patch('documents/{document}/versions/{version}/facts/{fact}/choice', [DocumentReviewController::class, 'choose'])
-                ->scopeBindings()
-                ->name('documents.versions.facts.choice');
 
             Route::post('folders', [KnowledgeTopicController::class, 'store'])->name('topics.store');
             Route::post('folders/approve', [KnowledgeTopicController::class, 'approveAll'])->name('topics.approve-all');

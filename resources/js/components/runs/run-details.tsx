@@ -30,13 +30,10 @@ import type {
 export function RunDetails({
     details,
     inThread = false,
-    decision,
 }: {
     details: Details;
     /** Between the emails of its thread: those are not repeated. */
     inThread?: boolean;
-    /** What an administrator can decide on a statement. */
-    decision?: (statement: InterpretedStatement) => ReactNode;
 }) {
     const t = useTranslations();
     const sent = details.reply?.status === 'sent';
@@ -64,7 +61,6 @@ export function RunDetails({
                                 <KnownAs statement={statement} />
                                 <SenderRequestNote statement={statement} />
                                 <Review statement={statement} />
-                                {decision?.(statement)}
                             </StatementCard>
                         ))}
                     </ul>

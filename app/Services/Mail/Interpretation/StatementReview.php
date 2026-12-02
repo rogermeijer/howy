@@ -11,6 +11,7 @@ use App\Models\Statement;
 use App\Models\User;
 use App\Services\Knowledge\Actions\LearnStatements;
 use App\Services\Knowledge\Facts\FactWriter;
+use App\Services\Knowledge\Review\ClaimRelease;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -25,9 +26,29 @@ class StatementReview
     public function __construct(
         private readonly FactWriter $facts,
         private readonly LearnStatements $learning,
+        private readonly ClaimRelease $claims,
     ) {}
 
     public function approve(Statement $statement, User $reviewer): void
+    {
+        $written = $this->admit($statement, $reviewer);
+
+        if ($written !== [] && $statement->run->email !== null) {
+            $this->facts->embed($statement->run->email, $written);
+        }
+
+        // One more thing the knowledge base knows.
+        RefreshKnowledgeProfile::dispatch();
+    }
+
+    /**
+     * Let a statement in, as part of something bigger: whoever does that
+     * embeds what was written once it is committed, and has the profile
+     * refreshed.
+     *
+     * @return list<KnowledgeFact> facts written just now, not embedded yet
+     */
+    public function admit(Statement $statement, User $reviewer): array
     {
         $written = [];
 
@@ -35,7 +56,10 @@ class StatementReview
             $fact = $statement->fact;
 
             if ($fact !== null) {
-                $fact->update(['status' => FactStatus::Supplementary]);
+                // Something approved meanwhile may have replaced it already.
+                if ($fact->status === FactStatus::Proposed) {
+                    $fact->update(['status' => FactStatus::Supplementary]);
+                }
             } else {
                 // A conflict, or a proposed fact that has gone since.
                 $email = $statement->run->email ?? throw new InvalidArgumentException('What this statement was taken from is gone.');
@@ -58,12 +82,7 @@ class StatementReview
             return ['fact_id' => $fact->id, 'review' => StatementReviewStatus::Approved];
         });
 
-        if ($written !== [] && $statement->run->email !== null) {
-            $this->facts->embed($statement->run->email, $written);
-        }
-
-        // One more thing the knowledge base knows.
-        RefreshKnowledgeProfile::dispatch();
+        return $written;
     }
 
     public function reject(Statement $statement, User $reviewer): void
@@ -85,7 +104,8 @@ class StatementReview
      */
     private function rejection(Statement $statement): array
     {
-        if ($statement->fact_id !== null) {
+        if ($statement->fact_id !== null && $statement->fact?->status === FactStatus::Proposed) {
+            $this->claims->release([$statement->fact_id]);
             KnowledgeFact::query()->whereKey($statement->fact_id)->where('status', FactStatus::Proposed)->delete();
         }
 

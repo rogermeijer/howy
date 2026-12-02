@@ -25,6 +25,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\ChecksContributions;
 use Tests\Concerns\FakesKnowledgeAi;
 use Tests\TestCase;
 
@@ -35,7 +36,7 @@ use Tests\TestCase;
  */
 class FactSourcesTest extends TestCase
 {
-    use FakesKnowledgeAi, RefreshDatabase;
+    use ChecksContributions, FakesKnowledgeAi, RefreshDatabase;
 
     private const string LEAVE = 'Medewerkers hebben recht op 25 vakantiedagen per jaar.';
 
@@ -200,27 +201,26 @@ class FactSourcesTest extends TestCase
         });
 
         $this->actingAs($this->admin)
-            ->get(route('knowledge.documents.show', $document))
+            ->get(route('knowledge.contributions.show', $this->runOf($document)))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('review.facts.expire', 2)
-                ->where('review.expiring.0.heading', 'Ziekte')
-                ->where('review.expiring.0.sectionRemoved', false)
-                ->where('review.expiring.0.replacedBy', $replacement->statement)
-                ->where('review.expiring.1.id', $gone->id)
-                ->where('review.expiring.1.sectionRemoved', true)
-                ->where('review.expiring.1.replacedBy', null)
-                ->has('review.staying', 1)
-                ->where('review.staying.0.id', $stays->id)
-                ->where('review.staying.0.source.title', 'Arbobeleid')
-                ->has('review.carried', 1)
-                ->where('review.carried.0.id', $same->id)
-                ->where('review.uncheckedFacts.0.statement', 'Ziekmelden voor 8 uur.')
-                ->has('review.uncheckedFacts', 1));
+                ->where('contribution.counts.expire', 2)
+                ->where('contribution.documents.0.expiring.0.heading', 'Ziekte')
+                ->where('contribution.documents.0.expiring.0.sectionRemoved', false)
+                ->where('contribution.documents.0.expiring.0.replacedBy', $replacement->statement)
+                ->where('contribution.documents.0.expiring.1.id', $gone->id)
+                ->where('contribution.documents.0.expiring.1.sectionRemoved', true)
+                ->where('contribution.documents.0.expiring.1.replacedBy', null)
+                ->has('contribution.documents.0.staying', 1)
+                ->where('contribution.documents.0.staying.0.id', $stays->id)
+                ->where('contribution.documents.0.staying.0.source.title', 'Arbobeleid')
+                ->has('contribution.documents.0.carried', 1)
+                ->where('contribution.documents.0.carried.0.id', $same->id)
+                ->where('contribution.documents.0.groups.0.facts.0.statement', 'Ziekmelden voor 8 uur.')
+                ->where('contribution.documents.0.groups.0.facts.0.unchecked', true)
+                ->where('contribution.counts.in', 1));
 
         // Approving does what it said.
-        $this->actingAs($this->admin)
-            ->post(route('knowledge.documents.versions.approve', [$document, $replacement->document_version_id]))
-            ->assertRedirect();
+        $this->approveOnPage($this->admin, $this->runOf($document))->assertSessionHasNoErrors();
 
         Tenancy::for($this->account, function () use ($gone, $stays, $same, $now) {
             $this->assertSame(1, KnowledgeFact::query()->where('statement', 'Bel je leidinggevende.')->count());
@@ -277,10 +277,6 @@ class FactSourcesTest extends TestCase
 
     private function approve(Document $document): void
     {
-        $version = Tenancy::for($this->account, fn () => $document->latestVersion()->value('id'));
-
-        $this->actingAs($this->admin)
-            ->post(route('knowledge.documents.versions.approve', [$document, $version]))
-            ->assertRedirect();
+        $this->approveOnPage($this->admin, $this->runOf($document))->assertSessionHasNoErrors();
     }
 }

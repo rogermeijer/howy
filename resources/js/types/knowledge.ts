@@ -117,7 +117,7 @@ export type FactView = {
     /** Waiting for approval: how it compares with what is known. */
     verdict: 'new' | 'duplicate' | 'conflict' | 'unchecked' | 'carried' | null;
     /** The known fact it repeats or contradicts. */
-    known: NonNullable<JudgedFact['existing']> | null;
+    known: KnownFact | null;
     /** Why it contradicts the known fact. */
     explanation: string | null;
 };
@@ -158,14 +158,12 @@ export type DocumentSourceView = {
     createdAt: string | null;
 };
 
-/** A fact of a version waiting for approval, with where it is in the document. */
-export type ReviewFact = {
+/** A fact of the previous version that carries on as it is. */
+export type CarriedFact = {
     id: number;
     statement: string;
     sectionId: number | null;
     heading: string | null;
-    /** Left out by a reviewer: not added on approval. */
-    omitted?: boolean;
 };
 
 /** A fact of the previous version that expires when this one is approved. */
@@ -210,7 +208,79 @@ export type Misfit = {
     headings: string[];
 };
 
-export type VersionReview = {
+/** A known fact a new one duplicates or contradicts, and where it is from. */
+export type KnownFact = {
+    statement: string;
+    status: FactStatus;
+    source:
+        | { type: 'email'; id: number; title: string }
+        | {
+              type: 'document';
+              id: number | null;
+              title: string;
+              versionNumber: number | null;
+          };
+};
+
+/** One thing a contribution would add, and whether it goes in. */
+export type ContributionClaim = {
+    /** s12 a statement of the mail, f34 a fact of a document. */
+    key: string;
+    statement: string;
+    leftOut: boolean;
+    /** Left out whatever is chosen: with its section, say. */
+    forced: boolean;
+    suggestion: 'add' | 'omit' | 'new' | 'keep' | null;
+    /** Why Howy would leave it out. */
+    reason: string | null;
+    /** Where else in the contribution the same is said. */
+    also: string[];
+    fromHistory: boolean;
+    corrects: string | null;
+    /** Not compared with what is known. */
+    unchecked: boolean;
+    factId: number | null;
+    documentId: number | null;
+};
+
+/** Everything of a contribution that contradicts one known fact. */
+export type ContributionConflict = {
+    knownId: number;
+    claims: {
+        key: string;
+        statement: string;
+        from: string;
+        factId: number | null;
+        documentId: number | null;
+    }[];
+    known: KnownFact;
+    /** The known fact is from this contribution too. */
+    rival: string | null;
+    explanation: string | null;
+    suggestion: 'new' | 'keep' | null;
+    choice: 'new' | 'keep' | null;
+    decision: 'new' | 'keep' | null;
+};
+
+/** A section of a document, with what it would add. */
+export type ContributionGroup = {
+    key: string;
+    sectionId: number;
+    heading: string;
+    change: string;
+    leftOut: boolean;
+    suggestion: 'add' | 'omit';
+    reason: string | null;
+    facts: ContributionClaim[];
+};
+
+/** A document of a contribution, and what approving it changes. */
+export type ContributionDocument = {
+    versionId: number;
+    documentId: number;
+    title: string;
+    filename: string;
+    versionNumber: number;
     replaces: number | null;
     previousVersionId: number | null;
     /** No earlier version to compare with. */
@@ -234,83 +304,115 @@ export type VersionReview = {
         title?: string | null;
     } | null;
     misfit: Misfit | null;
-    facts: {
-        new: number;
-        duplicate: number;
-        conflict: number;
-        unchecked: number;
-        expire: number;
-    };
-    conflicts: JudgedFact[];
-    duplicates: JudgedFact[];
-    newFacts: ReviewFact[];
-    uncheckedFacts: ReviewFact[];
+    leftOut: boolean;
+    forced: boolean;
+    suggestion: 'add' | 'omit';
+    reason: string | null;
+    groups: ContributionGroup[];
+    known: { id: number; statement: string; existing: KnownFact | null }[];
+    factsCount: number;
     expiring: ExpiringFact[];
     staying: StayingFact[];
-    /** Said word for word again in a changed section: carries on as it is. */
-    carried: ReviewFact[];
+    carried: CarriedFact[];
     folders: { id: number; name: string; isNew: boolean }[];
 };
 
-/** A processed document version in the approvals list. */
-export type ApprovalDocument = {
-    documentId: number;
-    versionId: number;
-    title: string;
-    filename: string;
-    versionNumber: number;
-    /** The live version it would replace, or null for a new document. */
-    replaces: number | null;
-    /** An upload that looks like a document already there. */
-    hint: {
-        kind: 'similar' | 'same_content';
-        title: string | null;
-    } | null;
-    misfit: Misfit | null;
-    sources: Pick<
-        DocumentSourceView,
-        'kind' | 'user' | 'emailId' | 'subject' | 'from'
-    >[];
-    error: string | null;
-    processedAt: string | null;
+/** Something that came along, and where it stands. */
+export type ContributionItem = {
+    kind: 'text' | 'document' | 'attachment';
+    title: string | null;
+    state:
+        | 'processing'
+        | 'waiting'
+        | 'failed'
+        | 'done'
+        | 'approved'
+        | 'rejected'
+        | 'known'
+        | 'elsewhere'
+        | 'left_out';
+    reason: string | null;
+    facts?: number;
+    runId?: number;
+    documentId?: number | null;
+    versionId?: number;
+    label?: string | null;
+    position?: number;
+    emailId?: number;
+    canAdd?: boolean;
+    elsewhere?: { runId: number; title: string | null } | null;
 };
 
-/** What one mail or upload set off that waits, in the approvals list. */
-export type ApprovalGroup = {
+/** What the sender asked to change about something taken from their mail. */
+export type ContributionRequest = {
     id: number;
-    /** The mail it came with; null for an upload. */
+    emailId: number;
+    statement: string;
+    review: string | null;
+    choice: 'withdraw' | 'correct' | null;
+    correction: string | null;
+    at: string | null;
+};
+
+/** What one mail or upload brought, as its check page shows it. */
+export type Contribution = {
+    runId: number;
+    waits: boolean;
+    title: string | null;
     mail: {
         emailId: number;
-        subject: string | null;
         from: string | null;
         receivedAt: string | null;
         summary: string | null;
+        text: string | null;
     } | null;
-    documents: ApprovalDocument[];
-    statements: InterpretedStatement[];
+    upload: { by: string | null; at: string | null } | null;
+    brought: ContributionItem[];
+    conflicts: ContributionConflict[];
+    text: {
+        facts: ContributionClaim[];
+        known: { statement: string; existing: KnownFact | null }[];
+    } | null;
+    documents: ContributionDocument[];
+    requests: ContributionRequest[];
+    counts: {
+        in: number;
+        replaced: number;
+        out: number;
+        open: number;
+        expire: number;
+        documentsOut: number;
+    };
+    /** A fingerprint per part: what is approved is what was seen. */
+    seen: Record<string, string>;
+    decided: {
+        title: string | null;
+        resolution: string | null;
+        by: string | null;
+        at: string | null;
+        documentId: number | null;
+        statements: InterpretedStatement[];
+    }[];
 };
 
-/** A new fact with the known one it duplicates or contradicts. */
-export type JudgedFact = {
-    id: number;
-    statement: string;
-    explanation: string | null;
-    sectionId: number | null;
-    heading: string | null;
-    /** What a reviewer chose so far, kept until approval. */
-    choice?: 'new' | 'keep' | null;
-    existing: {
-        statement: string;
-        status: FactStatus;
-        source:
-            | { type: 'email'; id: number; title: string }
-            | {
-                  type: 'document';
-                  id: number | null;
-                  title: string;
-                  versionNumber: number | null;
-              };
-    } | null;
+/** A contribution in the list of what waits for approval. */
+export type ContributionRow = {
+    runId: number;
+    title: string | null;
+    from: string | null;
+    uploadedBy: string | null;
+    at: string | null;
+    documents: {
+        title: string | null;
+        replaces: number | null;
+        misfit: string | null;
+    }[];
+    statements: number;
+    facts: number;
+    conflicts: number;
+    open: number;
+    processing: number;
+    requests: number;
 };
 
 export type TopicFact = {

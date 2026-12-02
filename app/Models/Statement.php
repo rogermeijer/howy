@@ -34,6 +34,8 @@ use Illuminate\Support\Carbon;
  * @property int|null $existing_fact_id
  * @property string|null $existing_statement
  * @property string|null $explanation
+ * @property 'new'|'known'|null $holds which side of a conflict Howy thinks holds
+ * @property string|null $choice what a person chose while it waits: new or keep for a conflict, else add or omit
  * @property StatementReviewStatus|null $review
  * @property int|null $reviewed_by_user_id
  * @property Carbon|null $reviewed_at
@@ -56,7 +58,7 @@ use Illuminate\Support\Carbon;
  */
 #[Fillable([
     'run_id', 'position', 'statement', 'content_hash', 'subject', 'valid_from', 'flag', 'from_history', 'verdict',
-    'fact_id', 'existing_fact_id', 'existing_statement', 'explanation', 'review', 'reviewed_by_user_id', 'reviewed_at',
+    'fact_id', 'existing_fact_id', 'existing_statement', 'explanation', 'holds', 'choice', 'review', 'reviewed_by_user_id', 'reviewed_at',
     'by_sender', 'sender_choice', 'sender_correction', 'sender_requested_at', 'sender_handled_at', 'replaced_by_id', 'corrects_id',
 ])]
 class Statement extends Model

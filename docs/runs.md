@@ -38,7 +38,8 @@ tree, with its top run locked, so two runs finishing at once never miss each oth
 `confirm_statements` or `confirm_sender_request`, with status `waiting`, who is asked (`asked`, `asked_email`),
 through what (`channel`) and how it was settled (`resolution`, `resolved_by_user_id`, `resolved_at`). Only the
 administrators are asked, in the app; asking one person by mail is the same step with other values. The approvals
-(`ApprovalQueue`) are the runs with a waiting step, grouped by the mail or upload they belong to, which is also what
+(`ApprovalQueue`) are the runs with a waiting step, one per mail or upload they belong to (a _contribution_, checked and
+approved on one page; see `docs/knowledge-base.md`, "Ready for approval"), which is also what
 the top bar counts.
 
 `LearnRunFinisher` is the one way out for a document: published → done, new → waits for approval. A failure after

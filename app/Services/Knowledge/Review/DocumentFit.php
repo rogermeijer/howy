@@ -54,14 +54,15 @@ class DocumentFit
         $reason = trim((string) ($result['reason'] ?? ''));
         $unfitting = $sections->whereIn('id', array_map(intval(...), (array) ($result['unfitting_section_ids'] ?? [])));
 
-        // Headings, not ids: they still say something once the version is
-        // turned down and its sections are gone.
+        // Headings and hashes, not ids: they still say something once the
+        // version is processed again, or turned down and its sections gone.
         $version->update(['fit' => $verdict === null ? null : [
             'verdict' => $verdict->value,
             'reason' => $reason !== '' ? $reason : null,
             'sections' => $sections->count(),
             'unfitting' => $unfitting->count(),
             'headings' => array_values($unfitting->pluck('heading')->filter()->unique()->take(self::MAX_HEADINGS)->all()),
+            'hashes' => array_values($unfitting->pluck('content_hash')->unique()->all()),
         ]]);
     }
 

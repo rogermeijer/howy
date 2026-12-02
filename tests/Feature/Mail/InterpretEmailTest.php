@@ -38,6 +38,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Ai\Prompts\AgentPrompt;
 use RuntimeException;
+use Tests\Concerns\ChecksContributions;
 use Tests\Concerns\FakesGmailSending;
 use Tests\Concerns\FakesKnowledgeAi;
 use Tests\Fixtures\GmailFixtures;
@@ -46,8 +47,8 @@ use Tests\TestCase;
 
 class InterpretEmailTest extends TestCase
 {
+    use ChecksContributions, FakesKnowledgeAi, RefreshDatabase;
     use FakesGmailSending;
-    use FakesKnowledgeAi, RefreshDatabase;
 
     private const string LEAVE = 'Medewerkers hebben recht op 25 vakantiedagen per jaar.';
 
@@ -450,9 +451,7 @@ class InterpretEmailTest extends TestCase
         $this->assertSame([], $search()->facts);
 
         $admin = User::factory()->withAccount($this->account)->create();
-        $this->actingAs($admin)
-            ->post(route('emails.statements.approve', [$email, $interpretation->statementModels[0]]))
-            ->assertRedirect();
+        $this->approveOnPage($admin, $this->runOf($email))->assertSessionHasNoErrors();
 
         $this->assertSame($email->id, $search()->facts[0]->emailId ?? null);
         $this->assertSame('Thuiswerkvergoeding', $search()->facts[0]->emailSubject ?? null);
