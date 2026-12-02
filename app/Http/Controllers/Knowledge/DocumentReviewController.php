@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Knowledge;
 
 use App\Enums\FactStatus;
+use App\Enums\KnowledgeFit;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Knowledge\ChooseFactRequest;
 use App\Models\Document;
@@ -26,7 +27,8 @@ class DocumentReviewController extends Controller
     /**
      * Approving acts on the choices made while reviewing. Every conflict
      * needs one: nothing replaces what is known, or is kept against a newer
-     * source, without someone choosing it.
+     * source, without someone choosing it. A document that does not seem to
+     * belong here is confirmed to.
      */
     public function approve(Request $request, Document $document, DocumentVersion $version, DocumentReview $review): RedirectResponse
     {
@@ -35,6 +37,11 @@ class DocumentReviewController extends Controller
 
         if ($conflicts->contains(fn (?string $choice): bool => ! in_array($choice, ['new', 'keep'], true))) {
             throw ValidationException::withMessages(['conflicts' => __('Choose for every conflict what holds.')]);
+        }
+
+        // Published on purpose, not by a reviewer who read past the warning.
+        if ($version->knowledgeFit() === KnowledgeFit::Misfit && ! $request->boolean('confirm_misfit')) {
+            throw ValidationException::withMessages(['confirm_misfit' => __('Confirm that this document belongs in the knowledge base.')]);
         }
 
         $keep = array_values(array_map(intval(...), $conflicts->filter(fn (?string $choice): bool => $choice === 'keep')->keys()->all()));

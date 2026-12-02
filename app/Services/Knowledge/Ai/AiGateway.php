@@ -24,7 +24,8 @@ use Throwable;
  * What is sent: document text (chunks, sections, whole documents for context
  * lines), for scanned pages the pages themselves, and for mail addressed to a
  * mailbox its subject and new text, and earlier mails of its thread as context
- * (with their senders' names), with any addresses in it masked. Never the
+ * (with their senders' names), with any addresses in it masked, and with both what the
+ * knowledge base is about (KnowledgeProfile). Never the
  * envelope (senders, recipients), account or user names, email addresses or ids. With OPENAI_STORE=false OpenAI keeps no copy
  * for later retrieval; OpenAI does not train on API data.
  *

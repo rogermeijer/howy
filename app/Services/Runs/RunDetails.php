@@ -166,6 +166,7 @@ class RunDetails
 
         return [
             'summary' => $version->summary?->text,
+            'misfit' => $version->misfit(),
             'pages' => $version->page_count,
             'sections' => $version->sections()->count(),
             'facts' => (clone $facts)->count(),
@@ -254,6 +255,7 @@ class RunDetails
             'topics', 'topic_summary' => __('Folders'),
             'extraction_fallback' => __('Reading scanned pages'),
             'image_read' => __('Reading the image'),
+            'document_fit' => __('Judging whether it belongs here'),
             'translate' => __('Translating'),
             default => $step,
         };

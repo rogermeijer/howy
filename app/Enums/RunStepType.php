@@ -38,6 +38,9 @@ enum RunStepType: string
     /** Each new fact held against the facts already known. */
     case Reconcile = 'reconcile';
 
+    /** The document as a whole held against what the knowledge base is about. */
+    case Fit = 'fit';
+
     // Waiting for a person.
     case ConfirmPublish = 'confirm_publish';
     case ConfirmStatements = 'confirm_statements';
@@ -65,6 +68,7 @@ enum RunStepType: string
             self::Topics => __('Folders'),
             self::EmbedFacts => __('Index facts'),
             self::Reconcile => __('Facts checked against what is known'),
+            self::Fit => __('Held against what the knowledge base is about'),
             self::ConfirmPublish => __('Approval of the document'),
             self::ConfirmStatements => __('Approval of the statements'),
             self::ConfirmSenderRequest => __('Request of the sender'),

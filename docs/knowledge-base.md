@@ -26,7 +26,8 @@ tab).
 | embed               | `EmbedChunks`                                        | `text-embedding-3-large` @ 1024 dims; then swaps this version in (`is_current`) → **searchable**                                                                                                            | skipped, searchable by full text          |
 | enrich              | `EnrichDocumentVersion` (+ `CollectEnrichmentBatch`) | carries over unchanged sections; summary + facts per section via the Batch API (or sync)                                                                                                                    | skipped → ready                           |
 | topics, embed_facts | `FinishEnrichment`                                   | document summary, folder tree / filing, fact embeddings → **ready**; queues `RefreshTopicSummaries`                                                                                                         | —                                         |
-| reconcile           | `FinishEnrichment`                                   | waiting for approval: each new fact against other documents and mail (`FactReconciler`) → **review**                                                                                                        | —                                         |
+| reconcile           | `FinishEnrichment`                                   | waiting for approval: each new fact against other documents and mail (`FactReconciler`)                                                                                                                     | —                                         |
+| fit                 | `FinishEnrichment`                                   | waiting for approval: the document as a whole against what the knowledge base is about (`DocumentFit`) → **review**                                                                                         | —                                         |
 
 A failing AI step never makes a document unfindable: context lines and embeddings give up after the last
 attempt and the chain continues; once a version is embedded, a later failure leaves it usable (searchable when it is
@@ -69,6 +70,37 @@ reviewer keeps it, then the new fact goes. An older draft of the same document i
 processed again against what is now live. `reject` removes everything the version brought but keeps the row
 with `rejected_at` and its run, so the same file sent again is recognised and stays out; uploading it again on purpose is a new
 decision. A document with only rejected versions is not listed.
+
+## What it is about, and what belongs in it
+
+**The profile** (`knowledge_profiles`, one row per account, `KnowledgeProfileWriter`) says in a few sentences whose
+knowledge base it is and what it covers. Everyone sees it in _Settings_, where an administrator chooses who keeps it up
+to date (`knowledge-profile-section.tsx`); it is in one of two states:
+
+- **kept by Howy** (`origin = ai`, the default): `KnowledgeProfiler` (step `knowledge_profile`) writes it from the
+  top folders' overviews, the summaries of published documents and the newest approved facts from mail, changing only
+  what the material now shows differently. Never from what still waits, so a document that does not belong cannot
+  shift what it is judged by. `RefreshKnowledgeProfile` runs after the folder overviews were refreshed, a published
+  document was removed, a statement was approved or the language changed; the same material (`input_hash`) costs no
+  call.
+- **written by an administrator** (`origin = manual`): Howy never changes it, also not in another language, so it stops
+  growing along and an outdated text makes Howy flag what does belong. Taking it over is therefore confirmed. Handing it
+  back has Howy write it anew, not from the administrator's words.
+
+Knowledge bases from before it existed: `php artisan knowledge:profile {account} [--judge]`.
+
+**The judgement** (`DocumentFit`, `DocumentFitJudge`, step `document_fit`). The fact check cannot tell that a document
+was shared by mistake: what another organisation says about itself contradicts little, it is about something else. So a
+version waiting for approval is held as a whole (its summary, sections and contradictions, and the document it would
+replace) against the profile, the folders and the published documents. `document_versions.fit` keeps the verdict
+(`KnowledgeFit`: `fits`, `doubtful`, `misfit`), the reason and which sections do not belong. The mail it came with has
+no say: "our privacy policy" is no evidence. With no profile, nothing is judged; a call that fails leaves the document
+reviewable without it. A new or changed subject of the organisation itself is no reason for doubt.
+
+It decides nothing. A doubt or misfit is shown on the review, in the approvals, at the attachment in the thread and on
+the run; approving a misfit has to be confirmed (`confirm_misfit`, checked in `DocumentReviewController`). When the
+profile changes, what waits is judged again. The mail classifier gets the profile too, as context: it sets aside an
+attachment that beyond doubt has nothing to do with the organisation, and flags a statement about another one.
 
 ## Knowledge base language
 
@@ -185,7 +217,7 @@ CLAUDE.md rule 5). Prices in `knowledge.pricing` also match dated snapshots (`gp
 no batch support).
 
 What leaves the application: document text (and, for scanned pages, those pages), images shared as documents,
-attachment file names, earlier mails of a mail's thread as context, and the senders' names and dates of those and of
+attachment file names, what the knowledge base is about, earlier mails of a mail's thread as context, and the senders' names and dates of those and of
 quoted history (addresses masked) — never account or
 user names, ids or addresses. `OPENAI_STORE=false` is the default.
 

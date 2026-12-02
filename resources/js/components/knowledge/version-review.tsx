@@ -15,6 +15,7 @@ import { useEffect, useState } from 'react';
 import DocumentReviewController from '@/actions/App/Http/Controllers/Knowledge/DocumentReviewController';
 import InputError from '@/components/input-error';
 import { FactSources } from '@/components/knowledge/fact-sources';
+import { MisfitNotice } from '@/components/knowledge/misfit-notice';
 import { MarkdownTable } from '@/components/knowledge/rich-text';
 import {
     EmailSourceChip,
@@ -150,6 +151,8 @@ export function ReviewDecision({
 }) {
     const t = useTranslations();
     const [rejecting, setRejecting] = useState(false);
+    const [confirming, setConfirming] = useState(false);
+    const misfit = review.misfit?.verdict === 'misfit';
     const mailed = review.sources.filter((source) => source.kind === 'mail');
     const open = review.conflicts.filter(
         (fact) => !choices.decisions[fact.id],
@@ -173,6 +176,13 @@ export function ReviewDecision({
 
     return (
         <section className="cc-panel flex flex-wrap items-center justify-between gap-x-8 gap-y-5 p-6">
+            {review.misfit && (
+                <MisfitNotice
+                    misfit={review.misfit}
+                    conflicts={review.conflicts.length}
+                    className="basis-full"
+                />
+            )}
             <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-2">
                 <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-cc-pending-bg px-2.5 py-1 text-[12px] font-semibold text-cc-pending-fg">
                     <Hourglass className="size-3.5" />
@@ -211,38 +221,111 @@ export function ReviewDecision({
                 <div className="flex flex-col items-end gap-2">
                     <div className="flex flex-wrap justify-end gap-2.5">
                         <Button
-                            variant="outline"
+                            variant={misfit ? 'default' : 'outline'}
                             className="h-11 px-5"
                             onClick={() => setRejecting(true)}
                         >
                             <X />
                             {t('Reject')}
                         </Button>
-                        <Form
-                            {...DocumentReviewController.approve.form([
-                                documentId,
-                                versionId,
-                            ])}
-                            options={{ preserveScroll: true }}
-                        >
-                            {({ processing, errors }) => (
-                                <>
-                                    <Button
-                                        type="submit"
-                                        className="h-11 px-5"
-                                        disabled={processing || open > 0}
-                                    >
-                                        <Check strokeWidth={2.5} />
-                                        {t('Approve and publish')}
-                                    </Button>
-                                    <InputError message={errors.conflicts} />
-                                </>
-                            )}
-                        </Form>
+                        {misfit ? (
+                            <Button
+                                variant="outline"
+                                className="h-11 px-5"
+                                disabled={open > 0}
+                                onClick={() => setConfirming(true)}
+                            >
+                                <Check strokeWidth={2.5} />
+                                {t('Approve anyway')}
+                            </Button>
+                        ) : (
+                            <Form
+                                {...DocumentReviewController.approve.form([
+                                    documentId,
+                                    versionId,
+                                ])}
+                                options={{ preserveScroll: true }}
+                            >
+                                {({ processing, errors }) => (
+                                    <>
+                                        <Button
+                                            type="submit"
+                                            className="h-11 px-5"
+                                            disabled={processing || open > 0}
+                                        >
+                                            <Check strokeWidth={2.5} />
+                                            {t('Approve and publish')}
+                                        </Button>
+                                        <InputError
+                                            message={
+                                                errors.conflicts ??
+                                                errors.confirm_misfit
+                                            }
+                                        />
+                                    </>
+                                )}
+                            </Form>
+                        )}
                     </div>
                     <span className="cc-caption text-right">{hint}</span>
                 </div>
             )}
+
+            <Dialog open={confirming} onOpenChange={setConfirming}>
+                <DialogContent className="rounded-2xl bg-cc-panel p-7 sm:max-w-[480px]">
+                    <DialogTitle className="cc-subtitle">
+                        {t('Does this belong in the knowledge base?')}
+                    </DialogTitle>
+                    <DialogDescription className="cc-caption">
+                        {review.misfit?.reason}{' '}
+                        {t(
+                            'Approved, everything in it is searched and used in answers.',
+                        )}
+                    </DialogDescription>
+                    <Form
+                        {...DocumentReviewController.approve.form([
+                            documentId,
+                            versionId,
+                        ])}
+                        options={{ preserveScroll: true }}
+                        onSuccess={() => setConfirming(false)}
+                    >
+                        {({ processing, errors }) => (
+                            <>
+                                <input
+                                    type="hidden"
+                                    name="confirm_misfit"
+                                    value="1"
+                                />
+                                <InputError
+                                    message={
+                                        errors.confirm_misfit ??
+                                        errors.conflicts
+                                    }
+                                />
+                                <DialogFooter className="gap-2">
+                                    <DialogClose asChild>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            className="h-10"
+                                        >
+                                            {t('Cancel')}
+                                        </Button>
+                                    </DialogClose>
+                                    <Button
+                                        type="submit"
+                                        className="h-10"
+                                        disabled={processing}
+                                    >
+                                        {t('Yes, approve and publish')}
+                                    </Button>
+                                </DialogFooter>
+                            </>
+                        )}
+                    </Form>
+                </DialogContent>
+            </Dialog>
 
             <Dialog open={rejecting} onOpenChange={setRejecting}>
                 <DialogContent className="rounded-2xl bg-cc-panel p-7 sm:max-w-[480px]">

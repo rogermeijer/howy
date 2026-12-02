@@ -3,10 +3,12 @@
 namespace Tests\Concerns;
 
 use App\Services\Knowledge\Ai\Agents\ContextLineWriter;
+use App\Services\Knowledge\Ai\Agents\DocumentFitJudge;
 use App\Services\Knowledge\Ai\Agents\DocumentSummarizer;
 use App\Services\Knowledge\Ai\Agents\EmailClassifier;
 use App\Services\Knowledge\Ai\Agents\FactConflictChecker;
 use App\Services\Knowledge\Ai\Agents\ImageInterpreter;
+use App\Services\Knowledge\Ai\Agents\KnowledgeProfiler;
 use App\Services\Knowledge\Ai\Agents\QuestionAnswerer;
 use App\Services\Knowledge\Ai\Agents\SectionEnricher;
 use App\Services\Knowledge\Ai\Agents\TopicAssigner;
@@ -57,6 +59,10 @@ trait FakesKnowledgeAi
         })->preventStrayPrompts();
 
         DocumentSummarizer::fake(fn (): array => ['summary' => 'Samenvatting van het document.'])->preventStrayPrompts();
+
+        KnowledgeProfiler::fake(fn (): array => ['description' => 'De kennisbank van Noordkade, een installatiebedrijf.'])->preventStrayPrompts();
+
+        DocumentFitJudge::fake(fn (): array => ['verdict' => 'fits', 'reason' => 'Het gaat over Noordkade.', 'unfitting_section_ids' => []])->preventStrayPrompts();
 
         ImageInterpreter::fake(fn (string $prompt): array => str_contains($prompt, 'logo') ? [
             'kind' => 'decoration', 'worth_keeping' => false, 'title' => 'Logo', 'description' => 'Het logo van het bedrijf.', 'markdown' => '',

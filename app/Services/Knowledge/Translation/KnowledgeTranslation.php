@@ -4,6 +4,7 @@ namespace App\Services\Knowledge\Translation;
 
 use App\Enums\FactStatus;
 use App\Enums\Locale;
+use App\Jobs\Knowledge\RefreshKnowledgeProfile;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeFact;
@@ -55,13 +56,18 @@ class KnowledgeTranslation
         $target = KnowledgeLanguage::locale();
         $facts = $this->facts($target);
 
-        return [
+        $result = [
             'facts' => $facts,
             'summaries' => $this->summaries($target),
             'folders' => $this->folders($target, $folders),
             'merged' => $this->mergeSame(),
             'rechecked' => $facts > 0 ? $this->recheck() : 0,
         ];
+
+        // What it is about, and whether what waits belongs, in the new language too.
+        RefreshKnowledgeProfile::dispatch(judgeAgain: $facts > 0);
+
+        return $result;
     }
 
     /**

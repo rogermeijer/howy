@@ -8,6 +8,7 @@ use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\Email;
 use App\Models\KnowledgeFact;
+use App\Models\KnowledgeProfile;
 use App\Models\KnowledgeTopic;
 use App\Models\User;
 use App\Services\Knowledge\Ai\AiGateway;
@@ -84,6 +85,7 @@ class AppServiceProvider extends ServiceProvider
             'document_version' => DocumentVersion::class,
             'document_section' => DocumentSection::class,
             'knowledge_fact' => KnowledgeFact::class,
+            'knowledge_profile' => KnowledgeProfile::class,
             'knowledge_topic' => KnowledgeTopic::class,
         ]);
 

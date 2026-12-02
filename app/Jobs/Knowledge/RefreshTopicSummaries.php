@@ -36,5 +36,8 @@ class RefreshTopicSummaries implements ShouldBeUnique, ShouldQueue, TenantAware
         if ($ai->enabled()) {
             $writer->refreshStale();
         }
+
+        // Written from the overviews, so after them.
+        RefreshKnowledgeProfile::dispatch();
     }
 }

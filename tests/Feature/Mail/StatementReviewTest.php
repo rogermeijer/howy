@@ -14,7 +14,9 @@ use App\Models\KnowledgeFact;
 use App\Models\Mailbox;
 use App\Models\Statement;
 use App\Models\User;
+use App\Services\Knowledge\Ai\Agents\KnowledgeProfiler;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Tests\Concerns\FakesKnowledgeAi;
 use Tests\Concerns\ReadsMail;
 use Tests\TestCase;
@@ -51,6 +53,8 @@ class StatementReviewTest extends TestCase
 
         $statement->refresh();
         $this->assertSame(FactStatus::Supplementary, $proposed->refresh()->status);
+        // One more thing the knowledge base is about.
+        KnowledgeProfiler::assertPrompted(fn (AgentPrompt $prompt) => str_contains($prompt->prompt, $proposed->statement));
         $this->assertSame(StatementReviewStatus::Approved, $statement->review);
         $this->assertSame($this->admin->id, $statement->reviewed_by_user_id);
         // Nothing else waits: the run is done, and says what came of it.

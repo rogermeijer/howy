@@ -4,6 +4,7 @@ use App\Http\Controllers\Mailboxes\GmailOAuthController;
 use App\Http\Controllers\Mailboxes\MailboxController;
 use App\Http\Controllers\Mailboxes\MailboxImportController;
 use App\Http\Controllers\Settings\AccountController;
+use App\Http\Controllers\Settings\KnowledgeProfileController;
 use App\Http\Controllers\Settings\LiveController;
 use App\Http\Controllers\Settings\ProfileController;
 use App\Http\Controllers\Settings\SecurityController;
@@ -19,6 +20,12 @@ Route::middleware(['auth'])->group(function () {
         Route::get('settings', [AccountController::class, 'edit'])->name('settings');
         Route::patch('settings', [AccountController::class, 'update'])->name('account.update');
         Route::patch('settings/knowledge-language', [AccountController::class, 'updateKnowledgeLanguage'])->name('account.knowledge-language.update');
+
+        // What the knowledge base is about: written by an admin, or left to Howy.
+        Route::middleware('account.admin')->group(function () {
+            Route::patch('settings/knowledge-profile', [KnowledgeProfileController::class, 'update'])->name('account.knowledge-profile.update');
+            Route::delete('settings/knowledge-profile', [KnowledgeProfileController::class, 'destroy'])->name('account.knowledge-profile.destroy');
+        });
 
         // The start signal for Howy's own mails to colleagues.
         Route::middleware('account.admin')->group(function () {

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Concerns\BelongsToAccount;
 use App\Enums\DocumentFormat;
+use App\Enums\KnowledgeFit;
 use App\Enums\ProcessingStatus;
 use App\Enums\RunKind;
 use App\Enums\RunStatus;
@@ -39,6 +40,7 @@ use Illuminate\Support\Carbon;
  * @property string $sha256
  * @property string|null $text_sha256
  * @property array{kind: string, document_id?: int|null, version_number?: int|null, score?: float|null, reason?: string|null}|null $placement
+ * @property array{verdict: string, reason: string|null, sections: int, unfitting: int, headings: list<string>}|null $fit whether it belongs in the knowledge base
  * @property int|null $page_count
  * @property string|null $extracted_path
  * @property int|null $uploaded_by_user_id
@@ -63,7 +65,7 @@ use Illuminate\Support\Carbon;
  */
 #[Fillable([
     'document_id', 'version_number', 'original_filename', 'mime_type', 'size_bytes',
-    'disk', 'path', 'sha256', 'text_sha256', 'page_count', 'extracted_path', 'placement',
+    'disk', 'path', 'sha256', 'text_sha256', 'page_count', 'extracted_path', 'placement', 'fit',
     'uploaded_by_user_id', 'processed_at', 'approved_at', 'approved_by_user_id',
     'rejected_at', 'rejection_reason',
 ])]
@@ -235,6 +237,28 @@ class DocumentVersion extends Model
         };
     }
 
+    /**
+     * How it holds against what the knowledge base is about; null when that
+     * was not judged.
+     */
+    public function knowledgeFit(): ?KnowledgeFit
+    {
+        return KnowledgeFit::tryFrom($this->fit['verdict'] ?? '');
+    }
+
+    /**
+     * What a page says of it when it may not belong; null when it does, or
+     * was not judged.
+     *
+     * @return array{verdict: string, label: string, reason: string|null, sections: int, unfitting: int, headings: list<string>}|null
+     */
+    public function misfit(): ?array
+    {
+        $fit = $this->knowledgeFit();
+
+        return $this->fit === null || $fit === null || $fit === KnowledgeFit::Fits ? null : [...$this->fit, 'label' => $fit->label()];
+    }
+
     private function stepStatus(Run $run): ProcessingStatus
     {
         $step = $run->steps->sortBy([['started_at', 'desc'], ['id', 'desc']])->first()?->step;
@@ -285,6 +309,7 @@ class DocumentVersion extends Model
             'approved_at' => 'datetime',
             'rejected_at' => 'datetime',
             'placement' => 'array',
+            'fit' => 'array',
         ];
     }
 }

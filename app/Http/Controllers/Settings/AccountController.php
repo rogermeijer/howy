@@ -11,6 +11,7 @@ use App\Http\Controllers\Concerns\PresentsMailboxes;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\AccountUpdateRequest;
 use App\Http\Requests\Settings\KnowledgeLanguageUpdateRequest;
+use App\Models\KnowledgeProfile;
 use App\Models\Mailbox;
 use App\Services\Gmail\MailboxImporter;
 use DateTimeZone;
@@ -47,6 +48,7 @@ class AccountController extends Controller
                 'knowledgeLocale' => $account->knowledge_locale->value,
                 'timezone' => $account->timezone,
             ],
+            'knowledgeProfile' => $this->knowledgeProfile(),
             'canManageAccount' => $isAdmin,
             'canManageMailboxes' => $isAdmin,
             'mailboxes' => $mailboxes,
@@ -63,6 +65,27 @@ class AccountController extends Controller
             'mailFacts' => $this->mailFacts(),
             ...$this->goLiveProps(),
         ]);
+    }
+
+    /**
+     * What the knowledge base is about, and who keeps that up to date.
+     *
+     * @return array<string, mixed>
+     */
+    private function knowledgeProfile(): array
+    {
+        $profile = KnowledgeProfile::query()->with('editedBy')->first();
+        $isManual = $profile?->isManual() ?? false;
+
+        return [
+            'text' => $profile?->text,
+            'isManual' => $isManual,
+            // Handed back, and still saying what the administrator wrote.
+            'isBeingWritten' => $profile !== null && ! $isManual && $profile->text !== null && $profile->input_hash === null,
+            'writtenAt' => $profile?->written_at?->toIso8601String(),
+            'writtenBy' => $profile?->editedBy?->name,
+            'maxLength' => (int) config('knowledge.fit.profile_max_chars'),
+        ];
     }
 
     /**

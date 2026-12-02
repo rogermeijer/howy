@@ -13,6 +13,7 @@ import { SenderRequestNote } from '@/components/mail/sender-request';
 import { SourceLink, StatementCard } from '@/components/mail/statement-card';
 import { ReadingReasons } from '@/components/runs/reading-reasons';
 import { useFormatDate } from '@/hooks/use-format-date';
+import { MisfitNotice } from '@/components/knowledge/misfit-notice';
 import { useTranslations } from '@/hooks/use-translations';
 import aiCalls from '@/routes/admin/ai';
 import documentRoutes from '@/routes/knowledge/documents';
@@ -296,6 +297,12 @@ function DocumentDetails({
 
     return (
         <>
+            {document.misfit && (
+                <MisfitNotice
+                    misfit={document.misfit}
+                    conflicts={document.conflicts.length}
+                />
+            )}
             <Block title={t('What was found')}>
                 {document.summary && (
                     <p className="text-[14px] leading-[1.6] whitespace-pre-line">

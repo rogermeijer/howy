@@ -1,3 +1,4 @@
+import type { Misfit } from './knowledge';
 import type { RunOutcome, RunStatus } from './runs';
 
 /** Where a mail's run is, or that Howy left the mail alone. */
@@ -82,5 +83,6 @@ export type MailAttachment = {
         title: string;
         versionNumber: number;
         status: string;
+        misfit: Misfit | null;
     } | null;
 };

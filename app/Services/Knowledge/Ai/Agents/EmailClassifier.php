@@ -48,6 +48,10 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
         those. For a forward, judge the intent from the forwarded content, not from a short note
         like "FYI". <history filed="document"> means the history is filed elsewhere; leave it out.
 
+        <knowledge_base> says what the knowledge base is about: whose it is and what it covers.
+        Use it only to tell whether what is shared has to do with this organisation; it is never
+        a source of statements, and a subject it does not name yet can still belong.
+
         Decide what the sender wants:
         - "question": they ask something the company's knowledge (policies, procedures,
           agreements, facts about the organisation) could answer.
@@ -95,7 +99,8 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
           or has agreed. Otherwise one short sentence, in the knowledge base language, saying why someone
           should look before it goes into the knowledge base: general advice or best practice
           rather than how the organisation does it ("Algemeen advies over TLS, niet hoe wij het
-          geregeld hebben."), an opinion or a guess, or it does not answer what the earlier
+          geregeld hebben."), an opinion or a guess, about another organisation than the one in
+          <knowledge_base> with no visible tie to it (name both), or it does not answer what the earlier
           message asked.
           The attachments carry their own content: never make a statement that only announces,
           names or describes an attachment or a file ("Er is een nieuw personeelshandboek in het
@@ -107,7 +112,11 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
           spreadsheets and images that hold how the organisation works or what it knows or
           decided: a policy, a handbook, a procedure, a price list, a planning, a floor plan,
           a photo of a whiteboard. "ignore" for what is only about this one exchange or person:
-          an invoice, a quote, a CV, a ticket, a signature logo, a calendar invite. Judge from
+          an invoice, a quote, a CV, a ticket, a signature logo, a calendar invite. Also "ignore"
+          when the mail or the file name leaves no doubt that it has nothing to do with the
+          organisation in <knowledge_base>; say so in the reason. In any doubt choose "knowledge":
+          what is in the file is judged after it is read. Decide per attachment: of several, some
+          may belong and others not. Judge from
           the mail's text, the file name and the type. reason: one short sentence, in the mail's
           language. Attachments marked known are already in the knowledge base; leave them out.
           An empty list when there are no new attachments.

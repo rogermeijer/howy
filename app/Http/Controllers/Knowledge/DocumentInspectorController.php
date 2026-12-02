@@ -248,6 +248,8 @@ class DocumentInspectorController extends Controller
                 'removed' => $previous === null ? 0 : max(0, DocumentSection::query()->where('document_version_id', $previous->id)->count() - $matched),
             ],
             'placement' => $this->placement($version),
+            // Why it may not belong in this knowledge base.
+            'misfit' => $version->misfit(),
             'facts' => [
                 'new' => $facts->where('review_verdict', 'new')->count(),
                 'duplicate' => $facts->where('review_verdict', 'duplicate')->count(),

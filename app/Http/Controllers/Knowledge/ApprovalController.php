@@ -102,6 +102,7 @@ class ApprovalController extends Controller
                 'kind' => $version->placement['kind'] ?? null,
                 'title' => $alike[$version->placement['document_id'] ?? 0] ?? null,
             ] : null,
+            'misfit' => $version->misfit(),
             'sources' => $version->sources->map(fn (DocumentSource $source): array => [
                 'kind' => $source->kind->value,
                 'user' => $source->user?->name,

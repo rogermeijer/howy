@@ -191,6 +191,8 @@ class EmailController extends Controller
                     'title' => $version->document->title,
                     'versionNumber' => $version->version_number,
                     'status' => $version->displayStatus()->value,
+                    // What to look out for while someone still decides on it.
+                    'misfit' => $version->isApproved() ? null : $version->misfit(),
                 ],
             ];
         }, $listed, array_keys($listed));

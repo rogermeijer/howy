@@ -30,6 +30,7 @@ use App\Services\Knowledge\Ai\Agents\EmailClassifier;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Knowledge\KnowledgeLanguage;
+use App\Services\Knowledge\Profile\KnowledgeProfileWriter;
 use App\Services\Mail\MailAttachments;
 use App\Services\Mail\MailFingerprints;
 use App\Services\Mail\MailNovelty;
@@ -84,6 +85,7 @@ class EmailInterpreter
         private readonly MailAttachments $attachments,
         private readonly ThreadDocumentWriter $threads,
         private readonly ThreadContext $context,
+        private readonly KnowledgeProfileWriter $profiles,
         private readonly LearnStatements $learning,
         private readonly RunLedger $ledger,
         private readonly RunRecorder $steps,
@@ -526,10 +528,12 @@ class EmailInterpreter
             .($this->eligibility->writtenToAlone($email, $email->mailbox) ? "Written to: the knowledge mailbox alone\n" : '')
             ."\n<subject>\n".trim((string) $email->subject)."\n</subject>\n\n<mail>\n".Str::limit(trim($this->mask($text)), self::MAX_PROMPT_CHARS)."\n</mail>";
 
+        $about = $this->profiles->text();
         $attachments = $this->attachments->prompt($email, $prepared);
 
         return implode("\n\n", array_filter([
             $prompt,
+            $about === null ? null : "<knowledge_base>\n".$this->mask($about)."\n</knowledge_base>",
             $attachments,
             $history,
             $thread->thread === null ? null : "<thread>\n".$this->mask($thread->thread)."\n</thread>",

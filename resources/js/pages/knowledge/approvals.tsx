@@ -137,7 +137,15 @@ function DocumentRow({ document }: { document: ApprovalDocument }) {
                             }
                         />
                     )}
+                    {document.misfit && (
+                        <Tag kind="pending" label={document.misfit.label} />
+                    )}
                 </div>
+                {document.misfit?.reason && (
+                    <p className="text-[13px] leading-[1.5] text-cc-pending-fg">
+                        {document.misfit.reason}
+                    </p>
+                )}
                 {document.error && (
                     <p className="text-[13px] text-cc-pending-fg">
                         {document.error}

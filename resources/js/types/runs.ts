@@ -1,3 +1,4 @@
+import type { Misfit } from './knowledge';
 import type {
     AnswerRating,
     EmailIntent,
@@ -136,6 +137,7 @@ export type RunDetails = {
     statements: InterpretedStatement[];
     document: {
         summary: string | null;
+        misfit: Misfit | null;
         pages: number | null;
         sections: number;
         facts: number;

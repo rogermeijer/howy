@@ -1,5 +1,12 @@
 import { Form, Link } from '@inertiajs/react';
-import { BookOpen, Download, Eye, FileText, Plus } from 'lucide-react';
+import {
+    AlertTriangle,
+    BookOpen,
+    Download,
+    Eye,
+    FileText,
+    Plus,
+} from 'lucide-react';
 import { cloneElement } from 'react';
 import type { ReactElement } from 'react';
 import EmailAttachmentController from '@/actions/App/Http/Controllers/EmailAttachmentController';
@@ -57,6 +64,9 @@ export function AttachmentChip({ emailId, attachment, canAdd }: Props) {
           ? t(decisionLabels[attachment.decision] ?? 'Not added')
           : null;
 
+    const misfit = document?.misfit ?? null;
+    const reason = misfit?.reason ?? attachment.reason;
+
     const size =
         attachment.size >= 1024 * 1024
             ? `${(attachment.size / 1024 / 1024).toFixed(1)} MB`
@@ -72,6 +82,12 @@ export function AttachmentChip({ emailId, attachment, canAdd }: Props) {
             {status && (
                 <span className="text-[12px] font-medium text-cc-muted">
                     · {status}
+                </span>
+            )}
+            {misfit && (
+                <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-cc-pending-fg">
+                    <AlertTriangle className="size-3.5 shrink-0" />
+                    {misfit.label}
                 </span>
             )}
         </span>
@@ -165,11 +181,11 @@ export function AttachmentChip({ emailId, attachment, canAdd }: Props) {
                     : 'border-cc-border',
             )}
         >
-            {attachment.reason ? (
+            {reason ? (
                 <Tooltip>
                     <TooltipTrigger asChild>{label}</TooltipTrigger>
                     <TooltipContent className="max-w-[320px]">
-                        {attachment.reason}
+                        {reason}
                     </TooltipContent>
                 </Tooltip>
             ) : (

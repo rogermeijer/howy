@@ -85,6 +85,9 @@ return [
             'mail_conflicts' => env('KNOWLEDGE_MODEL_MAIL_CONFLICTS', 'gpt-6-luna'),
             // A new document's facts held against the facts already known.
             'fact_conflicts' => env('KNOWLEDGE_MODEL_FACT_CONFLICTS', 'gpt-6-luna'),
+            // What the knowledge base is about, and whether a document belongs in it.
+            'knowledge_profile' => env('KNOWLEDGE_MODEL_PROFILE', 'gpt-6-luna'),
+            'document_fit' => env('KNOWLEDGE_MODEL_DOCUMENT_FIT', 'gpt-6-luna'),
             // What was written in another language, into the knowledge base's.
             'translate' => env('KNOWLEDGE_MODEL_TRANSLATE', 'gpt-6-luna'),
         ],
@@ -165,6 +168,15 @@ return [
         'conflict_group_size' => 20,
         'conflict_candidates' => 5,
         'min_similarity' => 0.5,
+    ],
+
+    'fit' => [
+        // What the knowledge base is about, as long as it may get (a person
+        // writing it included), and the approved material it is written from.
+        'profile_max_chars' => 3000,
+        'material_max_chars' => 24000,
+        // Section summaries of a document held against it.
+        'outline_max_chars' => 60000,
     ],
 
     'translation' => [

@@ -3,6 +3,7 @@
 namespace Tests\Feature\Mail;
 
 use App\Enums\AttachmentDecision;
+use App\Enums\KnowledgeOrigin;
 use App\Enums\ProcessingStatus;
 use App\Enums\RunOutcome;
 use App\Enums\RunStatus;
@@ -16,9 +17,11 @@ use App\Models\Document;
 use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
 use App\Models\Email;
+use App\Models\KnowledgeProfile;
 use App\Models\Mailbox;
 use App\Models\User;
 use App\Services\Gmail\GmailClient;
+use App\Services\Knowledge\Ai\Agents\DocumentFitJudge;
 use App\Services\Knowledge\Ai\Agents\EmailClassifier;
 use App\Services\Knowledge\Review\DocumentReview;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -112,6 +115,44 @@ class MailAttachmentTest extends TestCase
             $this->assertFalse($interpretation->needs_review);
             $this->assertSame(RunOutcome::Added, $interpretation->outcome);
         });
+    }
+
+    public function test_of_several_attachments_each_is_judged_on_its_own(): void
+    {
+        $xml = (string) file_get_contents(base_path('tests/Fixtures/Knowledge/personeelshandboek.pdf.xml'));
+        Process::fake([
+            '*pdfinfo*' => Process::result("Pages: 2\n"),
+            '*pdftohtml*' => Process::sequence()->push(Process::result($xml))->push(Process::result(str_replace('Noordkade', 'Zuidkade', $xml))),
+        ]);
+        Http::swap(new Factory);
+        Http::fake([
+            GmailClient::BASE_URL.'/messages/*/attachments/att-ours' => Http::response(['data' => GmailFixtures::encode(self::PDF)]),
+            GmailClient::BASE_URL.'/messages/*/attachments/att-theirs' => Http::response(['data' => GmailFixtures::encode('%PDF-1.4 van een ander')]),
+        ]);
+        Tenancy::for($this->account, fn () => KnowledgeProfile::create(['text' => 'De kennisbank van Noordkade (info@noordkade.nl).', 'origin' => KnowledgeOrigin::Manual]));
+        $this->classifierSays([
+            ['id' => 'A1', 'use' => 'knowledge', 'reason' => 'De verlofregeling.'],
+            ['id' => 'A2', 'use' => 'knowledge', 'reason' => 'Een privacy policy.'],
+        ]);
+        DocumentFitJudge::fake(fn (string $prompt): array => str_contains($prompt, 'file="privacy.pdf"')
+            ? ['verdict' => 'misfit', 'reason' => 'Van Zuidkade, niet van Noordkade.', 'unfitting_section_ids' => []]
+            : ['verdict' => 'fits', 'reason' => 'Van Noordkade.', 'unfitting_section_ids' => []]);
+
+        $email = $this->email('m1', [
+            [...$this->pdf(), 'attachment_id' => 'att-ours'],
+            [...$this->pdf('privacy.pdf'), 'attachment_id' => 'att-theirs', 'part_id' => '2'],
+        ]);
+        $this->interpret($email);
+
+        // The classifier knows what the knowledge base is about, addresses left out.
+        EmailClassifier::assertPrompted(fn (AgentPrompt $prompt) => str_contains($prompt->prompt, "<knowledge_base>\nDe kennisbank van Noordkade [email])"));
+
+        $this->actingAs(User::factory()->withAccount($this->account)->create())
+            ->get(route('emails.show', $email))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('messages.0.attachments.0.document.misfit', null)
+                ->where('messages.0.attachments.1.document.misfit.verdict', 'misfit')
+                ->where('messages.0.attachments.1.document.misfit.reason', 'Van Zuidkade, niet van Noordkade.'));
     }
 
     public function test_the_mailed_document_waits_in_the_approvals(): void

@@ -10,6 +10,7 @@ use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeFact;
+use App\Models\KnowledgeProfile;
 use App\Models\KnowledgeTopic;
 use App\Models\KnowledgeTopicLink;
 use App\Models\User;
@@ -82,6 +83,7 @@ class KnowledgeSnapshotTest extends TestCase
             app(KnowledgeSnapshot::class)->import("{$this->directory}/bron.json.gz", 'knowledge');
 
             $this->assertSame($before, $this->fingerprint());
+            $this->assertSame('De kennisbank van Noordkade, een installatiebedrijf.', KnowledgeProfile::query()->sole()->text);
 
             // Folder paths were rebuilt from the new ids.
             foreach (KnowledgeTopic::query()->whereNotNull('parent_id')->with('parent')->get() as $topic) {

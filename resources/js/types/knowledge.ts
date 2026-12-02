@@ -188,6 +188,28 @@ export type StayingFact = {
     source: FactSourceView;
 };
 
+/** What the knowledge base is about, as Howy or an administrator wrote it. */
+export type KnowledgeProfile = {
+    text: string | null;
+    isManual: boolean;
+    /** Handed back to Howy, who has not written it anew yet. */
+    isBeingWritten: boolean;
+    writtenAt: string | null;
+    writtenBy: string | null;
+    maxLength: number;
+};
+
+/** Why a document may not belong in the knowledge base. */
+export type Misfit = {
+    verdict: 'doubtful' | 'misfit';
+    label: string;
+    reason: string | null;
+    /** How many sections it has, and how many do not belong. */
+    sections: number;
+    unfitting: number;
+    headings: string[];
+};
+
 export type VersionReview = {
     replaces: number | null;
     previousVersionId: number | null;
@@ -211,6 +233,7 @@ export type VersionReview = {
         reason?: string | null;
         title?: string | null;
     } | null;
+    misfit: Misfit | null;
     facts: {
         new: number;
         duplicate: number;
@@ -243,6 +266,7 @@ export type ApprovalDocument = {
         kind: 'similar' | 'same_content';
         title: string | null;
     } | null;
+    misfit: Misfit | null;
     sources: Pick<
         DocumentSourceView,
         'kind' | 'user' | 'emailId' | 'subject' | 'from'

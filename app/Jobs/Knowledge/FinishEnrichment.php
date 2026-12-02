@@ -7,10 +7,12 @@ use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeSummary;
+use App\Models\Run;
 use App\Services\Knowledge\Ai\Agents\DocumentSummarizer;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\Enrichment\TopicOrganizer;
 use App\Services\Knowledge\KnowledgeLanguage;
+use App\Services\Knowledge\Review\DocumentFit;
 use App\Services\Knowledge\Review\FactReconciler;
 use App\Services\Knowledge\TokenEstimator;
 use App\Services\Runs\LearnRunFinisher;
@@ -21,12 +23,13 @@ use Throwable;
  * Step 6: the document summary (from the section summaries), filing the
  * sections into folders, and embedding the new facts. Then a published
  * version is ready and the overviews of the folders it touched are refreshed;
- * a new one has its facts held against what is known and is ready for
- * approval, and the folders wait for that.
+ * a new one has its facts held against what is known, and itself against what
+ * the knowledge base is about, and is ready for approval; the folders wait for
+ * that.
  */
 class FinishEnrichment extends KnowledgeJob
 {
-    public function handle(AiGateway $ai, TopicOrganizer $topics, RunRecorder $steps, TokenEstimator $tokens, FactReconciler $reconciler, LearnRunFinisher $finisher): void
+    public function handle(AiGateway $ai, TopicOrganizer $topics, RunRecorder $steps, TokenEstimator $tokens, FactReconciler $reconciler, DocumentFit $fit, LearnRunFinisher $finisher): void
     {
         $version = DocumentVersion::query()->with('document')->findOrFail($this->versionId);
         $run = $this->currentRun();
@@ -64,6 +67,7 @@ class FinishEnrichment extends KnowledgeJob
                 report($e);
             }
 
+            $this->judgeFit($version, $run, $steps, $fit);
             $finisher->finish($run, $version);
             $version->document->touch();
 
@@ -74,6 +78,33 @@ class FinishEnrichment extends KnowledgeJob
         $version->document->touch();
 
         RefreshTopicSummaries::dispatch();
+    }
+
+    /**
+     * Whether it belongs here at all, once all there is to know of it is known.
+     */
+    private function judgeFit(DocumentVersion $version, Run $run, RunRecorder $steps, DocumentFit $fit): void
+    {
+        if (! $fit->canJudge()) {
+            $steps->skip($run, RunStepType::Fit, (string) __('There is nothing approved yet to hold it against.'));
+
+            return;
+        }
+
+        try {
+            $steps->run($run, RunStepType::Fit, function () use ($version, $fit): array {
+                $fit->judge($version);
+
+                return [];
+            });
+        } catch (Throwable $e) {
+            if (! $this->isLastAttempt()) {
+                throw $e;
+            }
+
+            // Reviewable without it.
+            report($e);
+        }
     }
 
     /**

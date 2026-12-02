@@ -7,6 +7,7 @@ use App\Enums\DocumentType;
 use App\Enums\Locale;
 use App\Enums\RunStatus;
 use App\Enums\SourceKind;
+use App\Jobs\Knowledge\RefreshKnowledgeProfile;
 use App\Models\Document;
 use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
@@ -91,6 +92,7 @@ class DocumentIntake
     public function delete(Document $document, bool $keepFacts): array
     {
         $directory = self::directory($document);
+        $published = $document->current_version_id !== null;
 
         $result = DB::transaction(function () use ($document, $keepFacts): array {
             $result = $this->facts->release($document, $keepFacts);
@@ -113,6 +115,10 @@ class DocumentIntake
         });
 
         Storage::disk((string) config('knowledge.disk'))->deleteDirectory($directory);
+
+        if ($published) {
+            RefreshKnowledgeProfile::dispatch();
+        }
 
         return $result;
     }

@@ -9,6 +9,7 @@ use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeFact;
+use App\Models\KnowledgeProfile;
 use App\Models\KnowledgeSummary;
 use App\Models\KnowledgeTopic;
 use App\Models\KnowledgeTopicLink;
@@ -87,6 +88,11 @@ class KnowledgeSnapshot
             'facts' => $this->rows(KnowledgeFact::query()->orderBy('id')->get(), vectors: true),
             'topics' => $this->rows(KnowledgeTopic::query()->orderBy('depth')->orderBy('id')->get(), vectors: true),
             'links' => $this->rows(KnowledgeTopicLink::query()->orderBy('id')->get()),
+            // Who wrote it stays behind.
+            'profiles' => array_map(
+                fn (array $row): array => array_diff_key($row, ['edited_by_user_id' => true]),
+                $this->rows(KnowledgeProfile::query()->get()),
+            ),
             'usage' => $this->rows(AiUsageRecord::query()->orderBy('id')->get()),
         ];
 
@@ -116,7 +122,7 @@ class KnowledgeSnapshot
 
         $users = User::query()->pluck('id', 'email');
         /** @var array<string, array<int, int>> $map old id => new id, per kind */
-        $map = ['document' => [], 'document_version' => [], 'document_section' => [], 'knowledge_chunk' => [], 'knowledge_fact' => [], 'knowledge_topic' => [], 'run' => []];
+        $map = ['document' => [], 'document_version' => [], 'document_section' => [], 'knowledge_chunk' => [], 'knowledge_fact' => [], 'knowledge_topic' => [], 'knowledge_profile' => [], 'run' => []];
         // By reference: the map fills up as rows are inserted.
         $ref = function (string $kind, mixed $id) use (&$map): ?int {
             return $id === null ? null : ($map[$kind][(int) $id] ?? null);
@@ -245,6 +251,11 @@ class KnowledgeSnapshot
             if ($id !== null && $topic !== null) {
                 $this->insert(new KnowledgeTopicLink, [...$row, 'topic_id' => $topic, 'linkable_id' => $id]);
             }
+        }
+
+        foreach ($this->list($data, 'profiles') as $row) {
+            $profile = KnowledgeProfile::query()->first() ?? $this->insert(new KnowledgeProfile, $row);
+            $map['knowledge_profile'][(int) $row['id']] = $profile->id;
         }
 
         foreach ($this->list($data, 'usage') as $row) {

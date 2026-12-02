@@ -5,6 +5,7 @@ namespace App\Services\Mail\Interpretation;
 use App\Enums\FactStatus;
 use App\Enums\StatementReviewStatus;
 use App\Enums\StatementVerdict;
+use App\Jobs\Knowledge\RefreshKnowledgeProfile;
 use App\Models\KnowledgeFact;
 use App\Models\Statement;
 use App\Models\User;
@@ -60,6 +61,9 @@ class StatementReview
         if ($written !== [] && $statement->run->email !== null) {
             $this->facts->embed($statement->run->email, $written);
         }
+
+        // One more thing the knowledge base knows.
+        RefreshKnowledgeProfile::dispatch();
     }
 
     public function reject(Statement $statement, User $reviewer): void

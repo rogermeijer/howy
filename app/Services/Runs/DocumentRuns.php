@@ -28,6 +28,9 @@ class DocumentRuns
                 $this->ledger->supersede($previous);
             }
 
+            // Judged anew at the end of it.
+            $version->update(['fit' => null]);
+
             return $this->ledger->start(
                 RunKind::Learn,
                 $trigger,
