@@ -2,8 +2,11 @@
 
 namespace Tests\Feature\Mail;
 
-use App\Enums\InterpretationOutcome;
+use App\Enums\AttachmentDecision;
 use App\Enums\ProcessingStatus;
+use App\Enums\RunOutcome;
+use App\Enums\RunStatus;
+use App\Enums\RunTrigger;
 use App\Enums\SenderAccess;
 use App\Enums\SourceKind;
 use App\Facades\Tenancy;
@@ -13,7 +16,6 @@ use App\Models\Document;
 use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
 use App\Models\Mailbox;
 use App\Models\User;
 use App\Services\Gmail\GmailClient;
@@ -28,6 +30,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Tests\Concerns\FakesKnowledgeAi;
 use Tests\Fixtures\GmailFixtures;
+use Tests\Support\Interpreted;
 use Tests\TestCase;
 
 /**
@@ -78,7 +81,7 @@ class MailAttachmentTest extends TestCase
         Tenancy::for($this->account, function () use ($email) {
             $version = DocumentVersion::query()->with('document')->sole();
             $this->assertSame('Verlofregeling 2027', $version->document->title);
-            $this->assertSame(ProcessingStatus::Review, $version->status);
+            $this->assertSame(ProcessingStatus::Review, $version->displayStatus());
             $this->assertSame(hash('sha256', self::PDF), $version->sha256);
             $this->assertTrue($version->isFromMail());
 
@@ -87,17 +90,25 @@ class MailAttachmentTest extends TestCase
             $this->assertSame($email->id, $source->email_id);
             $this->assertStringContainsString('De nieuwe verlofregeling.', (string) $source->context);
 
-            $attachment = $email->fresh()?->attachments[0];
-            $this->assertSame('new', $attachment['decision'] ?? null);
-            $this->assertSame($version->id, $attachment['document_version_id'] ?? null);
+            $attachment = $email->attachmentDecisions()->sole();
+            $this->assertSame(AttachmentDecision::New, $attachment->decision);
+            $this->assertSame($version->id, $attachment->document_version_id);
 
-            // Its facts are proposed, like a mail's. The document waits in
-            // the knowledge base; the mail itself does not, and reads as
-            // having proposed something.
+            // Learned from in a run of its own, set off by the mail's, which
+            // waits along with it.
+            $run = $version->currentRun()->sole();
+            $read = $email->readRun()->sole();
+            $this->assertSame($read->id, $run->parent_id);
+            $this->assertSame(RunTrigger::Attachment, $run->trigger);
+            $this->assertSame(RunStatus::ActionRequired, $run->status);
+            $this->assertSame(RunStatus::ActionRequired, $read->status);
+
+            // Its facts are proposed, like a mail's; the mail has no
+            // statement waiting, and reads as having proposed something.
             $this->assertTrue($version->facts()->exists());
-            $interpretation = EmailInterpretation::query()->where('email_id', $email->id)->sole();
+            $interpretation = (new Interpreted($email));
             $this->assertFalse($interpretation->needs_review);
-            $this->assertSame(InterpretationOutcome::Added, $interpretation->outcome);
+            $this->assertSame(RunOutcome::Added, $interpretation->outcome);
         });
     }
 
@@ -110,9 +121,10 @@ class MailAttachmentTest extends TestCase
         $this->actingAs(User::factory()->withAccount($this->account)->create())
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('documents.0.title', 'Verlofregeling 2027')
-                ->where('documents.0.sources.0.emailId', $email->id)
-                ->has('mails', 0));
+                ->where('groups.0.mail.emailId', $email->id)
+                ->where('groups.0.documents.0.title', 'Verlofregeling 2027')
+                ->where('groups.0.documents.0.sources.0.emailId', $email->id)
+                ->has('groups.0.statements', 0));
     }
 
     public function test_an_attachment_judged_not_to_be_knowledge_stays_out(): void
@@ -124,10 +136,10 @@ class MailAttachmentTest extends TestCase
 
         Tenancy::for($this->account, function () use ($email) {
             $this->assertSame(0, Document::query()->count());
-            $attachment = $email->fresh()?->attachments[0];
-            $this->assertSame('ignored', $attachment['decision'] ?? null);
-            $this->assertSame('Een factuur.', $attachment['reason'] ?? null);
-            $this->assertSame(InterpretationOutcome::NoAction, EmailInterpretation::query()->where('email_id', $email->id)->value('outcome'));
+            $attachment = $email->attachmentDecisions()->sole();
+            $this->assertSame(AttachmentDecision::Ignored, $attachment->decision);
+            $this->assertSame('Een factuur.', $attachment->reason);
+            $this->assertSame(RunOutcome::NoAction, (new Interpreted($email))->outcome);
         });
     }
 
@@ -136,14 +148,13 @@ class MailAttachmentTest extends TestCase
         $this->classifierSays([['id' => 'A1', 'use' => 'knowledge', 'reason' => 'De nieuwe verlofregeling.']]);
 
         $email = $this->email('m1', [$this->pdf()]);
-        Tenancy::for($this->account, fn () => EmailInterpretation::query()->create(['email_id' => $email->id, 'sender_access' => SenderAccess::Answer]));
-        $this->interpret($email);
+        $this->interpret($email, SenderAccess::Answer);
 
         Tenancy::for($this->account, function () use ($email) {
             $this->assertSame(0, Document::query()->count());
             // Undecided, so an administrator can still add it by hand.
-            $this->assertNull($email->fresh()?->attachments[0]['decision'] ?? null);
-            $this->assertSame(InterpretationOutcome::NoAction, EmailInterpretation::query()->where('email_id', $email->id)->value('outcome'));
+            $this->assertNull($email->attachmentDecisions()->sole()->decision);
+            $this->assertSame(RunOutcome::NoAction, (new Interpreted($email))->outcome);
         });
     }
 
@@ -162,8 +173,8 @@ class MailAttachmentTest extends TestCase
             $this->assertSame(1, DocumentVersion::query()->count());
             $this->assertSame(2, DocumentSource::query()->count());
             $this->assertTrue(DocumentSource::query()->where('email_id', $forward->id)->where('filename', 'verlof (1).pdf')->exists());
-            $this->assertSame('known', $forward->fresh()?->attachments[0]['decision'] ?? null);
-            $this->assertSame(InterpretationOutcome::Duplicate, EmailInterpretation::query()->where('email_id', $forward->id)->value('outcome'));
+            $this->assertSame(AttachmentDecision::Known, $forward->attachmentDecisions()->sole()->decision);
+            $this->assertSame(RunOutcome::Duplicate, (new Interpreted($forward))->outcome);
         });
 
         // Read once: the pipeline ran for the first copy only.
@@ -180,9 +191,9 @@ class MailAttachmentTest extends TestCase
         $this->interpret($again);
 
         Tenancy::for($this->account, function () use ($again) {
-            $this->assertSame(ProcessingStatus::Rejected, DocumentVersion::query()->sole()->status);
-            $this->assertSame('known', $again->fresh()?->attachments[0]['decision'] ?? null);
-            $this->assertFalse(EmailInterpretation::query()->where('email_id', $again->id)->value('needs_review'));
+            $this->assertSame(ProcessingStatus::Rejected, DocumentVersion::query()->sole()->displayStatus());
+            $this->assertSame(AttachmentDecision::Known, $again->attachmentDecisions()->sole()->decision);
+            $this->assertFalse((new Interpreted($again))->needs_review);
         });
     }
 
@@ -199,8 +210,8 @@ class MailAttachmentTest extends TestCase
         $this->interpret($email);
 
         $this->assertSame(
-            ['decorative', 'unsupported', 'too_large', 'forwarded'],
-            array_column(Tenancy::for($this->account, fn () => $email->fresh()?->attachments ?? []), 'decision'),
+            [AttachmentDecision::Decorative, AttachmentDecision::Unsupported, AttachmentDecision::TooLarge, AttachmentDecision::Forwarded],
+            Tenancy::for($this->account, fn () => (new Interpreted($email))->attachments),
         );
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/attachments/'));
     }
@@ -218,8 +229,8 @@ class MailAttachmentTest extends TestCase
 
         Tenancy::for($this->account, function () use ($email) {
             $version = DocumentVersion::query()->sole();
-            $this->assertSame(ProcessingStatus::Review, $version->status);
-            $this->assertSame('new', $email->fresh()?->attachments[0]['decision'] ?? null);
+            $this->assertSame(ProcessingStatus::Review, $version->displayStatus());
+            $this->assertSame(AttachmentDecision::New, $email->attachmentDecisions()->sole()->decision);
         });
     }
 
@@ -270,8 +281,8 @@ class MailAttachmentTest extends TestCase
         ]));
     }
 
-    private function interpret(Email $email): void
+    private function interpret(Email $email, ?SenderAccess $access = null): void
     {
-        Tenancy::for($this->account, fn () => InterpretEmail::dispatchSync($email->id));
+        Tenancy::for($this->account, fn () => InterpretEmail::dispatchSync($email->id, access: $access));
     }
 }

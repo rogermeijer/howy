@@ -5,8 +5,8 @@ import { PageHeader } from '@/components/cc/page-header';
 import { ChunkCard } from '@/components/knowledge/chunk-card';
 import { DocumentTypeBadge } from '@/components/knowledge/document-type-badge';
 import { isProcessing } from '@/components/knowledge/labels';
-import { ProcessingTimeline } from '@/components/knowledge/processing-timeline';
 import { SectionTree, changeLabels } from '@/components/knowledge/section-tree';
+import { RunCard } from '@/components/runs/run-card';
 import { StatusPipeline } from '@/components/knowledge/status-pipeline';
 import {
     ReviewDecision,
@@ -35,7 +35,7 @@ import topicRoutes from '@/routes/knowledge/topics';
 import type {
     FactView,
     KnowledgeDocument,
-    ProcessingStepView,
+    RunView,
     SectionDetail,
     SectionNode,
     VersionOption,
@@ -48,7 +48,8 @@ type Props = {
     version: { id: number; version_number: number } | null;
     sections: SectionNode[];
     section: SectionDetail | null;
-    steps: ProcessingStepView[];
+    /** Every time the version was processed, newest first. */
+    runs: RunView[];
     review: VersionReview | null;
     canManage: boolean;
 };
@@ -92,7 +93,7 @@ export default function DocumentInspector({
     version,
     sections,
     section,
-    steps,
+    runs,
     review,
     canManage,
 }: Props) {
@@ -119,7 +120,7 @@ export default function DocumentInspector({
                 'versions',
                 'sections',
                 'section',
-                'steps',
+                'runs',
                 'review',
             ],
         },
@@ -344,8 +345,20 @@ export default function DocumentInspector({
                         }}
                     />
                 ) : tab === 'processing' ? (
-                    <div className="cc-panel px-6 py-2">
-                        <ProcessingTimeline steps={steps} />
+                    <div className="flex flex-col gap-3">
+                        {runs.length === 0 && (
+                            <p className="cc-panel cc-caption px-6 py-10 text-center">
+                                {t('Processing has not started yet.')}
+                            </p>
+                        )}
+                        {runs.map((run) => (
+                            <RunCard
+                                key={run.id}
+                                run={run}
+                                links={false}
+                                open={run.id === runs[0].id}
+                            />
+                        ))}
                     </div>
                 ) : sections.length === 0 ? (
                     <div className="cc-panel flex flex-col items-center gap-3 px-6 py-14 text-center">

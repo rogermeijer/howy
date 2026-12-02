@@ -2,21 +2,21 @@
 
 namespace Tests\Feature\Mail;
 
-use App\Enums\InterpretationMode;
 use App\Enums\MailboxStatus;
 use App\Enums\OutboundMailKind;
 use App\Enums\OutboundMailStatus;
 use App\Enums\OutboundSkipReason;
 use App\Enums\ReplyStatus;
+use App\Enums\RunKind;
 use App\Enums\SenderAccess;
 use App\Facades\Tenancy;
 use App\Mail\Content\RenderedMail;
 use App\Models\Account;
 use App\Models\Colleague;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
 use App\Models\Mailbox;
 use App\Models\OutboundMail;
+use App\Models\Run;
 use App\Services\Gmail\GmailClient;
 use App\Services\Mail\HowyMailer;
 use App\Services\Mail\Interpretation\ComposedReply;
@@ -185,18 +185,19 @@ class HowyMailerTest extends TestCase
     {
         $this->fakeGmailSend('reply-7', 'thread-1');
         $this->mailbox->forceFill(['status' => MailboxStatus::NeedsReauth])->save();
-        [$email, $interpretation] = $this->question();
+        [$email, $run] = $this->question();
 
-        Tenancy::for($this->account, fn () => app(ThreadReplier::class)->reply($interpretation, $email, new ComposedReply('Je hebt 25 dagen.', '<p>Je hebt 25 dagen.</p>')));
+        Tenancy::for($this->account, fn () => app(ThreadReplier::class)->reply($run, $email, new ComposedReply('Je hebt 25 dagen.', '<p>Je hebt 25 dagen.</p>'), OutboundMailKind::Answer));
 
-        $this->assertSame(ReplyStatus::Waiting, $interpretation->reply_status);
         $mail = Tenancy::for($this->account, fn () => OutboundMail::query()->sole());
+        $this->assertSame(ReplyStatus::Waiting, ReplyStatus::of($mail));
+        $this->assertSame($run->id, $mail->run_id);
         $this->assertSame(OutboundMailKind::Answer, $mail->kind);
         $this->assertSame(OutboundMailStatus::Pending, $mail->status);
         $this->assertSame('Re: Vakantiedagen', $mail->subject);
 
         // Interpreted again meanwhile: the waiting reply is not doubled.
-        Tenancy::for($this->account, fn () => app(ThreadReplier::class)->reply($interpretation, $email, new ComposedReply('Iets anders.', '<p>Iets anders.</p>')));
+        Tenancy::for($this->account, fn () => app(ThreadReplier::class)->reply($run, $email, new ComposedReply('Iets anders.', '<p>Iets anders.</p>'), OutboundMailKind::Answer));
         $this->assertSame(1, Tenancy::for($this->account, fn () => OutboundMail::query()->count()));
 
         // A reply does not wait for working hours: Sunday night will do.
@@ -205,9 +206,9 @@ class HowyMailerTest extends TestCase
         $this->travelTo(Carbon::parse('2026-11-15 23:00', 'Europe/Amsterdam'));
         $this->artisan('adoption:send')->assertSuccessful();
 
-        $interpretation = Tenancy::for($this->account, fn () => $interpretation->refresh());
-        $this->assertSame(ReplyStatus::Sent, $interpretation->reply_status);
-        $this->assertSame('reply-7', $interpretation->reply_provider_message_id);
+        $mail = Tenancy::for($this->account, fn () => $mail->refresh());
+        $this->assertSame(ReplyStatus::Sent, ReplyStatus::of($mail));
+        $this->assertSame('reply-7', $mail->provider_message_id);
 
         Http::assertSent(fn (Request $request): bool => $request->url() === GmailClient::BASE_URL.'/messages/send'
             && $request['threadId'] === 'thread-1'
@@ -256,7 +257,7 @@ class HowyMailerTest extends TestCase
     }
 
     /**
-     * @return array{Email, EmailInterpretation}
+     * @return array{Email, Run}
      */
     private function question(): array
     {
@@ -270,11 +271,7 @@ class HowyMailerTest extends TestCase
                 'to' => [['name' => null, 'email' => 'howy@noordkade.nl']],
             ]);
 
-            return [$email, EmailInterpretation::query()->create([
-                'email_id' => $email->id,
-                'mode' => InterpretationMode::Addressed,
-                'sender_access' => SenderAccess::LearnAndAnswer,
-            ])];
+            return [$email, Run::factory()->reading($email)->create(['kind' => RunKind::Answer])];
         });
     }
 

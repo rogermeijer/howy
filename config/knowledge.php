@@ -124,6 +124,10 @@ return [
         'answer_min_confidence' => (float) env('KNOWLEDGE_MAIL_ANSWER_MIN_CONFIDENCE', 0.75),
         // Characters of the message a reply answers, given as context.
         'context_max_chars' => 3000,
+        // Characters of the rest of the thread, with what Howy did with it.
+        'thread_max_chars' => 6000,
+        // How long a mail waits for earlier mails of its thread to be read.
+        'thread_wait_minutes' => 15,
         // Read once: a paragraph needs this many letters and digits to be
         // recognised again (shorter ones are greetings and sign-offs), and a
         // quoted message counts as read when this share of it was.

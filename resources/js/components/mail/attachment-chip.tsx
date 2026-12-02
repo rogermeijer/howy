@@ -46,7 +46,9 @@ export function AttachmentChip({ emailId, attachment, canAdd }: Props) {
                 ? t(decisionLabels.known)
                 : document.status === 'ready'
                   ? t('In the knowledge base')
-                  : t('Being processed')
+                  : document.status === 'failed'
+                    ? t('Processing failed')
+                    : t('Being processed')
         : attachment.decision
           ? t(decisionLabels[attachment.decision] ?? 'Not added')
           : null;

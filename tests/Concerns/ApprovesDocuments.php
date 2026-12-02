@@ -2,7 +2,6 @@
 
 namespace Tests\Concerns;
 
-use App\Enums\ProcessingStatus;
 use App\Facades\Tenancy;
 use App\Models\Account;
 use App\Models\DocumentVersion;
@@ -19,10 +18,10 @@ trait ApprovesDocuments
     {
         Tenancy::for($account, function () use ($reviewer): void {
             $versions = DocumentVersion::query()
-                ->where('status', ProcessingStatus::Review)
                 ->whereNull('approved_at')
                 ->orderBy('version_number')
-                ->get();
+                ->get()
+                ->filter(fn (DocumentVersion $version): bool => $version->awaitsApproval());
 
             foreach ($versions as $version) {
                 app(DocumentReview::class)->approve($version, $reviewer);

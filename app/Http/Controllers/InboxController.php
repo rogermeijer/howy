@@ -38,8 +38,8 @@ class InboxController extends Controller
             $items = $messages->get($thread->mailbox_id.'|'.$thread->provider_thread_id, new Collection);
             $first = $items->first();
             $latest = $items->last();
-            // The thread is about its latest interpreted message.
-            $interpreted = $items->last(fn (Email $email): bool => $email->interpretation !== null)?->interpretation;
+            // The thread is about the latest message Howy did something with.
+            $interpretation = $items->reverse()->map(fn (Email $email): ?array => $presenter->brief($email))->first(fn (?array $brief): bool => $brief !== null);
 
             return [
                 'id' => $latest?->id,
@@ -55,7 +55,7 @@ class InboxController extends Controller
                 'lastReceivedAt' => $latest?->received_at?->toIso8601String(),
                 'messagesCount' => (int) $thread->getAttribute('messages_count'),
                 'hasAttachments' => (bool) $thread->getAttribute('any_attachments'),
-                'interpretation' => $interpreted !== null ? $presenter->brief($interpreted) : null,
+                'interpretation' => $interpretation,
             ];
         });
 
@@ -81,10 +81,10 @@ class InboxController extends Controller
         return Email::query()
             ->whereIn('provider_thread_id', $threads->pluck('provider_thread_id')->unique()->values())
             ->whereIn('mailbox_id', $threads->pluck('mailbox_id')->unique()->values())
-            ->with('interpretation')
+            ->with(InterpretationPresenter::briefLoads())
             ->oldest('received_at')
             ->oldest('id')
-            ->get(['id', 'mailbox_id', 'provider_thread_id', 'subject', 'from_name', 'from_email', 'snippet', 'content_text', 'received_at'])
+            ->get(['id', 'mailbox_id', 'provider_thread_id', 'subject', 'from_name', 'from_email', 'snippet', 'content_text', 'received_at', 'source', 'skip_reason', 'skip_reference_ids'])
             ->groupBy(fn (Email $email): string => $email->mailbox_id.'|'.$email->provider_thread_id)
             ->toBase();
     }

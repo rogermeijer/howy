@@ -103,6 +103,28 @@ export function StatementCard({
                     {statement.explanation}
                 </p>
             )}
+            {statement.corrects && (
+                <p
+                    className={cn(
+                        'text-[12px]',
+                        light ? 'text-cc-muted' : 'text-cc-faint',
+                    )}
+                >
+                    {t('Takes the place of: “:statement”', {
+                        statement: statement.corrects,
+                    })}
+                </p>
+            )}
+            {statement.review === 'replaced' && (
+                <p
+                    className={cn(
+                        'text-[12px]',
+                        light ? 'text-cc-muted' : 'text-cc-faint',
+                    )}
+                >
+                    {t('Corrected by a later email')}
+                </p>
+            )}
             {statement.fromHistory && (
                 <p
                     className={cn(

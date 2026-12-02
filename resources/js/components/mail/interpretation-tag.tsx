@@ -1,18 +1,7 @@
-import type { InterpretationKind } from '@/components/cc/tag';
 import { Tag } from '@/components/cc/tag';
+import { RunTag } from '@/components/runs/run-tag';
 import { useTranslations } from '@/hooks/use-translations';
-import type { InterpretationBrief, InterpretationOutcome } from '@/types';
-
-const outcomeKinds: Record<InterpretationOutcome, InterpretationKind> = {
-    answered: 'question',
-    not_found: 'pending',
-    suggested: 'question',
-    unsure: 'noise',
-    added: 'knowledge',
-    duplicate: 'noise',
-    conflict: 'action',
-    no_action: 'noise',
-};
+import type { InterpretationBrief } from '@/types';
 
 /**
  * One tag that says where a mail stands: still being read, what came of it,
@@ -37,29 +26,17 @@ export function InterpretationTag({
         );
     }
 
-    const { status, statusLabel, outcome, outcomeLabel } = interpretation;
+    const { status } = interpretation;
 
-    if (status === 'done' && outcome !== null) {
+    if (status === 'skipped') {
         return (
             <Tag
-                kind={outcomeKinds[outcome]}
-                label={outcomeLabel ?? statusLabel}
+                kind="noise"
+                label={interpretation.statusLabel}
                 className={className}
             />
         );
     }
 
-    return (
-        <Tag
-            kind={
-                status === 'failed'
-                    ? 'action'
-                    : status === 'skipped'
-                      ? 'noise'
-                      : 'pending'
-            }
-            label={statusLabel}
-            className={className}
-        />
-    );
+    return <RunTag run={{ ...interpretation, status }} className={className} />;
 }

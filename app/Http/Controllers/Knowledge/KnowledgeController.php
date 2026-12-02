@@ -34,7 +34,7 @@ class KnowledgeController extends Controller
 
         $recent = Document::query()
             ->listed()
-            ->with(['currentVersion', 'latestVersion', 'uploadedBy'])
+            ->with(['currentVersion', 'latestVersion.currentRun.steps', 'uploadedBy'])
             ->latest('updated_at')
             ->limit(12)
             ->get();

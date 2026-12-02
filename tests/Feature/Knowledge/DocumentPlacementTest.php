@@ -2,19 +2,23 @@
 
 namespace Tests\Feature\Knowledge;
 
+use App\Enums\AttachmentDecision;
 use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunOutcome;
+use App\Enums\RunStatus;
+use App\Enums\RunStepType;
 use App\Enums\SectionChange;
 use App\Facades\Tenancy;
 use App\Jobs\Mail\InterpretEmail;
 use App\Models\Account;
 use App\Models\Document;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentSection;
 use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
 use App\Models\Email;
 use App\Models\Mailbox;
+use App\Models\Run;
+use App\Models\RunStep;
 use App\Models\User;
 use App\Services\Gmail\GmailClient;
 use App\Services\Knowledge\Ai\Agents\ImageInterpreter;
@@ -73,7 +77,7 @@ class DocumentPlacementTest extends TestCase
 
             $v2 = DocumentVersion::query()->where('version_number', 2)->sole();
             $this->assertSame($handbook->id, $v2->document_id);
-            $this->assertSame(ProcessingStatus::Review, $v2->status);
+            $this->assertSame(ProcessingStatus::Review, $v2->displayStatus());
             $this->assertSame('version', $v2->placement['kind'] ?? null);
             $this->assertStringStartsWith("accounts/{$this->account->id}/documents/{$handbook->id}/v2/", $v2->path);
             Storage::disk('knowledge')->assertExists($v2->path);
@@ -82,7 +86,7 @@ class DocumentPlacementTest extends TestCase
             $changes = DocumentSection::query()->where('document_version_id', $v2->id)->pluck('change_type', 'heading')->all();
             $this->assertSame(SectionChange::Changed, $changes['3 Ziekmelding']);
             $this->assertSame(SectionChange::Unchanged, $changes['2.1 Vakantiedagen']);
-            $enrich = DocumentProcessingStep::query()->where('document_version_id', $v2->id)->where('step', ProcessingStep::Enrich)->sole();
+            $enrich = RunStep::query()->whereHas('run', fn ($query) => $query->where('document_version_id', $v2->id))->where('step', RunStepType::Enrich)->sole();
             $this->assertSame(1, $enrich->meta['requests'] ?? null);
 
             $this->assertTrue(DocumentSource::query()->where('document_version_id', $v2->id)->whereNotNull('email_id')->exists());
@@ -102,9 +106,15 @@ class DocumentPlacementTest extends TestCase
             $this->assertSame(1, $v1->version_number);
             $this->assertTrue(DocumentSource::query()->where('document_version_id', $v1->id)->where('email_id', $email->id)->exists());
 
-            $attachment = $email->fresh()?->attachments[0];
-            $this->assertSame('known', $attachment['decision'] ?? null);
-            $this->assertSame($v1->id, $attachment['document_version_id'] ?? null);
+            $attachment = $email->attachmentDecisions()->sole();
+            $this->assertSame(AttachmentDecision::Known, $attachment->decision);
+            $this->assertSame($v1->id, $attachment->document_version_id);
+
+            // The copy's run ended at the version it turned out to be; that
+            // version's own run is still the one that published it.
+            $run = Run::query()->where('parent_id', $email->readRun?->id)->sole();
+            $this->assertSame([RunStatus::Done, RunOutcome::Duplicate, $v1->id], [$run->status, $run->outcome, $run->document_version_id]);
+            $this->assertSame(RunOutcome::Published, $v1->currentRun?->outcome);
         });
     }
 
@@ -135,11 +145,11 @@ class DocumentPlacementTest extends TestCase
 
         Tenancy::for($this->account, function () use ($first, $again) {
             $version = DocumentVersion::query()->sole();
-            $this->assertSame(ProcessingStatus::Rejected, $version->status);
+            $this->assertSame(ProcessingStatus::Rejected, $version->displayStatus());
             $this->assertSame(0, Document::query()->listed()->count());
 
-            $this->assertSame('ignored', $first->fresh()?->attachments[0]['decision'] ?? null);
-            $this->assertSame('known', $again->fresh()?->attachments[0]['decision'] ?? null);
+            $this->assertSame(AttachmentDecision::Ignored, $first->attachmentDecisions()->sole()->decision);
+            $this->assertSame(AttachmentDecision::Known, $again->attachmentDecisions()->sole()->decision);
         });
 
         // Read once.

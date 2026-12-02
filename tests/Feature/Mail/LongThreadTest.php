@@ -3,9 +3,10 @@
 namespace Tests\Feature\Mail;
 
 use App\Enums\DocumentType;
+use App\Enums\EmailSkipReason;
 use App\Enums\FingerprintUse;
-use App\Enums\InterpretationOutcome;
 use App\Enums\ProcessingStatus;
+use App\Enums\RunOutcome;
 use App\Enums\SenderAccess;
 use App\Facades\Tenancy;
 use App\Jobs\Mail\InterpretEmail;
@@ -14,7 +15,6 @@ use App\Models\Document;
 use App\Models\DocumentSource;
 use App\Models\Email;
 use App\Models\EmailFingerprint;
-use App\Models\EmailInterpretation;
 use App\Models\Mailbox;
 use App\Services\Knowledge\Ai\Agents\EmailClassifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Storage;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Tests\Concerns\FakesGmailSending;
 use Tests\Concerns\FakesKnowledgeAi;
+use Tests\Support\Interpreted;
 use Tests\TestCase;
 
 /**
@@ -76,7 +77,7 @@ class LongThreadTest extends TestCase
             // Not also given as mere context.
             && ! str_contains($prompt->prompt, '<earlier>'));
 
-        $this->assertSame(InterpretationOutcome::Added, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Added, $interpretation->outcome);
         $this->assertTrue($interpretation->statements[0]['from_history'] ?? false);
         $this->assertTrue(Tenancy::for($this->account, fn () => EmailFingerprint::query()->where('handled_as', FingerprintUse::Statements)->where('kind', 'message')->exists()));
     }
@@ -93,7 +94,7 @@ class LongThreadTest extends TestCase
             $document = Document::query()->with('latestVersion')->sole();
             $this->assertSame(DocumentType::Correspondence, $document->type);
             $this->assertSame('Servicebus', $document->title);
-            $this->assertSame(ProcessingStatus::Review, $document->latestVersion?->status);
+            $this->assertSame(ProcessingStatus::Review, $document->latestVersion?->displayStatus());
             $this->assertTrue(DocumentSource::query()->where('email_id', $email->id)->exists());
 
             // Oldest first, one section per message.
@@ -103,7 +104,7 @@ class LongThreadTest extends TestCase
 
             $this->assertTrue(EmailFingerprint::query()->where('handled_as', FingerprintUse::Document)->where('document_version_id', $document->latestVersion?->id)->exists());
             // Its statement waits for approval, beside the document.
-            $this->assertTrue(EmailInterpretation::query()->where('email_id', $email->id)->value('needs_review'));
+            $this->assertTrue((new Interpreted($email))->needs_review);
         });
 
         $this->assertNotNull($interpretation->outcome);
@@ -112,9 +113,7 @@ class LongThreadTest extends TestCase
     public function test_long_history_from_a_sender_howy_may_only_answer_is_not_filed(): void
     {
         $email = $this->email('long', 'Re: Servicebus', 'Wanneer rijdt de servicebus?', $this->longHistory());
-        Tenancy::for($this->account, fn () => EmailInterpretation::query()->create(['email_id' => $email->id, 'sender_access' => SenderAccess::Answer]));
-
-        $this->interpret($email);
+        $this->interpret($email, SenderAccess::Answer);
 
         EmailClassifier::assertPrompted(fn (AgentPrompt $prompt) => ! str_contains($prompt->prompt, '<history')
             && ! str_contains($prompt->prompt, 'Bericht 3 over de servicebus'));
@@ -131,7 +130,7 @@ class LongThreadTest extends TestCase
         $thanks = $this->email('thanks', 'Re: Servicebus', null, [$this->quote('Tom Bakker', 'Ik zet Howy erbij, zodat dit vastligt.'), ...$history], inReplyTo: '<long@mail.gmail.com>');
         $interpretation = $this->interpret($thanks);
 
-        $this->assertSame(InterpretationOutcome::Duplicate, $interpretation->outcome);
+        $this->assertSame(EmailSkipReason::NothingNew, $interpretation->skip_reason);
         EmailClassifier::assertPromptedTimes(1);
         $this->assertSame(1, Tenancy::for($this->account, fn () => Document::query()->count()));
     }
@@ -142,7 +141,7 @@ class LongThreadTest extends TestCase
 
         $again = $this->email('fwd2', 'Fwd: Servicebus', null, [$this->quote('Anna de Vries', '> '.self::DECISION)], thread: 'thread-other');
 
-        $this->assertSame(InterpretationOutcome::Duplicate, $this->interpret($again)->outcome);
+        $this->assertSame(EmailSkipReason::NothingNew, $this->interpret($again)->skip_reason);
         EmailClassifier::assertPromptedTimes(1);
     }
 
@@ -190,10 +189,10 @@ class LongThreadTest extends TestCase
         ]));
     }
 
-    private function interpret(Email $email): EmailInterpretation
+    private function interpret(Email $email, ?SenderAccess $access = null): Interpreted
     {
-        Tenancy::for($this->account, fn () => InterpretEmail::dispatchSync($email->id));
+        Tenancy::for($this->account, fn () => InterpretEmail::dispatchSync($email->id, access: $access));
 
-        return Tenancy::for($this->account, fn () => $email->interpretation()->sole());
+        return Tenancy::for($this->account, fn () => new Interpreted($email));
     }
 }

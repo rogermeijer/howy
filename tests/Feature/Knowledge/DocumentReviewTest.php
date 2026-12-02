@@ -4,14 +4,14 @@ namespace Tests\Feature\Knowledge;
 
 use App\Enums\FactStatus;
 use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Facades\Tenancy;
 use App\Models\Account;
 use App\Models\Document;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeFact;
+use App\Models\RunStep;
 use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\SectionEnricher;
 use App\Services\Knowledge\Search\KnowledgeSearch;
@@ -61,7 +61,7 @@ class DocumentReviewTest extends TestCase
         Tenancy::for($this->account, function () use ($document) {
             $version = DocumentVersion::query()->sole();
 
-            $this->assertSame(ProcessingStatus::Review, $version->status);
+            $this->assertSame(ProcessingStatus::Review, $version->displayStatus());
             $this->assertNull($document->fresh()?->current_version_id);
             $this->assertTrue(KnowledgeChunk::query()->get()->every(fn (KnowledgeChunk $chunk) => ! $chunk->is_current && $chunk->embedding !== null));
             $this->assertTrue(KnowledgeFact::query()->get()->every(fn (KnowledgeFact $fact) => $fact->status === FactStatus::Proposed));
@@ -86,7 +86,7 @@ class DocumentReviewTest extends TestCase
         Tenancy::for($this->account, function () use ($document) {
             $version = DocumentVersion::query()->sole();
 
-            $this->assertSame(ProcessingStatus::Ready, $version->status);
+            $this->assertSame(ProcessingStatus::Ready, $version->displayStatus());
             $this->assertSame($this->admin->id, $version->approved_by_user_id);
             $this->assertSame($version->id, $document->fresh()?->current_version_id);
             $this->assertTrue(KnowledgeFact::query()->get()->every(fn (KnowledgeFact $fact) => $fact->status === FactStatus::Core));
@@ -107,7 +107,7 @@ class DocumentReviewTest extends TestCase
         Tenancy::for($this->account, function () use ($document) {
             [$v1, $v2] = DocumentVersion::query()->orderBy('version_number')->get()->all();
 
-            $this->assertSame(ProcessingStatus::Review, $v2->status);
+            $this->assertSame(ProcessingStatus::Review, $v2->displayStatus());
             $this->assertSame($v1->id, $document->fresh()?->current_version_id);
             $this->assertStringContainsString('09:00', $this->search()->passages[0]->text ?? '');
         });
@@ -131,7 +131,7 @@ class DocumentReviewTest extends TestCase
         $carried = Tenancy::for($this->account, fn () => KnowledgeFact::query()->where('statement', 'Regel uit 3 Ziekmelding.')->where('status', FactStatus::Core)->sole());
 
         // Nothing changed about it, so nothing was sent to the fact check.
-        $check = Tenancy::for($this->account, fn () => DocumentProcessingStep::query()->whereHas('version', fn ($query) => $query->where('version_number', 2))->where('step', ProcessingStep::Reconcile)->sole());
+        $check = Tenancy::for($this->account, fn () => RunStep::query()->whereHas('run.documentVersion', fn ($query) => $query->where('version_number', 2))->where('step', RunStepType::Reconcile)->sole());
         $this->assertSame(0, $check->meta['checked'] ?? null);
 
         $this->approve($document);
@@ -201,7 +201,7 @@ class DocumentReviewTest extends TestCase
 
         Tenancy::for($this->account, function () {
             // Only the row is left: no content, no file, not listed.
-            $this->assertSame(ProcessingStatus::Rejected, DocumentVersion::query()->sole()->status);
+            $this->assertSame(ProcessingStatus::Rejected, DocumentVersion::query()->sole()->displayStatus());
             $this->assertSame(0, Document::query()->listed()->count());
             $this->assertSame(0, KnowledgeChunk::query()->count());
             $this->assertSame(0, KnowledgeFact::query()->count());
@@ -222,7 +222,7 @@ class DocumentReviewTest extends TestCase
 
         Tenancy::for($this->account, function () {
             $version = DocumentVersion::query()->sole();
-            $this->assertSame(ProcessingStatus::Review, $version->status);
+            $this->assertSame(ProcessingStatus::Review, $version->displayStatus());
             $this->assertSame(1, Document::query()->listed()->count());
         });
     }
@@ -243,7 +243,7 @@ class DocumentReviewTest extends TestCase
             ->assertRedirect(route('knowledge.documents.show', $document));
 
         Tenancy::for($this->account, function () use ($document, $facts) {
-            $this->assertSame(ProcessingStatus::Rejected, DocumentVersion::query()->where('version_number', 2)->sole()->status);
+            $this->assertSame(ProcessingStatus::Rejected, DocumentVersion::query()->where('version_number', 2)->sole()->displayStatus());
             $this->assertSame(1, $document->fresh()?->currentVersion?->version_number);
             $this->assertSame($facts, KnowledgeFact::query()->where('status', FactStatus::Core)->count());
             $this->assertStringContainsString('09:00', $this->search()->passages[0]->text ?? '');
@@ -268,7 +268,7 @@ class DocumentReviewTest extends TestCase
         $this->actingAs($member)->post(route('knowledge.documents.versions.approve', [$document, $this->latest($document)]))->assertForbidden();
         $this->actingAs($member)->post(route('knowledge.documents.versions.reject', [$document, $this->latest($document)]))->assertForbidden();
 
-        $this->assertSame(ProcessingStatus::Review, Tenancy::for($this->account, fn () => DocumentVersion::query()->sole()->status));
+        $this->assertSame(ProcessingStatus::Review, Tenancy::for($this->account, fn () => DocumentVersion::query()->sole()->displayStatus()));
     }
 
     public function test_the_top_bar_counts_versions_waiting_for_approval_for_admins(): void

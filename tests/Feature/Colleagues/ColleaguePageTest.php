@@ -3,23 +3,23 @@
 namespace Tests\Feature\Colleagues;
 
 use App\Enums\EmailIntent;
-use App\Enums\InterpretationOutcome;
+use App\Enums\RunOutcome;
 use App\Enums\SenderAccess;
 use App\Facades\Tenancy;
 use App\Models\Account;
 use App\Models\Colleague;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
 use App\Models\Mailbox;
 use App\Models\MailboxRule;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\ReadsMail;
 use Tests\TestCase;
 
 class ColleaguePageTest extends TestCase
 {
-    use RefreshDatabase;
+    use ReadsMail, RefreshDatabase;
 
     private Account $account;
 
@@ -55,9 +55,9 @@ class ColleaguePageTest extends TestCase
     public function test_the_list_shows_what_howy_does_where_their_mails_stand_and_what_they_did(): void
     {
         $anna = $this->colleague('anna@noordkade.nl', ['name' => 'Anna de Boer', 'last_mail_at' => now()->subDay()]);
-        $this->mail($anna, intent: EmailIntent::Question, outcome: InterpretationOutcome::Answered);
-        $this->mail($anna, intent: EmailIntent::Information, outcome: InterpretationOutcome::Added);
-        $this->mail($anna, intent: EmailIntent::Information, outcome: InterpretationOutcome::Duplicate);
+        $this->mail($anna, intent: EmailIntent::Question, outcome: RunOutcome::Answered);
+        $this->mail($anna, intent: EmailIntent::Information, outcome: RunOutcome::Added);
+        $this->mail($anna, intent: EmailIntent::Information, outcome: RunOutcome::Duplicate);
         $this->colleague('piet@klant.nl', ['receives_mail' => false]);
 
         $this->actingAs($this->admin)
@@ -168,7 +168,7 @@ class ColleaguePageTest extends TestCase
     {
         $support = Tenancy::for($this->account, fn () => Mailbox::factory()->rules(SenderAccess::Learn)->create(['email_address' => 'support@noordkade.nl']));
         $anna = $this->colleague('anna@noordkade.nl');
-        $this->mail($anna, intent: EmailIntent::Question, outcome: InterpretationOutcome::Answered, subject: 'Vakantiedagen');
+        $this->mail($anna, intent: EmailIntent::Question, outcome: RunOutcome::Answered, subject: 'Vakantiedagen');
         Tenancy::for($this->account, fn () => MailboxRule::query()->create(['mailbox_id' => $support->id, 'colleague_id' => $anna->id, 'access' => SenderAccess::Answer]));
 
         $this->actingAs($this->admin)
@@ -389,12 +389,12 @@ class ColleaguePageTest extends TestCase
             ?? Colleague::factory()->create(['email' => $email, 'name' => null, 'home_mailbox_id' => $this->mailbox->id, ...$attributes]));
     }
 
-    private function mail(Colleague $colleague, EmailIntent $intent, InterpretationOutcome $outcome, ?string $subject = null): void
+    private function mail(Colleague $colleague, EmailIntent $intent, RunOutcome $outcome, ?string $subject = null): void
     {
         Tenancy::for($this->account, function () use ($colleague, $intent, $outcome, $subject): void {
             $email = Email::factory()->create(['mailbox_id' => $this->mailbox->id, 'from_email' => $colleague->email, 'subject' => $subject]);
             $email->colleague()->associate($colleague)->save();
-            EmailInterpretation::factory()->create(['email_id' => $email->id, 'intent' => $intent, 'outcome' => $outcome]);
+            $this->mailRead($email, $outcome, $intent);
         });
     }
 }

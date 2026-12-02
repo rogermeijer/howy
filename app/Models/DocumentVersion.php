@@ -3,18 +3,21 @@
 namespace App\Models;
 
 use App\Concerns\BelongsToAccount;
-use App\Enums\AccountTopic;
 use App\Enums\DocumentFormat;
 use App\Enums\ProcessingStatus;
+use App\Enums\RunKind;
+use App\Enums\RunStatus;
+use App\Enums\RunStepType;
 use App\Enums\SourceKind;
-use App\Events\AccountChanged;
 use Database\Factories\DocumentVersionFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphOne;
 use Illuminate\Support\Carbon;
@@ -37,13 +40,13 @@ use Illuminate\Support\Carbon;
  * @property string|null $text_sha256
  * @property array{kind: string, document_id?: int|null, version_number?: int|null, score?: float|null, reason?: string|null}|null $placement
  * @property int|null $page_count
- * @property ProcessingStatus $status
- * @property string|null $error
  * @property string|null $extracted_path
  * @property int|null $uploaded_by_user_id
  * @property Carbon|null $processed_at
  * @property Carbon|null $approved_at
  * @property int|null $approved_by_user_id
+ * @property Carbon|null $rejected_at
+ * @property string|null $rejection_reason
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Account $account
@@ -53,14 +56,16 @@ use Illuminate\Support\Carbon;
  * @property-read Collection<int, DocumentSection> $sections
  * @property-read Collection<int, KnowledgeChunk> $chunks
  * @property-read Collection<int, KnowledgeFact> $facts
- * @property-read Collection<int, DocumentProcessingStep> $steps
+ * @property-read Collection<int, Run> $runs
+ * @property-read Run|null $currentRun
  * @property-read Collection<int, DocumentSource> $sources
  * @property-read KnowledgeSummary|null $summary
  */
 #[Fillable([
     'document_id', 'version_number', 'original_filename', 'mime_type', 'size_bytes',
-    'disk', 'path', 'sha256', 'text_sha256', 'page_count', 'status', 'error', 'extracted_path', 'placement',
+    'disk', 'path', 'sha256', 'text_sha256', 'page_count', 'extracted_path', 'placement',
     'uploaded_by_user_id', 'processed_at', 'approved_at', 'approved_by_user_id',
+    'rejected_at', 'rejection_reason',
 ])]
 class DocumentVersion extends Model
 {
@@ -68,22 +73,6 @@ class DocumentVersion extends Model
 
     /** @use HasFactory<DocumentVersionFactory> */
     use HasFactory;
-
-    /**
-     * A version that comes to wait for approval, or stops waiting, moves the
-     * count in the top bar. The steps of the pipeline before it stay quiet.
-     */
-    protected static function booted(): void
-    {
-        static::saved(function (DocumentVersion $version): void {
-            $waited = $version->wasRecentlyCreated ? null : $version->getOriginal('status');
-
-            if ($version->wasChanged('approved_at')
-                || ($version->status === ProcessingStatus::Review) !== ($waited === ProcessingStatus::Review)) {
-                AccountChanged::dispatch($version->account_id, AccountTopic::Approvals);
-            }
-        });
-    }
 
     /**
      * @return BelongsTo<Document, $this>
@@ -134,11 +123,27 @@ class DocumentVersion extends Model
     }
 
     /**
-     * @return HasMany<DocumentProcessingStep, $this>
+     * Every time it was processed.
+     *
+     * @return HasMany<Run, $this>
      */
-    public function steps(): HasMany
+    public function runs(): HasMany
     {
-        return $this->hasMany(DocumentProcessingStep::class)->orderBy('id');
+        return $this->hasMany(Run::class)->where('kind', RunKind::Learn)->orderBy('id');
+    }
+
+    /**
+     * The run it is processed in, or was last. A copy that turned out to hold
+     * the same text points here too, but processed nothing.
+     *
+     * @return HasOne<Run, $this>
+     */
+    public function currentRun(): HasOne
+    {
+        return $this->hasOne(Run::class)->ofMany(['id' => 'max'], fn (Builder $query) => $query
+            ->where('kind', RunKind::Learn)
+            ->whereNull('superseded_at')
+            ->whereRaw("outcome is distinct from 'duplicate'"));
     }
 
     /**
@@ -192,12 +197,56 @@ class DocumentVersion extends Model
     }
 
     /**
-     * Where a version ends up once it has been embedded but a later step gave
-     * up: still searchable when it is published, still reviewable when not.
+     * An administrator kept it out. Only the row is left, so the same file is
+     * recognised when it is sent again and not proposed a second time.
      */
-    public function settledStatus(): ProcessingStatus
+    public function isRejected(): bool
     {
-        return $this->isApproved() ? ProcessingStatus::Searchable : ProcessingStatus::Review;
+        return $this->rejected_at !== null;
+    }
+
+    /**
+     * Fully processed and waiting for an administrator: nothing of it is
+     * searched until it is approved.
+     */
+    public function awaitsApproval(): bool
+    {
+        return ! $this->isApproved() && ! $this->isRejected() && $this->currentRun?->waitingStep(RunStepType::ConfirmPublish) !== null;
+    }
+
+    /**
+     * What it comes down to for whoever looks at it: the state of the version
+     * itself (published, rejected) and where its run is.
+     */
+    public function displayStatus(): ProcessingStatus
+    {
+        $run = $this->currentRun;
+
+        return match (true) {
+            $this->isRejected() => ProcessingStatus::Rejected,
+            $run === null => $this->isApproved() ? ProcessingStatus::Ready : ProcessingStatus::Queued,
+            $run->status === RunStatus::Failed => ProcessingStatus::Failed,
+            $run->status === RunStatus::ActionRequired => ProcessingStatus::Review,
+            $run->status === RunStatus::Queued => ProcessingStatus::Queued,
+            $run->status === RunStatus::Running => $this->stepStatus($run),
+            // Published: its content is there, also when a later step failed.
+            $this->isApproved() => ProcessingStatus::Ready,
+            default => ProcessingStatus::Queued,
+        };
+    }
+
+    private function stepStatus(Run $run): ProcessingStatus
+    {
+        $step = $run->steps->sortBy([['started_at', 'desc'], ['id', 'desc']])->first()?->step;
+
+        return match ($step) {
+            null => ProcessingStatus::Queued,
+            RunStepType::Extract => ProcessingStatus::Extracting,
+            RunStepType::Place, RunStepType::Structure => ProcessingStatus::Structuring,
+            RunStepType::Contextualize => ProcessingStatus::Contextualizing,
+            RunStepType::Embed => ProcessingStatus::Embedding,
+            default => ProcessingStatus::Enriching,
+        };
     }
 
     /**
@@ -232,9 +281,9 @@ class DocumentVersion extends Model
     protected function casts(): array
     {
         return [
-            'status' => ProcessingStatus::class,
             'processed_at' => 'datetime',
             'approved_at' => 'datetime',
+            'rejected_at' => 'datetime',
             'placement' => 'array',
         ];
     }

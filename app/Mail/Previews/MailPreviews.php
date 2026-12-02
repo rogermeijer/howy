@@ -3,6 +3,7 @@
 namespace App\Mail\Previews;
 
 use App\Enums\SenderAccess;
+use App\Enums\StatementVerdict;
 use App\Mail\Content\MailContent;
 use App\Mail\Content\MailRenderer;
 use App\Mail\Content\MailUrl;
@@ -11,9 +12,11 @@ use App\Mail\Flow\FlowMails;
 use App\Mail\Flow\FlowRecipient;
 use App\Mail\Parked\ParkedMails;
 use App\Mail\SystemMails;
+use App\Models\Statement;
 use App\Services\Mail\Interpretation\ComposedReply;
 use App\Services\Mail\Interpretation\ReplyComposer;
 use Closure;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Traits\Localizable;
 
 /**
@@ -108,23 +111,15 @@ class MailPreviews
                 ['valuable' => $link, 'partly' => $link, 'outdated' => $link],
             ), __('Re: :subject', ['subject' => 'Leave']))),
             $this->reply('not-found', 'Not found', fn (): RenderedMail => $this->composed($this->replies->notFound('What is the warranty on custom work?', app()->getLocale()), __('Re: :subject', ['subject' => 'Warranty']))),
-            $this->reply('conflict', 'Conflict', fn (): RenderedMail => $this->composed($this->replies->conflict([
-                [
+            $this->reply('conflict', 'Conflict', fn (): RenderedMail => $this->composed($this->replies->conflict(new Collection([
+                new Statement([
                     'statement' => 'Returns are collected on Thursdays from now on.',
-                    'verdict' => 'conflict',
+                    'verdict' => StatementVerdict::Conflict,
                     'existing_fact_id' => 1,
                     'existing_statement' => 'Returns are collected on Tuesdays.',
                     'explanation' => 'The day changes from Tuesday to Thursday.',
-                    'review' => 'pending',
-                    'fact_id' => null,
-                    'subject' => null,
-                    'valid_from' => null,
-                    'flag' => null,
-                    'from_history' => false,
-                    'reviewed_by' => null,
-                    'reviewed_at' => null,
-                ],
-            ], [1 => $this->citation('Delivery agreements 2027', null, null)], app()->getLocale()), __('Re: :subject', ['subject' => 'Returns']))),
+                ]),
+            ]), [1 => $this->citation('Delivery agreements 2027', null, null)], app()->getLocale()), __('Re: :subject', ['subject' => 'Returns']))),
 
             $this->content('beta-invite', 'system', 'Beta invite', fn (): MailContent => $this->system->betaInvite('K7QF-2M9X', $link), access: false),
             $this->content('mailbox-needs-reconnecting', 'system', 'Mailbox needs reconnecting', fn (): MailContent => $this->system->mailboxNeedsReconnecting(self::ADDRESS, self::ACCOUNT, $link), access: false),

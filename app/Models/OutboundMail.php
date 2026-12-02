@@ -32,6 +32,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $mailbox_id
  * @property int|null $colleague_id
  * @property int|null $email_id
+ * @property int|null $run_id
  * @property OutboundMailKind $kind
  * @property OutboundMailStatus $status
  * @property OutboundSkipReason|null $skip_reason
@@ -57,7 +58,7 @@ use Illuminate\Support\Carbon;
  * @property-read int|null $replies_count
  */
 #[Fillable([
-    'mailbox_id', 'colleague_id', 'email_id', 'kind', 'status', 'skip_reason', 'recipient', 'cc',
+    'mailbox_id', 'colleague_id', 'email_id', 'run_id', 'kind', 'status', 'skip_reason', 'recipient', 'cc',
     'subject', 'text', 'html', 'headers', 'provider_thread_id',
 ])]
 class OutboundMail extends Model

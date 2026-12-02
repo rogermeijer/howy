@@ -6,7 +6,6 @@ use App\Facades\Tenancy;
 use App\Jobs\Mail\InterpretEmail;
 use App\Models\Account;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -42,20 +41,26 @@ class InterpretEmailCommand extends Command
 
             InterpretEmail::dispatchSync($email->id, force: true);
 
-            $interpretation = EmailInterpretation::query()->where('email_id', $email->id)->sole();
+            $email->refresh();
+            $run = $email->readRun()->with('reading')->first();
 
-            $this->components->twoColumnDetail('Status', $interpretation->status->value);
-            $this->components->twoColumnDetail('Mode', $interpretation->mode->value);
-            $this->components->twoColumnDetail('Intent', $interpretation->intent->value ?? '–');
-            $this->components->twoColumnDetail('Outcome', $interpretation->outcome->value ?? '–');
-            $this->components->twoColumnDetail('Reply', $interpretation->reply_status->value);
+            if ($run === null) {
+                $this->components->warn($email->skip_reason?->label() ?? 'Not read.');
 
-            if ($interpretation->summary !== null) {
-                $this->line($interpretation->summary);
+                return self::SUCCESS;
             }
 
-            if ($interpretation->error !== null) {
-                $this->components->warn($interpretation->error);
+            $this->components->twoColumnDetail('Status', $run->status->value);
+            $this->components->twoColumnDetail('Mode', $run->reading->mode->value ?? '–');
+            $this->components->twoColumnDetail('Intent', $run->reading->intent->value ?? '–');
+            $this->components->twoColumnDetail('Outcome', $run->outcome->value ?? '–');
+
+            if ($run->reading?->summary !== null) {
+                $this->line($run->reading->summary);
+            }
+
+            if ($run->error !== null) {
+                $this->components->warn($run->error);
             }
 
             return self::SUCCESS;

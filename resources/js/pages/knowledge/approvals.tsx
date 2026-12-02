@@ -17,25 +17,25 @@ import emailRoutes from '@/routes/emails';
 import documentRoutes from '@/routes/knowledge/documents';
 import type {
     ApprovalDocument,
-    ApprovalMail,
+    ApprovalGroup,
     InterpretedStatement,
 } from '@/types';
 
 type Props = {
-    documents: ApprovalDocument[];
-    mails: ApprovalMail[];
+    groups: ApprovalGroup[];
 };
 
 /**
- * Everything that waits before it reaches the knowledge base, in one place:
- * processed documents, uploaded or mailed, each judged on its own page; and
- * what mail would add or change, decided here, statement by statement.
+ * Everything that waits before it reaches the knowledge base, in one place,
+ * with what one mail brought together: processed documents, each judged on
+ * its own page, and what mail would add or change, decided here, statement by
+ * statement.
  */
-export default function Approvals({ documents, mails }: Props) {
+export default function Approvals({ groups }: Props) {
     const t = useTranslations();
 
     // What comes to wait, or is dealt with elsewhere, shows as it happens.
-    useAccountUpdates('approvals', ['documents', 'mails']);
+    useAccountUpdates('approvals', ['groups']);
 
     return (
         <>
@@ -67,41 +67,36 @@ export default function Approvals({ documents, mails }: Props) {
                     }
                 />
 
-                {documents.length === 0 && mails.length === 0 && (
+                {groups.length === 0 && (
                     <div className="cc-panel cc-caption px-6 py-10 text-center">
                         {t('Nothing waits for your approval.')}
                     </div>
                 )}
 
-                {documents.length > 0 && (
-                    <section className="flex flex-col gap-3">
-                        <h2 className="cc-label">
-                            {t('Documents (:count)', {
-                                count: documents.length,
-                            })}
-                        </h2>
-                        <div className="cc-panel overflow-hidden">
-                            {documents.map((document) => (
-                                <DocumentRow
-                                    key={document.versionId}
-                                    document={document}
+                {groups.length > 0 && (
+                    <div className="flex flex-col gap-4">
+                        {groups.map((group) =>
+                            group.mail ? (
+                                <MailCard
+                                    key={group.id}
+                                    mail={group.mail}
+                                    group={group}
                                 />
-                            ))}
-                        </div>
-                    </section>
-                )}
-
-                {mails.length > 0 && (
-                    <section className="flex flex-col gap-3">
-                        <h2 className="cc-label">
-                            {t('From mail (:count)', { count: mails.length })}
-                        </h2>
-                        <div className="flex flex-col gap-4">
-                            {mails.map((mail) => (
-                                <MailCard key={mail.emailId} mail={mail} />
-                            ))}
-                        </div>
-                    </section>
+                            ) : (
+                                <div
+                                    key={group.id}
+                                    className="cc-panel overflow-hidden"
+                                >
+                                    {group.documents.map((document) => (
+                                        <DocumentRow
+                                            key={document.versionId}
+                                            document={document}
+                                        />
+                                    ))}
+                                </div>
+                            ),
+                        )}
+                    </div>
                 )}
             </div>
         </>
@@ -201,7 +196,14 @@ function DocumentRow({ document }: { document: ApprovalDocument }) {
     );
 }
 
-function MailCard({ mail }: { mail: ApprovalMail }) {
+/** What one mail brought: its documents, then its statements. */
+function MailCard({
+    mail,
+    group,
+}: {
+    mail: NonNullable<ApprovalGroup['mail']>;
+    group: ApprovalGroup;
+}) {
     const t = useTranslations();
     const formatDate = useFormatDate();
 
@@ -239,21 +241,34 @@ function MailCard({ mail }: { mail: ApprovalMail }) {
                 </p>
             )}
 
-            <ul className="flex flex-col gap-3">
-                {mail.statements.map((statement) => (
-                    <StatementCard
-                        key={statement.index}
-                        statement={statement}
-                        light
-                    >
-                        <SenderRequestNote statement={statement} />
-                        <Decision
-                            emailId={mail.emailId}
-                            statement={statement}
+            {group.documents.length > 0 && (
+                <div className="overflow-hidden rounded-xl border border-cc-border">
+                    {group.documents.map((document) => (
+                        <DocumentRow
+                            key={document.versionId}
+                            document={document}
                         />
-                    </StatementCard>
-                ))}
-            </ul>
+                    ))}
+                </div>
+            )}
+
+            {group.statements.length > 0 && (
+                <ul className="flex flex-col gap-3">
+                    {group.statements.map((statement) => (
+                        <StatementCard
+                            key={statement.id}
+                            statement={statement}
+                            light
+                        >
+                            <SenderRequestNote statement={statement} />
+                            <Decision
+                                emailId={mail.emailId}
+                                statement={statement}
+                            />
+                        </StatementCard>
+                    ))}
+                </ul>
+            )}
         </article>
     );
 }
@@ -272,7 +287,7 @@ function Decision({
         router.post(
             EmailStatementController[action].url({
                 email: emailId,
-                statement: statement.index,
+                statement: statement.id,
             }),
             {},
             {

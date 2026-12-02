@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers\MailLinks;
 
+use App\Enums\StatementReviewStatus;
+use App\Enums\StatementVerdict;
 use App\Http\Controllers\Controller;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
+use App\Models\Run;
+use App\Models\Statement;
 use App\Services\Mail\Interpretation\SenderFeedback;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,8 +18,6 @@ use Inertia\Response;
  * What Howy took from a mail, for its sender to look over, from the button in
  * Saved! (04): per statement keep it, take it back, or say it is not right.
  * SenderFeedback says what follows from each.
- *
- * @phpstan-import-type Statement from EmailInterpretation
  */
 class ReviewContributionController extends Controller
 {
@@ -29,22 +30,23 @@ class ReviewContributionController extends Controller
         }
 
         $email = $this->email($request);
-        $interpretation = $email->interpretation;
-        $requests = collect($interpretation->sender_feedback ?? [])->keyBy('statement');
 
         return $this->page($request, 'mail-links/review', [
             'subject' => $email->subject,
-            'statements' => collect($interpretation->statements ?? [])
-                ->filter(fn (array $statement): bool => $statement['verdict'] === 'new')
-                ->map(fn (array $statement, int $index): array => [
-                    'index' => $index,
-                    'statement' => $statement['statement'],
-                    'review' => $statement['review'] ?? null,
-                    'bySender' => $statement['by_sender'] ?? false,
-                    'request' => $requests->has($index) ? [
-                        'choice' => $requests[$index]['choice'],
-                        'correction' => $requests[$index]['correction'],
-                    ] : null,
+            'statements' => $this->run($email)->statements()
+                ->where('verdict', StatementVerdict::New)
+                ->get()
+                // Corrected by a later mail of the thread: not theirs to judge any more.
+                ->reject(fn (Statement $statement): bool => $statement->review === StatementReviewStatus::Replaced)
+                ->map(fn (Statement $statement): array => [
+                    'id' => $statement->id,
+                    'statement' => $statement->statement,
+                    'review' => $statement->review?->value,
+                    'bySender' => $statement->by_sender,
+                    'request' => $statement->sender_requested_at === null ? null : [
+                        'choice' => $statement->sender_choice,
+                        'correction' => $statement->sender_correction,
+                    ],
                 ])
                 ->values()
                 ->all(),
@@ -67,16 +69,16 @@ class ReviewContributionController extends Controller
 
         $requests = [];
 
-        foreach ($data['requests'] as $index => $request) {
+        foreach ($data['requests'] as $id => $request) {
             if ($request['choice'] !== 'keep') {
-                $requests[(int) $index] = [
+                $requests[(int) $id] = [
                     'choice' => $request['choice'],
                     'correction' => $request['choice'] === 'correct' ? trim((string) $request['correction']) : null,
                 ];
             }
         }
 
-        $feedback->record($email->interpretation, $requests);
+        $feedback->record($this->run($email), $requests);
 
         return back()->with('mail-link.saved', true);
     }
@@ -86,10 +88,16 @@ class ReviewContributionController extends Controller
      */
     private function email(Request $request): Email
     {
-        $email = Email::query()->with('interpretation')->findOrFail($this->link($request)->recordId);
+        return Email::query()->with('learnRun')->findOrFail($this->link($request)->recordId);
+    }
 
-        abort_if($email->interpretation === null, 404);
+    /**
+     * The run that learned from it.
+     */
+    private function run(Email $email): Run
+    {
+        abort_if($email->learnRun === null, 404);
 
-        return $email;
+        return $email->learnRun;
     }
 }

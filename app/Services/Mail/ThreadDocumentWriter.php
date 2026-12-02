@@ -4,9 +4,11 @@ namespace App\Services\Mail;
 
 use App\Enums\DocumentType;
 use App\Enums\Locale;
+use App\Enums\RunTrigger;
 use App\Facades\Tenancy;
 use App\Models\DocumentVersion;
 use App\Models\Email;
+use App\Models\Run;
 use App\Services\Knowledge\DocumentIntake;
 use App\Services\Knowledge\IntakeSource;
 use Illuminate\Support\Carbon;
@@ -31,7 +33,7 @@ class ThreadDocumentWriter
      * @param  list<Quote>  $unseen  newest first, as the mail quotes them
      * @param  bool  $withBody  the mail's own text is too long as well
      */
-    public function write(Email $email, array $unseen, bool $withBody, ?string $language): ?DocumentVersion
+    public function write(Email $email, array $unseen, bool $withBody, ?string $language, Run $run): ?DocumentVersion
     {
         $subject = trim((string) preg_replace('/^\s*(?:(?:re|aw|fwd?|fw|doorst|wg|tr|rv)\s*:\s*)+/iu', '', (string) $email->subject)) ?: (string) __('(no subject)');
 
@@ -55,7 +57,7 @@ class ThreadDocumentWriter
         @unlink($base);
 
         try {
-            return $this->intake->newDocument($file, Str::limit($subject, 200, '').'.md', IntakeSource::mail($email, (string) __('The history of this thread, filed as a document because it is too long to read as a mail.')), [
+            return $this->intake->newDocument($file, Str::limit($subject, 200, '').'.md', IntakeSource::mail($email, (string) __('The history of this thread, filed as a document because it is too long to read as a mail.'), RunTrigger::Thread, $run), [
                 'type' => DocumentType::Correspondence,
                 'is_core' => false,
                 'language' => Locale::tryFrom((string) $language) ?? Tenancy::account()->locale,

@@ -3,17 +3,19 @@
 namespace App\Jobs\Knowledge;
 
 use App\Enums\AttachmentDecision;
-use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunOutcome;
+use App\Enums\RunStepType;
 use App\Enums\SourceKind;
 use App\Models\Document;
 use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
-use App\Models\Email;
+use App\Models\EmailAttachment;
+use App\Models\Run;
 use App\Services\Knowledge\DocumentIntake;
 use App\Services\Knowledge\Extraction\TextLanguage;
 use App\Services\Knowledge\Placement\DocumentMatcher;
-use App\Services\Knowledge\StepRecorder;
+use App\Services\Runs\RunLedger;
+use App\Services\Runs\RunRecorder;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -35,13 +37,14 @@ use Illuminate\Support\Facades\Storage;
  */
 class PlaceDocumentVersion extends KnowledgeJob
 {
-    public function handle(DocumentMatcher $matcher, StepRecorder $steps, DocumentIntake $intake): void
+    public function handle(DocumentMatcher $matcher, RunRecorder $steps, DocumentIntake $intake, RunLedger $ledger): void
     {
         $version = DocumentVersion::query()->with(['document', 'sources'])->findOrFail($this->versionId);
+        $run = $this->currentRun();
         $extracted = ExtractDocumentText::load($version);
         $continue = true;
 
-        $steps->run($version, ProcessingStep::Place, function () use ($version, $extracted, $matcher, $intake, &$continue): array {
+        $steps->run($run, RunStepType::Place, function () use ($run, $version, $extracted, $matcher, $intake, $ledger, &$continue): array {
             // Only mail that nobody uploaded on purpose is placed for them.
             $fromMail = $version->sources->isNotEmpty() && $version->sources->every(fn (DocumentSource $source): bool => $source->kind === SourceKind::Mail);
             $alone = $version->document->versions()->count() === 1;
@@ -54,14 +57,14 @@ class PlaceDocumentVersion extends KnowledgeJob
                 ->first();
 
             if ($same !== null && $fromMail) {
-                $this->mergeInto($version, $same, $intake);
+                $this->mergeInto($run, $version, $same, $intake, $ledger);
                 $continue = false;
 
                 return ['kind' => 'same_content', 'version_id' => $same->id];
             }
 
             if (! $extracted->worthKeeping && $fromMail) {
-                $this->turnDown($version);
+                $this->turnDown($run, $version, $ledger);
                 $continue = false;
 
                 return ['kind' => 'decoration'];
@@ -104,7 +107,7 @@ class PlaceDocumentVersion extends KnowledgeJob
         });
 
         if ($continue) {
-            Bus::chain(ProcessDocumentVersion::afterPlacement($this->versionId))->onQueue((string) config('knowledge.queue'))->dispatch();
+            Bus::chain(ProcessDocumentVersion::afterPlacement($version->id, $run->id))->onQueue((string) config('knowledge.queue'))->dispatch();
         }
     }
 
@@ -112,9 +115,9 @@ class PlaceDocumentVersion extends KnowledgeJob
      * The same text is known: every mail that brought this copy becomes a
      * source of the existing version instead, and the copy goes.
      */
-    private function mergeInto(DocumentVersion $version, DocumentVersion $existing, DocumentIntake $intake): void
+    private function mergeInto(Run $run, DocumentVersion $version, DocumentVersion $existing, DocumentIntake $intake, RunLedger $ledger): void
     {
-        DB::transaction(function () use ($version, $existing, $intake): void {
+        DB::transaction(function () use ($run, $version, $existing, $intake, $ledger): void {
             foreach ($version->sources as $source) {
                 $duplicate = $source->email_id !== null && DocumentSource::query()->where('document_version_id', $existing->id)->where('email_id', $source->email_id)->exists();
 
@@ -123,7 +126,12 @@ class PlaceDocumentVersion extends KnowledgeJob
                     : $source->update(['document_version_id' => $existing->id, 'document_id' => $existing->document_id]);
             }
 
-            $this->repoint($version, ['decision' => AttachmentDecision::Known->value, 'document_version_id' => $existing->id]);
+            $this->repoint($version, ['decision' => AttachmentDecision::Known, 'document_version_id' => $existing->id]);
+
+            // The run ends at the version it turned out to be, before the copy goes.
+            $run->update(['document_version_id' => $existing->id, 'outcome' => RunOutcome::Duplicate]);
+            $ledger->complete($run, RunOutcome::Duplicate);
+
             $this->remove($version, $intake);
         });
     }
@@ -132,14 +140,15 @@ class PlaceDocumentVersion extends KnowledgeJob
      * Decoration: kept as a rejected version, so the same image sent again
      * is recognised and not read again; the mail says why it was left out.
      */
-    private function turnDown(DocumentVersion $version): void
+    private function turnDown(Run $run, DocumentVersion $version, RunLedger $ledger): void
     {
         $reason = (string) __('Only decoration, such as a logo or a banner.');
 
         Storage::disk($version->disk)->delete(array_values(array_filter([$version->path, $version->extracted_path])));
-        $version->update(['status' => ProcessingStatus::Rejected, 'extracted_path' => null, 'error' => $reason]);
+        $version->update(['rejected_at' => now(), 'rejection_reason' => $reason, 'extracted_path' => null]);
 
-        $this->repoint($version, ['decision' => AttachmentDecision::Ignored->value, 'reason' => $reason, 'document_version_id' => null]);
+        $this->repoint($version, ['decision' => AttachmentDecision::Ignored, 'reason' => $reason, 'document_version_id' => null]);
+        $ledger->complete($run, RunOutcome::Rejected);
     }
 
     /**
@@ -177,20 +186,13 @@ class PlaceDocumentVersion extends KnowledgeJob
     }
 
     /**
-     * The mails' attachment lists point at what this version became.
+     * The mails' attachments point at what this version became.
      *
      * @param  array<string, mixed>  $changes
      */
     private function repoint(DocumentVersion $version, array $changes): void
     {
-        $emails = Email::query()->whereKey($version->sources->pluck('email_id')->filter()->all())->get();
-
-        foreach ($emails as $email) {
-            $email->forceFill(['attachments' => array_map(
-                fn (array $attachment): array => ($attachment['document_version_id'] ?? null) === $version->id ? [...$attachment, ...$changes] : $attachment,
-                $email->attachments ?? [],
-            )])->save();
-        }
+        EmailAttachment::query()->where('document_version_id', $version->id)->update($changes);
     }
 
     private function remove(DocumentVersion $version, DocumentIntake $intake): void

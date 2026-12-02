@@ -8,4 +8,7 @@ enum StepStatus: string
     case Succeeded = 'succeeded';
     case Failed = 'failed';
     case Skipped = 'skipped';
+
+    /** Waits for someone to confirm. */
+    case Waiting = 'waiting';
 }

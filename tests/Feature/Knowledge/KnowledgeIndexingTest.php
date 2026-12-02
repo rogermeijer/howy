@@ -3,14 +3,14 @@
 namespace Tests\Feature\Knowledge;
 
 use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Enums\StepStatus;
 use App\Facades\Tenancy;
 use App\Models\Account;
 use App\Models\AiUsageRecord;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
+use App\Models\RunStep;
 use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\ContextLineWriter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -58,7 +58,7 @@ class KnowledgeIndexingTest extends TestCase
         Tenancy::for($this->account, function () {
             $version = DocumentVersion::query()->sole();
             // Enrichment ran after indexing (KnowledgeEnrichmentTest covers it).
-            $this->assertSame(ProcessingStatus::Ready, $version->status);
+            $this->assertSame(ProcessingStatus::Ready, $version->displayStatus());
             $this->assertNotNull($version->processed_at);
 
             $chunks = KnowledgeChunk::query()->get();
@@ -68,9 +68,9 @@ class KnowledgeIndexingTest extends TestCase
             $this->assertTrue($chunks->every(fn (KnowledgeChunk $chunk) => count($chunk->embedding ?? []) === 1024));
             $this->assertSame('text-embedding-3-large', $chunks->first()?->embedding_model);
 
-            $steps = DocumentProcessingStep::query()->pluck('status', 'step');
-            $this->assertSame(StepStatus::Succeeded, $steps[ProcessingStep::Contextualize->value]);
-            $this->assertSame(StepStatus::Succeeded, $steps[ProcessingStep::Embed->value]);
+            $steps = RunStep::query()->pluck('status', 'step');
+            $this->assertSame(StepStatus::Succeeded, $steps[RunStepType::Contextualize->value]);
+            $this->assertSame(StepStatus::Succeeded, $steps[RunStepType::Embed->value]);
 
             // Usage is accounted per step and to this version.
             $this->assertSame(['context', 'embed'], AiUsageRecord::query()->whereIn('step', ['context', 'embed'])->distinct()->orderBy('step')->pluck('step')->all());
@@ -106,9 +106,9 @@ class KnowledgeIndexingTest extends TestCase
             $this->assertSame(0, KnowledgeChunk::query()->where('source_id', $v1->id)->where('is_current', true)->count());
             $this->assertSame(10, KnowledgeChunk::query()->where('source_id', $v2->id)->where('is_current', true)->count());
 
-            $embed = DocumentProcessingStep::query()->where('document_version_id', $v2->id)->where('step', ProcessingStep::Embed)->sole();
+            $embed = RunStep::query()->whereHas('run', fn ($query) => $query->where('document_version_id', $v2->id))->where('step', RunStepType::Embed)->sole();
             $this->assertSame(1, $embed->meta['embedded'] ?? null);
-            $context = DocumentProcessingStep::query()->where('document_version_id', $v2->id)->where('step', ProcessingStep::Contextualize)->sole();
+            $context = RunStep::query()->whereHas('run', fn ($query) => $query->where('document_version_id', $v2->id))->where('step', RunStepType::Contextualize)->sole();
             $this->assertSame(1, $context->meta['contextualized'] ?? null);
         });
     }
@@ -120,11 +120,11 @@ class KnowledgeIndexingTest extends TestCase
         $this->upload('no ai');
 
         Tenancy::for($this->account, function () {
-            $this->assertSame(ProcessingStatus::Ready, DocumentVersion::query()->sole()->status);
+            $this->assertSame(ProcessingStatus::Ready, DocumentVersion::query()->sole()->displayStatus());
             $this->assertTrue(KnowledgeChunk::query()->get()->every(fn (KnowledgeChunk $chunk) => $chunk->is_current && $chunk->embedding === null));
             $this->assertSame(
                 [StepStatus::Skipped, StepStatus::Skipped],
-                DocumentProcessingStep::query()->whereIn('step', ['contextualize', 'embed'])->pluck('status')->all(),
+                RunStep::query()->whereIn('step', ['contextualize', 'embed'])->pluck('status')->all(),
             );
             $this->assertSame(0, AiUsageRecord::query()->count());
         });

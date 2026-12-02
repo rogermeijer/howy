@@ -6,18 +6,18 @@ use App\Enums\FactStatus;
 use App\Enums\Locale;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
-use App\Models\EmailInterpretation;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeSummary;
 use App\Models\KnowledgeTopic;
+use App\Models\Statement;
 use App\Services\Knowledge\Ai\Agents\KnowledgeTranslator;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\Extraction\TextLanguage;
 use App\Services\Knowledge\Facts\FactSources;
+use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Knowledge\KnowledgeLanguage;
 use App\Services\Knowledge\Review\ApprovalQueue;
 use App\Services\Knowledge\Review\FactReconciler;
-use App\Services\Mail\Interpretation\MailFactWriter;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -119,7 +119,7 @@ class KnowledgeTranslation
                 $fact->update([
                     'statement' => $statement,
                     'subject' => $fact->subject === null ? null : mb_strtolower(Str::limit($texts[(string) $subjectIds[$fact->subject]] ?? $fact->subject, 120, '')),
-                    'content_hash' => MailFactWriter::hash($statement),
+                    'content_hash' => FactWriter::hash($statement),
                     'search_config' => $target->searchConfiguration(),
                 ]);
                 $done[$fact->id] = $fact;
@@ -140,13 +140,11 @@ class KnowledgeTranslation
      */
     private function renameStatements(array $facts): void
     {
-        $emailIds = array_values(array_unique(array_map(fn (KnowledgeFact $fact): int => $fact->source_id, array_filter($facts, fn (KnowledgeFact $fact): bool => $fact->source_type === 'email'))));
-
-        foreach (EmailInterpretation::query()->whereIn('email_id', $emailIds)->get() as $interpretation) {
-            $interpretation->update(['statements' => array_map(
-                fn (array $statement): array => isset($statement['fact_id'], $facts[$statement['fact_id']]) ? [...$statement, 'statement' => $facts[$statement['fact_id']]->statement] : $statement,
-                $interpretation->statements ?? [],
-            )]);
+        foreach (Statement::query()->whereIn('fact_id', array_keys($facts))->get() as $statement) {
+            $statement->update([
+                'statement' => $facts[(int) $statement->fact_id]->statement,
+                'content_hash' => $facts[(int) $statement->fact_id]->content_hash,
+            ]);
         }
     }
 
@@ -284,7 +282,7 @@ class KnowledgeTranslation
      */
     private function recheck(): int
     {
-        $versions = $this->queue->documents()->get();
+        $versions = DocumentVersion::query()->whereKey($this->queue->documents()->pluck('document_version_id'))->get();
 
         foreach ($versions as $version) {
             KnowledgeFact::query()

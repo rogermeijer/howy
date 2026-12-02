@@ -2,8 +2,8 @@
 
 namespace App\Jobs\Knowledge;
 
-use App\Enums\ProcessingStatus;
 use App\Models\DocumentVersion;
+use App\Services\Runs\RunLedger;
 use Illuminate\Support\Facades\Bus;
 
 /**
@@ -15,7 +15,7 @@ class ProcessDocumentVersion extends KnowledgeJob
 {
     public int $tries = 1;
 
-    public function handle(): void
+    public function handle(RunLedger $ledger): void
     {
         $version = DocumentVersion::query()->find($this->versionId);
 
@@ -23,13 +23,14 @@ class ProcessDocumentVersion extends KnowledgeJob
             return;
         }
 
-        $version->update(['status' => ProcessingStatus::Queued, 'error' => null]);
+        $run = $this->currentRun();
+        $ledger->begin($run);
 
         // A version waiting for review is held against what is known first;
         // placing it starts the rest.
         $steps = $version->isApproved()
-            ? [new ExtractDocumentText($this->versionId), ...self::afterPlacement($this->versionId)]
-            : [new ExtractDocumentText($this->versionId), new PlaceDocumentVersion($this->versionId)];
+            ? [new ExtractDocumentText($version->id, $run->id), ...self::afterPlacement($version->id, $run->id)]
+            : [new ExtractDocumentText($version->id, $run->id), new PlaceDocumentVersion($version->id, $run->id)];
 
         Bus::chain($steps)->onQueue((string) config('knowledge.queue'))->dispatch();
     }
@@ -37,13 +38,13 @@ class ProcessDocumentVersion extends KnowledgeJob
     /**
      * @return list<KnowledgeJob>
      */
-    public static function afterPlacement(int $versionId): array
+    public static function afterPlacement(int $versionId, int $runId): array
     {
         return [
-            new BuildDocumentStructure($versionId),
-            new ContextualizeChunks($versionId),
-            new EmbedChunks($versionId),
-            new EnrichDocumentVersion($versionId),
+            new BuildDocumentStructure($versionId, $runId),
+            new ContextualizeChunks($versionId, $runId),
+            new EmbedChunks($versionId, $runId),
+            new EnrichDocumentVersion($versionId, $runId),
         ];
     }
 }

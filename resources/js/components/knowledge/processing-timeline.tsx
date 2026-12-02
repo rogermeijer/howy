@@ -1,19 +1,14 @@
-import { AlertCircle, Check, Loader2, MinusCircle } from 'lucide-react';
+import { AlertCircle, Check, Hand, Loader2, MinusCircle } from 'lucide-react';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
-import type { ProcessingStepView } from '@/types';
+import type { RunStepView } from '@/types';
 
-export const stepLabels: Record<string, string> = {
-    extract: 'Read text',
-    place: 'Compared with what is known',
-    structure: 'Sections and chunks',
-    contextualize: 'Context lines',
-    embed: 'Index (embeddings)',
-    enrich: 'Summaries and facts',
-    topics: 'Folders',
-    embed_facts: 'Index facts',
-    reconcile: 'Facts checked against what is known',
-};
+const resolutionLabels = {
+    approved: 'Approved',
+    rejected: 'Rejected',
+    mixed: 'Partly approved',
+    handled: 'Dealt with',
+} as const;
 
 const metaLabels: Record<string, string> = {
     method: 'Method',
@@ -45,6 +40,10 @@ const metaLabels: Record<string, string> = {
     new: 'New',
     duplicate: 'Already known',
     conflict: 'Contradictions',
+    attachments: 'Attachments',
+    emails: 'Emails',
+    passages: 'Passages',
+    proposed: 'Proposed',
 };
 
 function duration(start: string | null, end: string | null): string | null {
@@ -57,7 +56,7 @@ function duration(start: string | null, end: string | null): string | null {
     return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
-export function ProcessingTimeline({ steps }: { steps: ProcessingStepView[] }) {
+export function ProcessingTimeline({ steps }: { steps: RunStepView[] }) {
     const t = useTranslations();
 
     if (steps.length === 0) {
@@ -87,7 +86,8 @@ export function ProcessingTimeline({ steps }: { steps: ProcessingStepView[] }) {
                                     'bg-cc-decision-bg text-cc-decision-fg',
                                 step.status === 'failed' &&
                                     'bg-cc-action-bg text-cc-action-fg',
-                                step.status === 'running' &&
+                                (step.status === 'running' ||
+                                    step.status === 'waiting') &&
                                     'bg-cc-pending-bg text-cc-pending-fg',
                                 step.status === 'skipped' &&
                                     'bg-cc-raised text-cc-muted',
@@ -102,6 +102,9 @@ export function ProcessingTimeline({ steps }: { steps: ProcessingStepView[] }) {
                             {step.status === 'running' && (
                                 <Loader2 className="size-4 animate-spin" />
                             )}
+                            {step.status === 'waiting' && (
+                                <Hand className="size-4" />
+                            )}
                             {step.status === 'skipped' && (
                                 <MinusCircle className="size-4" />
                             )}
@@ -109,7 +112,7 @@ export function ProcessingTimeline({ steps }: { steps: ProcessingStepView[] }) {
                         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                                 <span className="text-[15px] font-semibold">
-                                    {t(stepLabels[step.step] ?? step.step)}
+                                    {step.label}
                                 </span>
                                 <span className="cc-caption">
                                     {[
@@ -127,6 +130,30 @@ export function ProcessingTimeline({ steps }: { steps: ProcessingStepView[] }) {
                                         .join(' · ')}
                                 </span>
                             </div>
+                            {step.status === 'waiting' && (
+                                <p className="text-[13px] text-cc-pending-fg">
+                                    {t('Waits for an administrator.')}
+                                </p>
+                            )}
+                            {step.resolution &&
+                                step.resolution !== 'withdrawn' && (
+                                    <p className="cc-caption">
+                                        {step.resolvedBy
+                                            ? t(':resolution by :name', {
+                                                  resolution: t(
+                                                      resolutionLabels[
+                                                          step.resolution
+                                                      ],
+                                                  ),
+                                                  name: step.resolvedBy,
+                                              })
+                                            : t(
+                                                  resolutionLabels[
+                                                      step.resolution
+                                                  ],
+                                              )}
+                                    </p>
+                                )}
                             {step.error && (
                                 <p className="text-[13px] text-cc-action-fg">
                                     {step.error}

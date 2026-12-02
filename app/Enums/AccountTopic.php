@@ -14,6 +14,9 @@ enum AccountTopic: string
     /** A mail Howy logged, sent, held back or failed. */
     case SentMails = 'sent-mails';
 
+    /** What Howy is doing, did, or waits for. */
+    case Runs = 'runs';
+
     /** What waits for an administrator's approval. */
     case Approvals = 'approvals';
 }

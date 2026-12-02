@@ -2,43 +2,58 @@
 
 namespace App\Services\Knowledge\Review;
 
-use App\Enums\ProcessingStatus;
-use App\Models\DocumentVersion;
-use App\Models\EmailInterpretation;
+use App\Enums\RunStepType;
+use App\Enums\StepStatus;
+use App\Models\Run;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Everything that waits for an administrator before it reaches the knowledge
- * base, in one place: document versions that are processed, uploaded or
- * mailed, and the statements mail would add or change. A mail itself never
- * waits; what it brought does, here.
+ * Everything that waits for an administrator, in one place: the runs with a
+ * step that needs confirming. What one mail or upload set off belongs
+ * together, so it is one thing to look at: a mail with a document and three
+ * statements counts once.
  */
 class ApprovalQueue
 {
     /**
-     * @return Builder<DocumentVersion>
+     * Runs with a step that waits for the administrators.
+     *
+     * @return Builder<Run>
+     */
+    public function runs(RunStepType ...$steps): Builder
+    {
+        return Run::query()
+            ->current()
+            ->whereHas('steps', fn (Builder $query) => $query
+                ->where('status', StepStatus::Waiting)
+                ->when($steps !== [], fn (Builder $query) => $query->whereIn('step', $steps)));
+    }
+
+    /**
+     * Documents processed and waiting to be published.
+     *
+     * @return Builder<Run>
      */
     public function documents(): Builder
     {
-        return DocumentVersion::query()->where('status', ProcessingStatus::Review)->whereNull('approved_at');
+        return $this->runs(RunStepType::ConfirmPublish)->whereNotNull('document_version_id');
     }
 
     /**
-     * Mails with at least one statement waiting.
+     * Mails with a statement to decide on, or a sender's request about one.
      *
-     * @return Builder<EmailInterpretation>
+     * @return Builder<Run>
      */
     public function mails(): Builder
     {
-        return EmailInterpretation::query()->where('needs_review', true);
+        return $this->runs(RunStepType::ConfirmStatements, RunStepType::ConfirmSenderRequest)->whereNotNull('email_id');
     }
 
     /**
-     * What the top bar counts: a document, or a mail's statements, each one
-     * thing to look at.
+     * What the top bar counts: each mail or upload something of waits.
      */
     public function count(): int
     {
-        return $this->documents()->count() + $this->mails()->count();
+        return (int) $this->runs()->toBase()->selectRaw('count(distinct coalesce(root_id, id)) as waiting')->value('waiting');
     }
 }

@@ -58,7 +58,7 @@ class DocumentUploadTest extends TestCase
             $this->assertNotNull($version);
             $this->assertFalse($version->isApproved());
             $this->assertSame(1, $version->version_number);
-            $this->assertSame(ProcessingStatus::Queued, $version->status);
+            $this->assertSame(ProcessingStatus::Queued, $version->displayStatus());
             $this->assertSame(DocumentFormat::Pdf->mimeType(), $version->mime_type);
             $this->assertSame(hash('sha256', '%PDF-1.4 handboek v1'), $version->sha256);
             $this->assertSame($this->admin->id, $version->uploaded_by_user_id);

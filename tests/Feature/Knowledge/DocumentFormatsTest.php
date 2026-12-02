@@ -5,10 +5,10 @@ namespace Tests\Feature\Knowledge;
 use App\Enums\ProcessingStatus;
 use App\Facades\Tenancy;
 use App\Models\Account;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
+use App\Models\RunStep;
 use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\ImageInterpreter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -51,7 +51,7 @@ class DocumentFormatsTest extends TestCase
         Process::assertRan(fn ($process) => in_array('--from=pptx', (array) $process->command, true));
 
         Tenancy::for($this->account, function () {
-            $this->assertSame(ProcessingStatus::Review, DocumentVersion::query()->sole()->status);
+            $this->assertSame(ProcessingStatus::Review, DocumentVersion::query()->sole()->displayStatus());
             $this->assertTrue(DocumentSection::query()->where('heading', 'Vakantiedagen')->exists());
             $this->assertTrue(KnowledgeChunk::query()->where('content', 'like', '%26 vakantiedagen%')->exists());
         });
@@ -83,13 +83,13 @@ class DocumentFormatsTest extends TestCase
 
         Tenancy::for($this->account, function () {
             $version = DocumentVersion::query()->sole();
-            $this->assertSame(ProcessingStatus::Review, $version->status);
+            $this->assertSame(ProcessingStatus::Review, $version->displayStatus());
 
             $chunks = KnowledgeChunk::query()->pluck('content')->implode("\n");
             $this->assertStringContainsString('whiteboard met de planning', $chunks);
             $this->assertStringContainsString('Jan bij Bakker', $chunks);
 
-            $extract = DocumentProcessingStep::query()->where('document_version_id', $version->id)->where('step', 'extract')->sole();
+            $extract = RunStep::query()->whereHas('run', fn ($query) => $query->where('document_version_id', $version->id))->where('step', 'extract')->sole();
             $this->assertSame('photo', $extract->meta['image_kind'] ?? null);
             $this->assertTrue($extract->meta['worth_keeping'] ?? false);
         });
@@ -103,8 +103,8 @@ class DocumentFormatsTest extends TestCase
 
         Tenancy::for($this->account, function () {
             $version = DocumentVersion::query()->sole();
-            $this->assertSame(ProcessingStatus::Failed, $version->status);
-            $this->assertSame(__('This image could not be read. Images are read by the AI provider, so one has to be configured.'), $version->error);
+            $this->assertSame(ProcessingStatus::Failed, $version->displayStatus());
+            $this->assertSame(__('This image could not be read. Images are read by the AI provider, so one has to be configured.'), $version->currentRun?->error);
         });
     }
 

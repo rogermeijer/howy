@@ -2,17 +2,17 @@
 
 namespace Tests\Feature\Mail;
 
+use App\Enums\EmailSkipReason;
 use App\Enums\EmailSource;
 use App\Enums\FingerprintUse;
-use App\Enums\InterpretationOutcome;
-use App\Enums\InterpretationStatus;
+use App\Enums\InterpretationMode;
+use App\Enums\RunOutcome;
 use App\Enums\SenderAccess;
 use App\Facades\Tenancy;
 use App\Jobs\Mail\InterpretEmail;
 use App\Models\Account;
 use App\Models\Email;
 use App\Models\EmailFingerprint;
-use App\Models\EmailInterpretation;
 use App\Models\KnowledgeFact;
 use App\Models\Mailbox;
 use App\Services\Gmail\StoreGmailMessage;
@@ -23,7 +23,9 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Tests\Concerns\FakesGmailSending;
 use Tests\Concerns\FakesKnowledgeAi;
+use Tests\Concerns\ReadsMail;
 use Tests\Fixtures\GmailFixtures;
+use Tests\Support\Interpreted;
 use Tests\TestCase;
 
 /**
@@ -34,7 +36,7 @@ use Tests\TestCase;
 class MailNoveltyTest extends TestCase
 {
     use FakesGmailSending;
-    use FakesKnowledgeAi, RefreshDatabase;
+    use FakesKnowledgeAi, ReadsMail, RefreshDatabase;
 
     private const string POLICY = 'Vanaf 1 januari hebben medewerkers recht op 26 vakantiedagen per jaar, ook parttimers naar rato.';
 
@@ -90,10 +92,13 @@ class MailNoveltyTest extends TestCase
         ]);
         $interpretation = $this->interpret($forward);
 
-        $this->assertSame(InterpretationStatus::Done, $interpretation->status);
-        $this->assertSame(InterpretationOutcome::Duplicate, $interpretation->outcome);
-        $this->assertSame(__('Nothing new: this mail only repeats what is already known.'), app(InterpretationPresenter::class)->full($interpretation)['summary']);
-        $this->assertSame('email', $interpretation->citations[0]['type'] ?? null);
+        // Not read, so no run: the reason, and where it was read.
+        $this->assertSame(EmailSkipReason::NothingNew, $interpretation->skip_reason);
+        $this->assertNull($interpretation->run);
+        $presented = Tenancy::for($this->account, fn () => app(InterpretationPresenter::class)->full($interpretation->email->refresh()) ?? []);
+        $this->assertSame('duplicate', $presented['outcome']);
+        $this->assertSame(__('Nothing new: this mail only repeats what is already known.'), $presented['summary']);
+        $this->assertSame('email', $presented['citations'][0]['type'] ?? null);
         EmailClassifier::assertPromptedTimes(1);
     }
 
@@ -133,8 +138,8 @@ class MailNoveltyTest extends TestCase
         $this->assertSame('<original@mail.gmail.com>', $email->quotes[0]['message_id'] ?? null);
         $this->assertTrue($email->quotes[0]['forwarded'] ?? false);
 
-        $interpretation = Tenancy::for($this->account, fn () => $email->interpretation()->sole());
-        $this->assertSame(InterpretationOutcome::Duplicate, $interpretation->outcome);
+        $interpretation = Tenancy::for($this->account, fn () => new Interpreted($email));
+        $this->assertSame(EmailSkipReason::NothingNew, $interpretation->skip_reason);
         EmailClassifier::assertPromptedTimes(1);
     }
 
@@ -146,8 +151,12 @@ class MailNoveltyTest extends TestCase
         $copy = $this->email(['mailbox_id' => $second->id, 'provider_message_id' => 'copy', 'content_text' => self::POLICY]);
         $interpretation = $this->interpret($copy);
 
-        $this->assertSame(InterpretationStatus::Skipped, $interpretation->status);
-        $this->assertSame(__('This mail was already read through :mailbox.', ['mailbox' => 'kennis@noordkade.nl']), $interpretation->error);
+        $this->assertSame(EmailSkipReason::ReadElsewhere, $interpretation->skip_reason);
+        $this->assertNull($interpretation->run);
+        $this->assertSame(
+            __('This mail was already read through :mailbox.', ['mailbox' => 'kennis@noordkade.nl']),
+            Tenancy::for($this->account, fn () => app(InterpretationPresenter::class)->full($copy->refresh())['error'] ?? null),
+        );
         EmailClassifier::assertPromptedTimes(1);
         $this->assertSame(0, Tenancy::for($this->account, fn () => KnowledgeFact::query()->count()));
     }
@@ -155,14 +164,13 @@ class MailNoveltyTest extends TestCase
     public function test_a_mail_only_answered_through_one_mailbox_is_still_learned_from_through_another(): void
     {
         $first = $this->email(['content_text' => self::POLICY]);
-        Tenancy::for($this->account, fn () => EmailInterpretation::query()->create(['email_id' => $first->id, 'sender_access' => SenderAccess::Answer]));
-        $this->interpret($first);
+        $this->interpret($first, access: SenderAccess::Answer);
 
         $second = Tenancy::for($this->account, fn () => Mailbox::factory()->create(['email_address' => 'hr@noordkade.nl']));
         $copy = $this->email(['mailbox_id' => $second->id, 'provider_message_id' => 'copy', 'content_text' => self::POLICY]);
         $interpretation = $this->interpret($copy);
 
-        $this->assertSame(InterpretationStatus::Done, $interpretation->status);
+        $this->assertTrue($interpretation->wasRead());
         EmailClassifier::assertPromptedTimes(2);
     }
 
@@ -185,7 +193,7 @@ class MailNoveltyTest extends TestCase
             'quotes' => [['name' => 'Howy', 'email' => 'kennis@noordkade.nl', 'date' => null, 'date_text' => null, 'text' => (string) $answered->reply_text]],
         ]);
 
-        $this->assertSame(InterpretationOutcome::Duplicate, $this->interpret($thanks)->outcome);
+        $this->assertSame(EmailSkipReason::NothingNew, $this->interpret($thanks)->skip_reason);
     }
 
     public function test_reading_a_mail_again_starts_from_a_clean_reading(): void
@@ -195,7 +203,7 @@ class MailNoveltyTest extends TestCase
         $again = $this->interpret($email, force: true);
 
         // Its own fingerprints do not make it old news to itself.
-        $this->assertNotSame(InterpretationOutcome::Duplicate, $again->outcome);
+        $this->assertNotSame(RunOutcome::Duplicate, $again->outcome);
         EmailClassifier::assertPromptedTimes(2);
     }
 
@@ -212,7 +220,7 @@ class MailNoveltyTest extends TestCase
     public function test_the_backfill_fingerprints_mail_read_before(): void
     {
         $email = $this->email(['content_text' => self::POLICY]);
-        Tenancy::for($this->account, fn () => EmailInterpretation::query()->create(['email_id' => $email->id, 'mode' => 'copied', 'status' => InterpretationStatus::Done]));
+        Tenancy::for($this->account, fn () => $this->mailRead($email, mode: InterpretationMode::Copied));
 
         $this->artisan('emails:fingerprint')->assertSuccessful();
 
@@ -239,11 +247,11 @@ class MailNoveltyTest extends TestCase
         ]));
     }
 
-    private function interpret(Email $email, bool $force = false): EmailInterpretation
+    private function interpret(Email $email, bool $force = false, ?SenderAccess $access = null): Interpreted
     {
-        Tenancy::for($this->account, fn () => InterpretEmail::dispatchSync($email->id, $force));
+        Tenancy::for($this->account, fn () => InterpretEmail::dispatchSync($email->id, $force, access: $access));
 
-        return Tenancy::for($this->account, fn () => $email->interpretation()->sole());
+        return Tenancy::for($this->account, fn () => new Interpreted($email));
     }
 
     private function mailPart(string $prompt): string

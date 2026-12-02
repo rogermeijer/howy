@@ -76,6 +76,7 @@ export default function EmailShow({
 
     // A reply that comes in, or Howy reading one, shows as it happens.
     useAccountUpdates('mail', ['messages']);
+    useAccountUpdates('runs', ['messages']);
     const title = subject || t('(no subject)');
 
     // Newest first. The newest message and the one that was opened start

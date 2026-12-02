@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Knowledge;
 
 use App\Enums\FactStatus;
-use App\Enums\ProcessingStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Knowledge\ChooseFactRequest;
 use App\Models\Document;
@@ -58,7 +57,7 @@ class DocumentReviewController extends Controller
      */
     public function choose(ChooseFactRequest $request, Document $document, DocumentVersion $version, KnowledgeFact $fact): RedirectResponse
     {
-        if ($version->isApproved() || $version->status !== ProcessingStatus::Review || $fact->status !== FactStatus::Proposed) {
+        if (! $version->awaitsApproval() || $fact->status !== FactStatus::Proposed) {
             abort(409, __('This version is not waiting for approval.'));
         }
 
@@ -74,9 +73,9 @@ class DocumentReviewController extends Controller
         return back();
     }
 
-    public function reject(Document $document, DocumentVersion $version, DocumentReview $review): RedirectResponse
+    public function reject(Request $request, Document $document, DocumentVersion $version, DocumentReview $review): RedirectResponse
     {
-        $this->decide(fn () => $review->reject($version));
+        $this->decide(fn () => $review->reject($version, $request->user()));
 
         Inertia::flash('toast', [
             'type' => 'success',

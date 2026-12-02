@@ -5,6 +5,7 @@ namespace App\Services\Knowledge\Ai;
 use App\Models\AiCallPayload;
 use App\Models\AiUsageRecord;
 use App\Models\Email;
+use App\Services\Runs\CurrentRun;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use Laravel\Ai\Contracts\Agent;
@@ -182,6 +183,7 @@ class AiGateway
             'subject_type' => $subject?->getMorphClass(),
             'subject_id' => $subject?->getKey(),
             'thread_key' => $subject instanceof Email ? $subject->provider_thread_id : null,
+            'run_id' => app(CurrentRun::class)->id(),
             'step' => $step,
             'agent' => $details?->agent,
             'provider' => $provider,

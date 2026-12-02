@@ -2,128 +2,297 @@
 
 namespace App\Services\Mail\Interpretation;
 
+use App\Enums\DecisionReason;
 use App\Enums\EmailIntent;
+use App\Enums\EmailSkipReason;
 use App\Enums\InterpretationMode;
-use App\Enums\InterpretationOutcome;
+use App\Enums\OutboundMailKind;
+use App\Enums\ReplyStatus;
+use App\Enums\RunOutcome;
+use App\Enums\RunStatus;
+use App\Models\Answer;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
+use App\Models\EmailReading;
 use App\Models\KnowledgeFact;
-use App\Models\User;
+use App\Models\OutboundMail;
+use App\Models\Run;
+use App\Models\Statement;
+use App\Services\Runs\RunPresenter;
+use Illuminate\Database\Eloquent\Collection;
 
 /**
- * An interpretation as the pages show it: how the mail was read, what
- * followed, and where every fact it touched comes from.
+ * What Howy did with a mail, as its pages show it: why it was left alone, or
+ * how it was read and the runs that followed.
  *
- * @phpstan-import-type Citation from EmailInterpretation
+ * @phpstan-import-type Citation from Answer
  */
 class InterpretationPresenter
 {
+    public function __construct(private readonly RunPresenter $runs) {}
+
     /**
-     * The short form for a list row.
+     * What brief() needs loaded.
      *
-     * @return array{status: string, statusLabel: string, intent: string|null, intentLabel: string|null, outcome: string|null, outcomeLabel: string|null, rating: string|null, ratingLabel: string|null}
+     * @return list<string>
      */
-    public function brief(EmailInterpretation $interpretation): array
+    public static function briefLoads(): array
     {
+        return ['readRun.reading', 'answerRun.answer'];
+    }
+
+    /**
+     * The short form for a list row; null for a mail Howy had nothing to do
+     * with.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function brief(Email $email): ?array
+    {
+        $run = $email->readRun;
+        $answer = $email->answerRun?->answer;
+
+        if ($run === null) {
+            return $this->unread($email);
+        }
+
         return [
-            'status' => $interpretation->status->value,
-            'statusLabel' => $interpretation->status->label(),
-            'intent' => $interpretation->intent?->value,
-            'intentLabel' => $interpretation->intent?->label(),
-            'outcome' => $interpretation->outcome?->value,
-            'outcomeLabel' => $interpretation->outcome?->label(),
+            'status' => $run->status->value,
+            'statusLabel' => $run->status->label(),
+            'intent' => $run->reading?->intent?->value,
+            'intentLabel' => $run->reading?->intent?->label(),
+            'outcome' => $run->outcome?->value,
+            'outcomeLabel' => $run->outcome?->label(),
             // How whoever asked rated the answer, from the links under it.
-            'rating' => $interpretation->rating?->value,
-            'ratingLabel' => $interpretation->rating?->label(),
+            'rating' => $answer?->rating?->value,
+            'ratingLabel' => $answer?->rating?->label(),
         ];
     }
 
     /**
-     * @return array<string, mixed>
+     * Not read: why, or that it will be.
+     *
+     * @return array<string, mixed>|null
      */
-    public function full(EmailInterpretation $interpretation): array
+    private function unread(Email $email): ?array
     {
+        $reason = $email->skip_reason;
+
+        if (in_array($reason, [EmailSkipReason::OwnMail, EmailSkipReason::Automated, EmailSkipReason::NotRead], true)
+            || ($reason === null && ! $email->awaitsReading())) {
+            return null;
+        }
+
+        // Only a repeat of what is known: as good as read.
+        $known = $reason === EmailSkipReason::NothingNew;
+
         return [
-            ...$this->brief($interpretation),
-            'mode' => $interpretation->mode->value,
-            'modeLabel' => $interpretation->mode->label(),
-            'senderAccess' => $interpretation->sender_access->value,
-            'senderAccessLabel' => $interpretation->sender_access->label(),
-            'note' => $this->note($interpretation),
-            'confidence' => $interpretation->intent_confidence,
-            'answerConfidence' => $interpretation->answer_confidence,
-            'answerGaps' => $interpretation->answer_gaps,
-            'summary' => $interpretation->summary ?? ($interpretation->outcome === InterpretationOutcome::Duplicate && $interpretation->statements === null
-                ? __('Nothing new: this mail only repeats what is already known.')
-                : null),
-            'question' => $interpretation->question,
-            'answer' => $interpretation->answer,
-            'citations' => array_map($this->citation(...), $interpretation->citations ?? []),
-            'statements' => $this->statements($interpretation),
-            'replyStatus' => $interpretation->reply_status->value,
-            'replyStatusLabel' => $interpretation->reply_status->label(),
-            'replyText' => $interpretation->reply_text,
-            'replyRecipients' => $interpretation->reply_recipients ?? [],
-            'repliedAt' => $interpretation->replied_at?->toIso8601String(),
-            'ratingNote' => $interpretation->rating_note,
-            'ratedAt' => $interpretation->rated_at?->toIso8601String(),
-            'error' => $interpretation->error,
-            'processedAt' => $interpretation->processed_at?->toIso8601String(),
+            'status' => $reason === null ? RunStatus::Queued->value : ($known ? RunStatus::Done->value : 'skipped'),
+            'statusLabel' => $reason === null ? RunStatus::Queued->label() : ($known ? RunStatus::Done->label() : (string) __('Skipped')),
+            'intent' => null,
+            'intentLabel' => null,
+            'outcome' => $known ? RunOutcome::Duplicate->value : null,
+            'outcomeLabel' => $known ? RunOutcome::Duplicate->label() : null,
+            'rating' => null,
+            'ratingLabel' => null,
         ];
+    }
+
+    /**
+     * Everything Howy did with it.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function full(Email $email): ?array
+    {
+        $brief = $this->brief($email);
+
+        if ($brief === null) {
+            return null;
+        }
+
+        $run = $email->readRun;
+        $reading = $run?->reading;
+        $answer = $email->answerRun?->answer;
+        $reply = $this->reply($email);
+
+        return [
+            ...$brief,
+            'mode' => $reading?->mode->value,
+            'modeLabel' => $reading?->mode->label(),
+            'senderAccess' => $reading?->sender_access->value,
+            'senderAccessLabel' => $reading?->sender_access->label(),
+            'note' => $reading === null ? null : $this->note($reading),
+            'confidence' => $reading?->intent_confidence,
+            'answerConfidence' => $answer?->confidence,
+            'answerGaps' => $answer?->gaps,
+            'summary' => $reading->summary ?? ($email->skip_reason === EmailSkipReason::NothingNew ? EmailSkipReason::NothingNew->label() : null),
+            'question' => $answer?->question,
+            'answer' => $answer?->answer,
+            'citations' => array_map($this->citation(...), $answer->citations ?? $this->readBefore($email)),
+            'statements' => $this->statements($email->learnRun),
+            'decisions' => array_map(fn (array $decision): array => [
+                ...$decision,
+                'reasonLabel' => DecisionReason::tryFrom($decision['reason'])?->label() ?? $decision['reason'],
+            ], $reading->decisions ?? []),
+            // Earlier mails of the thread that were read along.
+            'context' => $this->emails($reading->context_email_ids ?? []),
+            'replyStatus' => ReplyStatus::of($reply)->value,
+            'replyStatusLabel' => ReplyStatus::of($reply)->label(),
+            'replyText' => $reply?->text,
+            'replyRecipients' => $reply === null ? [] : array_values(array_filter([$reply->recipient, ...($reply->cc ?? [])])),
+            'repliedAt' => $reply?->sent_at?->toIso8601String(),
+            'ratingNote' => $answer?->rating_note,
+            'ratedAt' => $answer?->rated_at?->toIso8601String(),
+            'error' => $this->error($email),
+            'processedAt' => ($run->worked_at ?? null)?->toIso8601String(),
+            'runs' => $this->runsOf($email),
+        ];
+    }
+
+    /**
+     * The runs of a mail: its reading, what that set off and the documents
+     * that came with it. What an earlier reading learned still stands until
+     * something takes its place, so it shows as well.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function runsOf(Email $email): array
+    {
+        $read = $email->readRun;
+
+        if ($read === null) {
+            return [];
+        }
+
+        $runs = Run::query()
+            ->with(RunPresenter::loads())
+            ->current()
+            ->where(fn ($query) => $query
+                ->whereKey($read->id)
+                ->orWhere('root_id', $read->id)
+                ->orWhere('email_id', $email->id))
+            ->orderBy('id')
+            ->get();
+
+        return array_values($runs->map(fn (Run $run): array => $this->runs->run($run))->all());
+    }
+
+    /**
+     * The latest reply in its thread, of those this mail was answered with.
+     */
+    private function reply(Email $email): ?OutboundMail
+    {
+        return OutboundMail::query()
+            ->where('email_id', $email->id)
+            ->whereIn('kind', [OutboundMailKind::Answer, OutboundMailKind::NotFound, OutboundMailKind::Conflict])
+            ->latest('id')
+            ->first();
+    }
+
+    private function error(Email $email): ?string
+    {
+        if ($email->readRun === null) {
+            return match ($email->skip_reason) {
+                null, EmailSkipReason::NothingNew => null,
+                EmailSkipReason::ReadElsewhere => $this->readElsewhere($email),
+                default => $email->skip_reason->label(),
+            };
+        }
+
+        return $email->readRun->error ?? $email->answerRun->error ?? $email->learnRun?->error;
+    }
+
+    private function readElsewhere(Email $email): string
+    {
+        $twin = Email::query()->with('mailbox')->whereKey($email->skip_reference_ids ?? [])->first();
+
+        return $twin?->mailbox === null
+            ? EmailSkipReason::ReadElsewhere->label()
+            : (string) __('This mail was already read through :mailbox.', ['mailbox' => $twin->mailbox->email_address]);
+    }
+
+    /**
+     * Where a mail with nothing new in it was read first.
+     *
+     * @return list<Citation>
+     */
+    private function readBefore(Email $email): array
+    {
+        return array_map(
+            fn (array $known): array => ['type' => 'email', 'id' => $known['id'], 'title' => (string) $known['subject'], 'section_id' => null, 'heading_path' => null, 'page' => null],
+            $email->readRun === null && $email->skip_reason === EmailSkipReason::NothingNew ? $this->emails($email->skip_reference_ids ?? []) : [],
+        );
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @return list<array{id: int, subject: string|null}>
+     */
+    private function emails(array $ids): array
+    {
+        return $ids === [] ? [] : array_values(Email::query()
+            ->whereKey($ids)
+            ->orderBy('received_at')
+            ->get(['id', 'subject'])
+            ->map(fn (Email $email): array => ['id' => $email->id, 'subject' => $email->subject])
+            ->all());
     }
 
     /**
      * Why nothing followed a mail Howy read, when the mailbox's rules for its
      * sender are the reason.
      */
-    private function note(EmailInterpretation $interpretation): ?string
+    private function note(EmailReading $reading): ?string
     {
         return match (true) {
-            $interpretation->intent === EmailIntent::Question
-                && $interpretation->mode === InterpretationMode::Addressed
-                && ! $interpretation->sender_access->answers() => (string) __('Not answered: Howy only learns from this sender.'),
-            $interpretation->intent === EmailIntent::Information
-                && ! $interpretation->sender_access->learns() => (string) __('Not learned: Howy only answers this sender.'),
+            $reading->intent === EmailIntent::Question
+                && $reading->mode === InterpretationMode::Addressed
+                && ! $reading->sender_access->answers() => (string) __('Not answered: Howy only learns from this sender.'),
+            $reading->intent === EmailIntent::Information
+                && ! $reading->sender_access->learns() => (string) __('Not learned: Howy only answers this sender.'),
             default => null,
         };
     }
 
     /**
      * Every statement with its verdict, where the fact it was held against
-     * comes from, and who decided on it. The position in the list is what a
-     * decision on it refers to.
+     * comes from, and who decided on it.
      *
      * @return list<array<string, mixed>>
      */
-    public function statements(EmailInterpretation $interpretation): array
+    public function statements(?Run $run): array
     {
-        $statements = $interpretation->statements ?? [];
-        $existing = $this->existingSources(array_values(array_filter(array_column($statements, 'existing_fact_id'))));
-        $reviewers = User::query()->whereKey(array_values(array_filter(array_column($statements, 'reviewed_by'))))->pluck('name', 'id');
-        $requests = collect($interpretation->sender_feedback ?? [])->keyBy('statement');
+        if ($run === null) {
+            return [];
+        }
 
-        return array_map(fn (array $statement, int $index): array => [
-            'index' => $index,
-            'statement' => $statement['statement'],
-            'verdict' => $statement['verdict'],
-            'factId' => $statement['fact_id'],
-            'existingStatement' => $statement['existing_statement'],
-            'existingSource' => $statement['existing_fact_id'] !== null ? ($existing[$statement['existing_fact_id']] ?? null) : null,
-            'explanation' => $statement['explanation'],
-            'flag' => $statement['flag'] ?? null,
-            'fromHistory' => $statement['from_history'] ?? false,
-            'review' => $statement['review'] ?? null,
-            'reviewedBy' => isset($statement['reviewed_by']) ? ($reviewers[$statement['reviewed_by']] ?? null) : null,
-            'reviewedAt' => $statement['reviewed_at'] ?? null,
+        $statements = $run->statements()->with(['reviewer', 'corrects', 'run'])->whereNotNull('verdict')->get();
+        $existing = $this->existingSources($statements);
+
+        return array_values($statements->map(fn (Statement $statement): array => [
+            'id' => $statement->id,
+            'statement' => $statement->statement,
+            'verdict' => $statement->verdict?->value,
+            'factId' => $statement->fact_id,
+            'existingStatement' => $statement->existing_statement,
+            'existingSource' => $statement->existing_fact_id !== null ? ($existing[$statement->existing_fact_id] ?? null) : null,
+            'explanation' => $statement->explanation,
+            'flag' => $statement->flag,
+            'fromHistory' => $statement->from_history,
+            // The earlier statement of the thread it takes the place of.
+            'corrects' => $statement->corrects?->statement,
+            'review' => $statement->review?->value,
+            'reviewedBy' => $statement->reviewer?->name,
+            'reviewedAt' => $statement->reviewed_at?->toIso8601String(),
             // Taken back by whoever sent the mail, from the page linked in Saved! (04).
-            'bySender' => $statement['by_sender'] ?? false,
-            'senderRequest' => $requests->has($index) ? [
-                'choice' => $requests[$index]['choice'],
-                'correction' => $requests[$index]['correction'],
-                'at' => $requests[$index]['at'],
-                'handled' => ($requests[$index]['handled_at'] ?? null) !== null,
-            ] : null,
-        ], $statements, array_keys($statements));
+            'bySender' => $statement->by_sender,
+            'senderRequest' => $statement->sender_requested_at === null ? null : [
+                'choice' => $statement->sender_choice,
+                'correction' => $statement->sender_correction,
+                'at' => $statement->sender_requested_at->toIso8601String(),
+                'handled' => $statement->sender_handled_at !== null,
+            ],
+        ])->all());
     }
 
     /**
@@ -146,12 +315,14 @@ class InterpretationPresenter
      * Where each fact a statement was compared with comes from, by fact id.
      * Facts deleted since (a document removed) simply have no source.
      *
-     * @param  list<int>  $ids
+     * @param  Collection<int, Statement>  $statements
      * @return array<int, array{type: string, id: int, title: string, sectionId: int|null, headingPath: string|null, page: int|null}>
      */
-    private function existingSources(array $ids): array
+    private function existingSources(Collection $statements): array
     {
-        if ($ids === []) {
+        $ids = $statements->pluck('existing_fact_id')->filter();
+
+        if ($ids->isEmpty()) {
             return [];
         }
 

@@ -4,7 +4,7 @@ namespace App\Http\Controllers\MailLinks;
 
 use App\Enums\AnswerRating;
 use App\Http\Controllers\Controller;
-use App\Models\EmailInterpretation;
+use App\Models\Answer;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -25,14 +25,14 @@ class RateAnswerController extends Controller
             return $this->expiredPage($request);
         }
 
-        $interpretation = $this->interpretation($request);
+        $answer = $this->answer($request);
 
         return $this->page($request, 'mail-links/rate', [
-            'question' => $interpretation->question,
-            'answer' => $interpretation->answer,
-            'choice' => AnswerRating::tryFrom($request->string('choice')->toString())->value ?? $interpretation->rating?->value,
-            'note' => $interpretation->rating_note,
-            'rated' => $interpretation->rated_at !== null,
+            'question' => $answer->question,
+            'answer' => $answer->answer,
+            'choice' => AnswerRating::tryFrom($request->string('choice')->toString())->value ?? $answer->rating?->value,
+            'note' => $answer->rating_note,
+            'rated' => $answer->rated_at !== null,
         ]);
     }
 
@@ -42,13 +42,13 @@ class RateAnswerController extends Controller
             return back();
         }
 
-        $interpretation = $this->interpretation($request);
+        $answer = $this->answer($request);
         $data = $request->validate([
             'rating' => ['required', Rule::enum(AnswerRating::class)],
             'note' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        $interpretation->forceFill([
+        $answer->forceFill([
             'rating' => $data['rating'],
             'rating_note' => filled($data['note'] ?? null) ? trim((string) $data['note']) : null,
             'rated_at' => now(),
@@ -60,8 +60,8 @@ class RateAnswerController extends Controller
     /**
      * The answer the link is for, through the account's scope.
      */
-    private function interpretation(Request $request): EmailInterpretation
+    private function answer(Request $request): Answer
     {
-        return EmailInterpretation::query()->whereKey($this->link($request)->recordId)->whereNotNull('answer')->firstOrFail();
+        return Answer::query()->whereKey($this->link($request)->recordId)->whereNotNull('answer')->firstOrFail();
     }
 }

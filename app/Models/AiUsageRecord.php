@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Concerns\BelongsToAccount;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
@@ -20,6 +21,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $subject_type
  * @property int|null $subject_id
  * @property string|null $thread_key
+ * @property int|null $run_id
  * @property string $step
  * @property string|null $agent
  * @property string $provider
@@ -37,9 +39,10 @@ use Illuminate\Support\Carbon;
  * @property-read Account $account
  * @property-read Model|null $subject
  * @property-read AiCallPayload|null $payload
+ * @property-read Run|null $run
  */
 #[Fillable([
-    'subject_type', 'subject_id', 'thread_key', 'step', 'agent', 'provider', 'model', 'status', 'error',
+    'subject_type', 'subject_id', 'thread_key', 'run_id', 'step', 'agent', 'provider', 'model', 'status', 'error',
     'latency_ms', 'input_count', 'input_tokens', 'cached_input_tokens', 'output_tokens', 'is_batch',
     'estimated_cost_micros',
 ])]
@@ -59,6 +62,16 @@ class AiUsageRecord extends Model
     public function subject(): MorphTo
     {
         return $this->morphTo();
+    }
+
+    /**
+     * The run it was made for.
+     *
+     * @return BelongsTo<Run, $this>
+     */
+    public function run(): BelongsTo
+    {
+        return $this->belongsTo(Run::class);
     }
 
     /**

@@ -5,7 +5,6 @@ namespace App\Services\Knowledge\Seeding;
 use App\Facades\Tenancy;
 use App\Models\AiUsageRecord;
 use App\Models\Document;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
@@ -13,6 +12,8 @@ use App\Models\KnowledgeFact;
 use App\Models\KnowledgeSummary;
 use App\Models\KnowledgeTopic;
 use App\Models\KnowledgeTopicLink;
+use App\Models\Run;
+use App\Models\RunStep;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Storage;
@@ -28,7 +29,7 @@ use RuntimeException;
  */
 class KnowledgeSnapshot
 {
-    public const int FORMAT = 1;
+    public const int FORMAT = 2;
 
     /**
      * Write the current account's knowledge base to $directory/$file.json.gz,
@@ -71,7 +72,15 @@ class KnowledgeSnapshot
                 'uploaded_by' => $emails[$document->uploaded_by_user_id] ?? null,
             ])->all(),
             'versions' => $versions,
-            'steps' => $this->rows(DocumentProcessingStep::query()->orderBy('id')->get()),
+            // How each version was processed; which mail or person set it off stays behind.
+            'runs' => array_map(
+                fn (array $row): array => [...array_diff_key($row, array_flip(['parent_id', 'root_id', 'email_id', 'triggered_by_user_id']))],
+                $this->rows(Run::query()->whereNotNull('document_version_id')->orderBy('id')->get()),
+            ),
+            'steps' => array_map(
+                fn (array $row): array => array_diff_key($row, array_flip(['resolved_by_user_id'])),
+                $this->rows(RunStep::query()->whereHas('run', fn ($query) => $query->whereNotNull('document_version_id'))->orderBy('id')->get()),
+            ),
             'sections' => $this->rows(DocumentSection::query()->orderBy('id')->get()),
             'chunks' => $this->rows(KnowledgeChunk::query()->orderBy('id')->get(), vectors: true),
             'summaries' => $this->rows(KnowledgeSummary::query()->orderBy('id')->get()),
@@ -101,13 +110,13 @@ class KnowledgeSnapshot
         /** @var array<string, mixed> $data */
         $data = json_decode((string) gzdecode((string) file_get_contents($file)), true, flags: JSON_THROW_ON_ERROR);
 
-        if (($data['format'] ?? null) !== self::FORMAT) {
+        if (! in_array($data['format'] ?? null, [1, self::FORMAT], true)) {
             throw new RuntimeException("Unsupported knowledge snapshot format in {$file}.");
         }
 
         $users = User::query()->pluck('id', 'email');
         /** @var array<string, array<int, int>> $map old id => new id, per kind */
-        $map = ['document' => [], 'document_version' => [], 'document_section' => [], 'knowledge_chunk' => [], 'knowledge_fact' => [], 'knowledge_topic' => []];
+        $map = ['document' => [], 'document_version' => [], 'document_section' => [], 'knowledge_chunk' => [], 'knowledge_fact' => [], 'knowledge_topic' => [], 'run' => []];
         // By reference: the map fills up as rows are inserted.
         $ref = function (string $kind, mixed $id) use (&$map): ?int {
             return $id === null ? null : ($map[$kind][(int) $id] ?? null);
@@ -135,7 +144,9 @@ class KnowledgeSnapshot
             }
 
             $version = $this->insert(new DocumentVersion, [
-                ...array_diff_key($row, ['uploaded_by' => true, 'file' => true, 'extracted' => true]),
+                ...array_diff_key($row, ['uploaded_by' => true, 'file' => true, 'extracted' => true, 'status' => true, 'error' => true]),
+                // Format 1 kept how a version was processed on the version itself.
+                ...(($row['status'] ?? null) === 'rejected' ? ['rejected_at' => $row['updated_at'] ?? null, 'rejection_reason' => $row['error'] ?? null] : []),
                 // Snapshots from before approval existed hold live knowledge.
                 'approved_at' => array_key_exists('approved_at', $row) ? $row['approved_at'] : ($row['processed_at'] ?? $row['created_at'] ?? null),
                 'document_id' => $documentId,
@@ -151,8 +162,26 @@ class KnowledgeSnapshot
             Document::query()->whereKey($ref('document', $row['id']))->update(['current_version_id' => $ref('document_version', $row['current_version_id'])]);
         }
 
+        foreach ($data['format'] === 1 ? $this->runsFromVersions($data) : $this->list($data, 'runs') as $row) {
+            $run = $this->insert(new Run, [
+                ...$row,
+                'document_version_id' => $ref('document_version', $row['document_version_id']),
+                'previous_run_id' => $ref('run', $row['previous_run_id'] ?? null),
+            ]);
+            $map['run'][(int) $row['id']] = $run->id;
+
+            if ($data['format'] === 1 && $row['status'] === 'action_required') {
+                $this->insert(new RunStep, ['run_id' => $run->id, 'step' => 'confirm_publish', 'status' => 'waiting', 'attempts' => 1, 'requires_confirmation' => true, 'asked' => 'admins', 'channel' => 'app', 'started_at' => $row['worked_at']]);
+            }
+        }
+
         foreach ($this->list($data, 'steps') as $row) {
-            $this->insert(new DocumentProcessingStep, [...$row, 'document_version_id' => $ref('document_version', $row['document_version_id'])]);
+            // Format 1: a version had one run, numbered like the version.
+            $run = $ref('run', $row['run_id'] ?? $row['document_version_id']);
+
+            if ($run !== null) {
+                $this->insert(new RunStep, [...array_diff_key($row, ['document_version_id' => true]), 'run_id' => $run]);
+            }
         }
 
         foreach ($this->list($data, 'sections') as $row) {
@@ -221,6 +250,7 @@ class KnowledgeSnapshot
         foreach ($this->list($data, 'usage') as $row) {
             $this->insert(new AiUsageRecord, [
                 ...$row,
+                'run_id' => $ref('run', $row['run_id'] ?? null),
                 'subject_id' => $row['subject_type'] === null ? null : $ref((string) $row['subject_type'], $row['subject_id']),
             ]);
         }
@@ -230,6 +260,45 @@ class KnowledgeSnapshot
         }
 
         return $counts;
+    }
+
+    /**
+     * Format 1: the one run each version had, from the status it was left with.
+     *
+     * @param  array<string, mixed>  $data
+     * @return list<array<string, mixed>>
+     */
+    private function runsFromVersions(array $data): array
+    {
+        return array_map(function (array $row): array {
+            $status = (string) ($row['status'] ?? 'ready');
+            $published = array_key_exists('approved_at', $row) ? $row['approved_at'] !== null : true;
+
+            return [
+                'id' => $row['id'],
+                'document_version_id' => $row['id'],
+                'kind' => 'learn',
+                'trigger' => 'upload',
+                'title' => $row['original_filename'] ?? null,
+                'status' => match (true) {
+                    $status === 'failed' => 'failed',
+                    $status === 'review' && ! $published => 'action_required',
+                    default => 'done',
+                },
+                'outcome' => match (true) {
+                    $status === 'failed' => null,
+                    $status === 'rejected' => 'rejected',
+                    $status === 'review' && ! $published => 'added',
+                    default => 'published',
+                },
+                'error' => $status === 'rejected' ? null : ($row['error'] ?? null),
+                'started_at' => $row['created_at'] ?? null,
+                'worked_at' => $status === 'failed' ? null : ($row['processed_at'] ?? $row['updated_at'] ?? null),
+                'finished_at' => $row['processed_at'] ?? $row['updated_at'] ?? null,
+                'created_at' => $row['created_at'] ?? null,
+                'updated_at' => $row['updated_at'] ?? null,
+            ];
+        }, $this->list($data, 'versions'));
     }
 
     /**

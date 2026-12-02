@@ -2,13 +2,15 @@
 
 namespace App\Services\Knowledge\Review;
 
+use App\Enums\ConfirmationResolution;
 use App\Enums\FactStatus;
 use App\Enums\KnowledgeOrigin;
-use App\Enums\ProcessingStatus;
+use App\Enums\RunOutcome;
+use App\Enums\RunStatus;
+use App\Enums\RunStepType;
+use App\Enums\RunTrigger;
 use App\Enums\TopicReview;
-use App\Jobs\Knowledge\ProcessDocumentVersion;
 use App\Jobs\Knowledge\RefreshTopicSummaries;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
@@ -20,6 +22,8 @@ use App\Models\User;
 use App\Services\Knowledge\Enrichment\SectionEnrichment;
 use App\Services\Knowledge\Enrichment\TopicOrganizer;
 use App\Services\Knowledge\Facts\FactSources;
+use App\Services\Runs\DocumentRuns;
+use App\Services\Runs\RunLedger;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -38,6 +42,8 @@ class DocumentReview
         private readonly SectionEnrichment $enrichment,
         private readonly TopicOrganizer $topics,
         private readonly FactSources $sources,
+        private readonly RunLedger $ledger,
+        private readonly DocumentRuns $runs,
     ) {}
 
     /**
@@ -47,7 +53,7 @@ class DocumentReview
      */
     public function approve(DocumentVersion $version, User $reviewer, array $keepExisting = [], array $omit = []): void
     {
-        if ($version->status !== ProcessingStatus::Review || $version->isApproved()) {
+        if (! $version->awaitsApproval()) {
             throw new InvalidArgumentException('This version is not waiting for approval.');
         }
 
@@ -58,7 +64,7 @@ class DocumentReview
             KnowledgeTopicLink::query()->where('linkable_type', 'knowledge_fact')->whereIn('linkable_id', $omit)->delete();
             KnowledgeFact::query()->where('document_version_id', $version->id)->where('status', FactStatus::Proposed)->whereKey($omit)->delete();
 
-            $version->update(['approved_at' => now(), 'approved_by_user_id' => $reviewer->id, 'status' => ProcessingStatus::Ready]);
+            $version->update(['approved_at' => now(), 'approved_by_user_id' => $reviewer->id]);
             $version->makeCurrent();
             $document->update(['current_version_id' => $version->id]);
 
@@ -78,16 +84,19 @@ class DocumentReview
             $drafts = $document->versions()
                 ->whereNull('approved_at')
                 ->whereKeyNot($version->id)
-                ->where('status', '!=', ProcessingStatus::Rejected)
+                ->whereNull('rejected_at')
                 ->get();
 
             foreach ($drafts as $other) {
                 $other->version_number < $version->version_number
-                    ? $this->strip($other, __('Replaced by version :version before it was approved.', ['version' => $version->version_number]))
-                    : ProcessDocumentVersion::dispatch($other->id)->afterCommit();
+                    ? $this->strip($other, ConfirmationResolution::Withdrawn, null, (string) __('Replaced by version :version before it was approved.', ['version' => $version->version_number]))
+                    : $this->runs->start($other, RunTrigger::System);
             }
 
             $document->touch();
+
+            $run = $version->currentRun()->firstOrFail();
+            $this->ledger->resolve($run, RunStepType::ConfirmPublish, ConfirmationResolution::Approved, $reviewer, RunOutcome::Published);
         });
 
         RefreshTopicSummaries::dispatch()->afterCommit();
@@ -114,13 +123,15 @@ class DocumentReview
         }
     }
 
-    public function reject(DocumentVersion $version): void
+    public function reject(DocumentVersion $version, ?User $reviewer = null): void
     {
-        if ($version->isApproved() || ! in_array($version->status, [ProcessingStatus::Review, ProcessingStatus::Failed], true)) {
+        $failed = $version->currentRun?->status === RunStatus::Failed;
+
+        if ($version->isApproved() || $version->isRejected() || (! $version->awaitsApproval() && ! $failed)) {
             throw new InvalidArgumentException('This version is not waiting for approval.');
         }
 
-        DB::transaction(fn () => $this->strip($version, null));
+        DB::transaction(fn () => $this->strip($version, ConfirmationResolution::Rejected, $reviewer, null));
     }
 
     /**
@@ -128,7 +139,7 @@ class DocumentReview
      * derived from it and its file go, the row stays as the memory that this
      * file was turned down, so a copy sent later is not proposed again.
      */
-    private function strip(DocumentVersion $version, ?string $reason): void
+    private function strip(DocumentVersion $version, ConfirmationResolution $resolution, ?User $reviewer, ?string $reason): void
     {
         $sectionIds = $version->sections()->pluck('id');
         $topicIds = KnowledgeTopicLink::query()
@@ -144,12 +155,21 @@ class DocumentReview
         KnowledgeFact::query()->where('document_version_id', $version->id)->delete();
         KnowledgeChunk::query()->where('source_type', 'document_version')->where('source_id', $version->id)->delete();
         DocumentSection::query()->where('document_version_id', $version->id)->delete();
-        DocumentProcessingStep::query()->where('document_version_id', $version->id)->delete();
 
         $files = array_values(array_filter([$version->path, $version->extracted_path]));
         $disk = $version->disk;
 
-        $version->update(['status' => ProcessingStatus::Rejected, 'extracted_path' => null, 'error' => $reason]);
+        $version->update(['rejected_at' => now(), 'rejection_reason' => $reason, 'extracted_path' => null]);
+
+        // Its run stays, to show what was done and how it ended.
+        $run = $version->currentRun()->first();
+
+        if ($run !== null) {
+            $run->status->isActive()
+                ? $this->ledger->cancel($run)
+                : $this->ledger->resolve($run, RunStepType::ConfirmPublish, $resolution, $reviewer, RunOutcome::Rejected);
+        }
+
         $version->document->touch();
 
         DB::afterCommit(fn () => Storage::disk($disk)->delete($files));

@@ -34,7 +34,7 @@ class AddAttachmentToKnowledge implements ShouldQueue, TenantAware
 
     public function handle(MailAttachments $attachments): void
     {
-        $email = Email::query()->with(['mailbox', 'interpretation'])->find($this->emailId);
+        $email = Email::query()->with(['mailbox', 'readRun.reading'])->find($this->emailId);
 
         if ($email === null) {
             return;

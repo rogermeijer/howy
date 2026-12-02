@@ -1,4 +1,4 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import { ArrowRight, ChevronDown, Sparkles } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { WithHowy } from '@/components/brand/howy-name';
@@ -6,10 +6,20 @@ import { EmailSourceChip } from '@/components/knowledge/source-chip';
 import { InterpretationTag } from '@/components/mail/interpretation-tag';
 import { SenderRequestNote } from '@/components/mail/sender-request';
 import { SourceLink, StatementCard } from '@/components/mail/statement-card';
+import { ReadingReasons } from '@/components/runs/reading-reasons';
+import { RunIcon } from '@/components/runs/run-card';
+import { RunTag } from '@/components/runs/run-tag';
 import { useFormatDate } from '@/hooks/use-format-date';
 import { useTranslations } from '@/hooks/use-translations';
+import activity from '@/routes/activity';
 import knowledgeRoutes from '@/routes/knowledge';
-import type { Interpretation, InterpretedStatement } from '@/types';
+import documentRoutes from '@/routes/knowledge/documents';
+import type {
+    Auth,
+    Interpretation,
+    InterpretedStatement,
+    RunView,
+} from '@/types';
 
 type Props = {
     interpretation: Interpretation | null;
@@ -102,7 +112,7 @@ export function InterpretationPanel({
                         )}
 
                     {(interpretation.status === 'queued' ||
-                        interpretation.status === 'processing') && (
+                        interpretation.status === 'running') && (
                         <Note>
                             <WithHowy
                                 text={t(
@@ -151,6 +161,8 @@ export function InterpretationPanel({
                         </dl>
                     )}
 
+                    <ReadingReasons reading={interpretation} dark />
+
                     {interpretation.question && (
                         <Block title={t('Question')}>
                             <p className="text-[14px] leading-[1.55] text-cc-bg">
@@ -168,7 +180,7 @@ export function InterpretationPanel({
                             <ul className="flex flex-col gap-2">
                                 {pending.map((statement) => (
                                     <StatementCard
-                                        key={statement.index}
+                                        key={statement.id}
                                         statement={statement}
                                     >
                                         <SenderRequestNote
@@ -206,7 +218,7 @@ export function InterpretationPanel({
                             <ul className="flex flex-col gap-2">
                                 {decided.map((statement) => (
                                     <StatementCard
-                                        key={statement.index}
+                                        key={statement.id}
                                         statement={statement}
                                     >
                                         <SenderRequestNote
@@ -234,7 +246,7 @@ export function InterpretationPanel({
                             <ul className="mt-2 flex flex-col gap-2">
                                 {known.map((statement) => (
                                     <li
-                                        key={statement.index}
+                                        key={statement.id}
                                         className="flex flex-col gap-1.5 rounded-[10px] bg-cc-dark-1 px-3.5 py-2.5"
                                     >
                                         <p className="text-[13px] leading-[1.5] text-cc-dark-text">
@@ -260,6 +272,16 @@ export function InterpretationPanel({
                         </Note>
                     )}
 
+                    {interpretation.runs.length > 0 && (
+                        <Block title={t('What Howy did')}>
+                            <ul className="flex flex-col gap-2">
+                                {interpretation.runs.map((run) => (
+                                    <RunLine key={run.id} run={run} />
+                                ))}
+                            </ul>
+                        </Block>
+                    )}
+
                     {interpretation.error && (
                         <p className="rounded-[10px] bg-cc-dark-1 px-3.5 py-3 text-[13px] text-cc-dark-text">
                             {interpretation.error}
@@ -268,6 +290,52 @@ export function InterpretationPanel({
                 </>
             )}
         </aside>
+    );
+}
+
+/** One run of the mail: what it does and where it stands. */
+function RunLine({ run }: { run: RunView }) {
+    const t = useTranslations();
+    const { auth } = usePage<{ auth: Auth }>().props;
+    const label = [run.kindLabel, run.document ? run.document.title : null]
+        .filter(Boolean)
+        .join(' · ');
+
+    return (
+        <li className="flex flex-col gap-1.5 rounded-[10px] bg-cc-dark-1 px-3.5 py-2.5">
+            <div className="flex items-start justify-between gap-3">
+                <span className="flex min-w-0 items-start gap-2 text-[13px] text-cc-bg">
+                    <RunIcon
+                        kind={run.kind}
+                        className="mt-0.5 size-4 shrink-0 text-cc-faint"
+                    />
+                    {run.document ? (
+                        <Link
+                            href={documentRoutes.show(run.document.id)}
+                            className="min-w-0 break-words underline-offset-4 hover:underline"
+                        >
+                            {label}
+                        </Link>
+                    ) : (
+                        <span className="min-w-0">{label}</span>
+                    )}
+                </span>
+                <RunTag run={run} className="shrink-0" />
+            </div>
+            {run.waitsFor && (
+                <span className="text-[12px] text-cc-faint">
+                    {t('Waits for: :step', { step: run.waitsFor })}
+                </span>
+            )}
+            {auth.isAccountAdmin && (
+                <Link
+                    href={activity.show(run.id)}
+                    className="self-start text-[12px] text-cc-faint underline-offset-4 hover:text-cc-bg hover:underline"
+                >
+                    {t('See every step')}
+                </Link>
+            )}
+        </li>
     );
 }
 

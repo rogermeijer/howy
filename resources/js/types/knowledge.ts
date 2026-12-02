@@ -135,16 +135,6 @@ export type SectionDetail = {
     topics: { id: number; name: string; origin: 'ai' | 'manual' }[];
 };
 
-export type ProcessingStepView = {
-    step: string;
-    status: 'running' | 'succeeded' | 'failed' | 'skipped';
-    attempts: number;
-    startedAt: string | null;
-    finishedAt: string | null;
-    error: string | null;
-    meta: Record<string, unknown>;
-};
-
 export type VersionOption = {
     id: number;
     number: number;
@@ -261,13 +251,18 @@ export type ApprovalDocument = {
     processedAt: string | null;
 };
 
-/** A mail with the statements it would add or change, in the approvals list. */
-export type ApprovalMail = {
-    emailId: number;
-    subject: string | null;
-    from: string | null;
-    receivedAt: string | null;
-    summary: string | null;
+/** What one mail or upload set off that waits, in the approvals list. */
+export type ApprovalGroup = {
+    id: number;
+    /** The mail it came with; null for an upload. */
+    mail: {
+        emailId: number;
+        subject: string | null;
+        from: string | null;
+        receivedAt: string | null;
+        summary: string | null;
+    } | null;
+    documents: ApprovalDocument[];
     statements: InterpretedStatement[];
 };
 

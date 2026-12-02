@@ -3,9 +3,9 @@
 namespace App\Enums;
 
 /**
- * What came of interpreting a mail.
+ * What came of a run.
  */
-enum InterpretationOutcome: string
+enum RunOutcome: string
 {
     /** A question, answered from the knowledge base. */
     case Answered = 'answered';
@@ -22,14 +22,23 @@ enum InterpretationOutcome: string
     /** A question with an answer not sure enough to send; it is kept, not sent. */
     case Unsure = 'unsure';
 
-    /** Information with at least one new statement, proposed for the knowledge base. */
+    /** Something new, proposed for the knowledge base. */
     case Added = 'added';
 
-    /** Information the knowledge base already held. */
+    /** The knowledge base already held it. */
     case Duplicate = 'duplicate';
 
-    /** Information that contradicts the knowledge base; held for review. */
+    /** It contradicts the knowledge base; held for review. */
     case Conflict = 'conflict';
+
+    /** Proposed, and an administrator let it in. */
+    case Published = 'published';
+
+    /** Kept out of the knowledge base. */
+    case Rejected = 'rejected';
+
+    /** A later mail of the thread corrected all of it before anyone decided. */
+    case Replaced = 'replaced';
 
     /** Nothing to answer or add. */
     case NoAction = 'no_action';
@@ -44,6 +53,9 @@ enum InterpretationOutcome: string
             self::Added => __('Proposed for the knowledge base'),
             self::Duplicate => __('Already known'),
             self::Conflict => __('Conflict'),
+            self::Published => __('Added to the knowledge base'),
+            self::Rejected => __('Kept out of the knowledge base'),
+            self::Replaced => __('Corrected by a later email'),
             self::NoAction => __('No action'),
         };
     }

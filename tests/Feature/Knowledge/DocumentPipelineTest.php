@@ -3,15 +3,15 @@
 namespace Tests\Feature\Knowledge;
 
 use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Enums\SectionChange;
 use App\Enums\StepStatus;
 use App\Facades\Tenancy;
 use App\Models\Account;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
+use App\Models\RunStep;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -66,9 +66,9 @@ class DocumentPipelineTest extends TestCase
             $this->assertSame('dutch', $table->search_config);
 
             // Without an AI provider the AI steps are skipped, not failed.
-            $steps = DocumentProcessingStep::query()->orderBy('id')->get();
+            $steps = RunStep::query()->where('requires_confirmation', false)->orderBy('id')->get();
             $this->assertSame(
-                [ProcessingStep::Extract, ProcessingStep::Place, ProcessingStep::Structure, ProcessingStep::Contextualize, ProcessingStep::Embed, ProcessingStep::Enrich],
+                [RunStepType::Extract, RunStepType::Place, RunStepType::Structure, RunStepType::Contextualize, RunStepType::Embed, RunStepType::Enrich],
                 $steps->pluck('step')->all(),
             );
             $this->assertSame(
@@ -111,7 +111,7 @@ class DocumentPipelineTest extends TestCase
             $this->assertSame(SectionChange::Changed, $changes['3 Ziekmelding']);
             $this->assertSame(SectionChange::Unchanged, $changes['2.1 Vakantiedagen']);
 
-            $step = DocumentProcessingStep::query()->where('document_version_id', $v2->id)->where('step', ProcessingStep::Structure)->sole();
+            $step = RunStep::query()->whereHas('run', fn ($query) => $query->where('document_version_id', $v2->id))->where('step', RunStepType::Structure)->sole();
             $this->assertSame(9, $step->meta['reused_chunks'] ?? null);
 
             $changed = KnowledgeChunk::query()->where('source_id', $v2->id)->where('content', 'like', '%08:30%')->sole();
@@ -132,9 +132,9 @@ class DocumentPipelineTest extends TestCase
         Tenancy::for($this->account, function () {
             $version = DocumentVersion::query()->sole();
 
-            $this->assertSame(ProcessingStatus::Failed, $version->status);
-            $this->assertSame(__('This PDF is protected. Save it without a password and upload it again.'), $version->error);
-            $this->assertSame(StepStatus::Failed, DocumentProcessingStep::query()->sole()->status);
+            $this->assertSame(ProcessingStatus::Failed, $version->displayStatus());
+            $this->assertSame(__('This PDF is protected. Save it without a password and upload it again.'), $version->currentRun?->error);
+            $this->assertSame(StepStatus::Failed, RunStep::query()->sole()->status);
         });
 
         Process::assertRanTimes(fn ($process) => str_contains(implode(' ', (array) $process->command), 'pdftohtml'), 1);
@@ -149,7 +149,7 @@ class DocumentPipelineTest extends TestCase
 
         Tenancy::for($this->account, fn () => $this->assertSame(
             __('This document has :pages pages; the maximum is :max.', ['pages' => 11, 'max' => 10]),
-            DocumentVersion::query()->sole()->error,
+            DocumentVersion::query()->sole()->currentRun?->error,
         ));
     }
 

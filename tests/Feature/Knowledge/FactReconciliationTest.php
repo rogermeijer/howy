@@ -10,10 +10,11 @@ use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\Email;
 use App\Models\KnowledgeFact;
+use App\Models\Statement;
 use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\FactConflictChecker;
 use App\Services\Knowledge\Ai\Agents\SectionEnricher;
-use App\Services\Mail\Interpretation\MailFactWriter;
+use App\Services\Knowledge\Facts\FactWriter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Process;
@@ -171,7 +172,7 @@ class FactReconciliationTest extends TestCase
         $pending = Tenancy::for($this->account, function () {
             $email = Email::factory()->create(['subject' => 'Verlof 2027']);
 
-            return app(MailFactWriter::class)->write($email, [['statement' => self::LEAVE, 'subject' => 'verlof', 'valid_from' => null, 'flag' => null]], FactStatus::Proposed)[0];
+            return app(FactWriter::class)->write($email, [new Statement(['statement' => self::LEAVE, 'subject' => 'verlof'])], FactStatus::Proposed)[0];
         });
 
         $document = $this->upload();
@@ -204,7 +205,7 @@ class FactReconciliationTest extends TestCase
                 'section_id' => $section->id,
                 'statement' => $fact[0],
                 'subject' => $fact[1],
-                'content_hash' => MailFactWriter::hash($fact[0]),
+                'content_hash' => FactWriter::hash($fact[0]),
                 'embedding' => $this->fakeVector($fact[1].': '.$fact[0], (int) config('knowledge.embeddings.dimensions')),
                 'embedding_model' => config('knowledge.embeddings.model'),
             ]), [[self::LEAVE, 'verlof'], [self::SICK_OLD, 'ziekmelding']]);

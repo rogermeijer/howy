@@ -72,6 +72,7 @@ export default function Colleague({
     ]);
     // Their mail coming in moves the activity, and the reminder, along.
     useAccountUpdates('mail', ['colleague', 'emails', 'planned']);
+    useAccountUpdates('runs', ['colleague', 'emails', 'planned']);
 
     const tabs: { key: Tab; label: string; count: number | null }[] = [
         { key: 'activity', label: t('Activity'), count: colleague.emailsCount },

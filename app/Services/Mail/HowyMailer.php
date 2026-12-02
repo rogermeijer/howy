@@ -7,7 +7,6 @@ use App\Enums\MailboxStatus;
 use App\Enums\OutboundMailKind;
 use App\Enums\OutboundMailStatus;
 use App\Enums\OutboundSkipReason;
-use App\Enums\ReplyStatus;
 use App\Enums\SenderAccess;
 use App\Exceptions\MailboxNeedsReauthException;
 use App\Jobs\Adoption\DeliverOutboundMail;
@@ -16,6 +15,7 @@ use App\Models\Colleague;
 use App\Models\Email;
 use App\Models\Mailbox;
 use App\Models\OutboundMail;
+use App\Models\Run;
 use App\Services\Gmail\GmailClient;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
@@ -102,12 +102,13 @@ class HowyMailer
 
     /**
      * A reply in the thread of a mail Howy read, to one recipient with others
-     * copied in. Whom the rules let Howy write to is the caller's to choose;
-     * a recipient they do not allow is skipped here all the same.
+     * copied in, logged for deliver() to send. Whom the rules let Howy write
+     * to is the caller's to choose; a recipient they do not allow is skipped
+     * all the same. One that cannot go at all is logged with why.
      *
      * @param  list<string>  $cc
      */
-    public function reply(Email $email, OutboundMailKind $kind, string $recipient, array $cc, RenderedMail $mail): OutboundMail
+    public function logReply(Email $email, OutboundMailKind $kind, string $recipient, array $cc, RenderedMail $mail, ?Run $run = null, ?OutboundSkipReason $skip = null): OutboundMail
     {
         $subject = trim((string) $email->subject);
         $headers = ['Auto-Submitted' => 'auto-replied'];
@@ -117,12 +118,14 @@ class HowyMailer
             $headers['References'] = trim(($email->header('References') ?? '').' '.$email->message_id_header);
         }
 
-        $outbound = OutboundMail::query()->create([
+        return OutboundMail::query()->create([
             'mailbox_id' => $email->mailbox_id,
             'colleague_id' => $email->colleague_id,
             'email_id' => $email->id,
+            'run_id' => $run?->id,
             'kind' => $kind,
-            'status' => OutboundMailStatus::Pending,
+            'status' => $skip === null ? OutboundMailStatus::Pending : OutboundMailStatus::Skipped,
+            'skip_reason' => $skip,
             'recipient' => strtolower($recipient),
             'cc' => $cc !== [] ? $cc : null,
             'subject' => preg_match('/^re:/i', $subject) === 1 ? $subject : trim('Re: '.$subject),
@@ -131,8 +134,6 @@ class HowyMailer
             'headers' => $headers,
             'provider_thread_id' => $email->provider_thread_id,
         ]);
-
-        return $this->deliver($outbound);
     }
 
     /**
@@ -245,9 +246,8 @@ class HowyMailer
     }
 
     /**
-     * What a sent mail settles: a colleague's step in the flow, or a reply
-     * that waited for its mailbox. Howy's own words, quoted back under a
-     * reply, are not news.
+     * What a sent mail settles: a colleague's step in the flow. Howy's own
+     * words, quoted back under a reply, are not news.
      */
     private function afterSent(OutboundMail $outbound): void
     {
@@ -258,14 +258,6 @@ class HowyMailer
         }
 
         $email = $outbound->email;
-
-        if ($outbound->kind->isReply() && $email?->interpretation?->reply_status === ReplyStatus::Waiting) {
-            $email->interpretation->forceFill([
-                'reply_status' => ReplyStatus::Sent,
-                'reply_provider_message_id' => $outbound->provider_message_id,
-                'replied_at' => $outbound->sent_at,
-            ])->save();
-        }
 
         // What Howy wrote back about a mail, the statements it took from it
         // among them, quoted under a later reply is not news.

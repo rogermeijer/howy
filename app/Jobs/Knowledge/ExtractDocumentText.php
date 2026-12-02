@@ -2,15 +2,14 @@
 
 namespace App\Jobs\Knowledge;
 
-use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Exceptions\DocumentExtractionException;
 use App\Models\DocumentVersion;
 use App\Services\Knowledge\Extraction\DocumentExtractor;
 use App\Services\Knowledge\Extraction\ExtractedDocument;
 use App\Services\Knowledge\Extraction\ImageReader;
 use App\Services\Knowledge\Extraction\ScannedPageReader;
-use App\Services\Knowledge\StepRecorder;
+use App\Services\Runs\RunRecorder;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -19,13 +18,13 @@ use Illuminate\Support\Facades\Storage;
  */
 class ExtractDocumentText extends KnowledgeJob
 {
-    public function handle(DocumentExtractor $extractor, ScannedPageReader $scans, ImageReader $images, StepRecorder $steps): void
+    public function handle(DocumentExtractor $extractor, ScannedPageReader $scans, ImageReader $images, RunRecorder $steps): void
     {
         $version = DocumentVersion::query()->findOrFail($this->versionId);
-        $version->update(['status' => ProcessingStatus::Extracting]);
+        $run = $this->currentRun();
 
         try {
-            $steps->run($version, ProcessingStep::Extract, fn (): array => $this->extract($version, $extractor, $scans, $images));
+            $steps->run($run, RunStepType::Extract, fn (): array => $this->extract($version, $extractor, $scans, $images));
         } catch (DocumentExtractionException $e) {
             // Retrying will not make a protected, oversized or empty file readable.
             $this->fail($e);

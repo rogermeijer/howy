@@ -3,19 +3,22 @@
 namespace Tests\Feature\Tenancy;
 
 use App\Enums\AccountTopic;
+use App\Enums\ConfirmationResolution;
 use App\Enums\EmailSource;
-use App\Enums\InterpretationStatus;
 use App\Enums\OutboundMailStatus;
 use App\Enums\ProcessingStatus;
+use App\Enums\RunStepType;
 use App\Events\AccountChanged;
 use App\Facades\Tenancy;
 use App\Models\Account;
 use App\Models\DocumentVersion;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
 use App\Models\Mailbox;
 use App\Models\OutboundMail;
+use App\Models\Run;
 use App\Models\User;
+use App\Services\Runs\LearnRunFinisher;
+use App\Services\Runs\RunLedger;
 use Illuminate\Broadcasting\BroadcastController;
 use Illuminate\Broadcasting\UniqueBroadcastEvent;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -97,19 +100,22 @@ class AccountChannelTest extends TestCase
         });
         $this->assertSame(0, $this->heard(AccountTopic::Mail));
 
-        $interpretation = Tenancy::for($account, function (): EmailInterpretation {
+        $run = Tenancy::for($account, function (): Run {
             $email = Email::factory()->create(['mailbox_id' => Mailbox::factory()->create()->id, 'source' => EmailSource::Push]);
 
-            return EmailInterpretation::factory()->create(['email_id' => $email->id, 'status' => InterpretationStatus::Queued]);
+            return Run::factory()->reading($email)->create();
         });
-        $this->assertSame(2, $this->heard(AccountTopic::Mail));
+        $this->assertSame(1, $this->heard(AccountTopic::Mail));
+        $this->assertSame(1, $this->heard(AccountTopic::Runs));
         $this->assertSame(0, $this->heard(AccountTopic::Approvals));
 
         // Read, and something now waits for an admin: the count moves too.
-        Tenancy::for($account, fn () => EmailInterpretation::query()->findOrFail($interpretation->id)
-            ->forceFill(['status' => InterpretationStatus::Done, 'needs_review' => true])->save());
+        Tenancy::for($account, function () use ($run): void {
+            app(RunLedger::class)->complete($run);
+            app(RunLedger::class)->wait($run, RunStepType::ConfirmStatements);
+        });
 
-        $this->assertSame(3, $this->heard(AccountTopic::Mail));
+        $this->assertGreaterThan(1, $this->heard(AccountTopic::Runs));
         $this->assertSame(1, $this->heard(AccountTopic::Approvals));
     }
 
@@ -118,15 +124,17 @@ class AccountChannelTest extends TestCase
         Event::fake([AccountChanged::class]);
         $account = Account::factory()->create();
 
-        $version = Tenancy::for($account, fn () => DocumentVersion::factory()->create(['status' => ProcessingStatus::Queued, 'approved_at' => null]));
-        Tenancy::for($account, fn () => DocumentVersion::query()->findOrFail($version->id)->forceFill(['status' => ProcessingStatus::Extracting])->save());
-        $this->assertSame(0, $this->heard(AccountTopic::Approvals));
+        Tenancy::for($account, function (): void {
+            $version = DocumentVersion::factory()->status(ProcessingStatus::Extracting)->create(['approved_at' => null]);
+            $run = $version->currentRun()->sole();
+            $this->assertSame(0, $this->heard(AccountTopic::Approvals));
 
-        Tenancy::for($account, fn () => DocumentVersion::query()->findOrFail($version->id)->forceFill(['status' => ProcessingStatus::Review])->save());
-        $this->assertSame(1, $this->heard(AccountTopic::Approvals));
+            app(LearnRunFinisher::class)->finish($run, $version);
+            $this->assertSame(1, $this->heard(AccountTopic::Approvals));
 
-        Tenancy::for($account, fn () => DocumentVersion::query()->findOrFail($version->id)->forceFill(['approved_at' => now()])->save());
-        $this->assertSame(2, $this->heard(AccountTopic::Approvals));
+            app(RunLedger::class)->resolve($run, RunStepType::ConfirmPublish, ConfirmationResolution::Approved);
+            $this->assertSame(2, $this->heard(AccountTopic::Approvals));
+        });
     }
 
     public function test_a_burst_of_changes_goes_out_once_per_topic(): void

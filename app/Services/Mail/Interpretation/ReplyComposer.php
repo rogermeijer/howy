@@ -3,7 +3,10 @@
 namespace App\Services\Mail\Interpretation;
 
 use App\Enums\Locale;
-use App\Models\EmailInterpretation;
+use App\Enums\StatementVerdict;
+use App\Models\Answer;
+use App\Models\Statement;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Support\Traits\Localizable;
 
@@ -13,8 +16,7 @@ use Illuminate\Support\Traits\Localizable;
  * around it is ours, in the mail's language when we ship that language, else
  * the account's.
  *
- * @phpstan-import-type Citation from EmailInterpretation
- * @phpstan-import-type Statement from EmailInterpretation
+ * @phpstan-import-type Citation from Answer
  */
 class ReplyComposer
 {
@@ -90,26 +92,26 @@ class ReplyComposer
      * Information that contradicts the knowledge base: what was held for
      * approval, set against what the knowledge base says, and what was added.
      *
-     * @param  list<Statement>  $statements
+     * @param  Collection<int, Statement>  $statements
      * @param  array<int, Citation>  $sources  the source of each conflicting fact, by fact id
      */
-    public function conflict(array $statements, array $sources, string $locale): ComposedReply
+    public function conflict(Collection $statements, array $sources, string $locale): ComposedReply
     {
         return $this->withLocale($locale, function () use ($statements, $sources): ComposedReply {
-            $conflicts = array_values(array_filter($statements, fn (array $statement): bool => $statement['verdict'] === 'conflict'));
-            $added = array_values(array_filter($statements, fn (array $statement): bool => $statement['verdict'] === 'new'));
+            $conflicts = array_values($statements->where('verdict', StatementVerdict::Conflict)->all());
+            $added = array_values($statements->where('verdict', StatementVerdict::New)->all());
 
             $heading = trans_choice('{1} Thank you. One point contradicts the knowledge base; that change is waiting for approval.|[2,*] Thank you. :count points contradict the knowledge base; those changes are waiting for approval.', count($conflicts));
             $addedLine = $added === [] ? null : trans_choice('{1} The other point from your email is in the knowledge base now.|[2,*] The other :count points from your email are in the knowledge base now.', count($added));
 
-            $items = array_map(function (array $conflict) use ($sources): array {
-                $source = $sources[(int) $conflict['existing_fact_id']] ?? null;
+            $items = array_map(function (Statement $conflict) use ($sources): array {
+                $source = $sources[(int) $conflict->existing_fact_id] ?? null;
 
                 return [
-                    'statement' => $conflict['statement'],
-                    'existing' => $conflict['existing_statement'],
+                    'statement' => $conflict->statement,
+                    'existing' => $conflict->existing_statement,
                     'source' => $source !== null ? $this->source($source) : null,
-                    'explanation' => filled($conflict['explanation']) ? trim((string) $conflict['explanation']) : null,
+                    'explanation' => filled($conflict->explanation) ? trim((string) $conflict->explanation) : null,
                 ];
             }, $conflicts);
 
@@ -137,14 +139,14 @@ class ReplyComposer
             $lines[] = $this->line(__('Your change is ready for approval in Howy. If it is approved, it replaces what the knowledge base says now. Until then, the current version stands.'));
 
             foreach ($added as $statement) {
-                $lines[] = $this->line(__('Added: :statement', ['statement' => $statement['statement']]));
+                $lines[] = $this->line(__('Added: :statement', ['statement' => $statement->statement]));
             }
 
             return $this->compose('mail.cc.conflict', $lines, [
                 'heading' => $heading,
                 'addedLine' => $addedLine,
                 'conflicts' => $items,
-                'added' => array_column($added, 'statement'),
+                'added' => array_map(fn (Statement $statement): string => $statement->statement, $added),
             ]);
         });
     }

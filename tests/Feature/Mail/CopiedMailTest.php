@@ -4,13 +4,12 @@ namespace Tests\Feature\Mail;
 
 use App\Enums\FactStatus;
 use App\Enums\InterpretationMode;
-use App\Enums\InterpretationOutcome;
 use App\Enums\ReplyStatus;
+use App\Enums\RunOutcome;
 use App\Facades\Tenancy;
 use App\Jobs\Mail\InterpretEmail;
 use App\Models\Account;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
 use App\Models\KnowledgeFact;
 use App\Models\Mailbox;
 use App\Models\User;
@@ -22,6 +21,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Tests\Concerns\FakesGmailSending;
 use Tests\Concerns\FakesKnowledgeAi;
+use Tests\Support\Interpreted;
 use Tests\TestCase;
 
 /**
@@ -59,7 +59,7 @@ class CopiedMailTest extends TestCase
         $interpretation = $this->interpret($question);
 
         $this->assertSame(InterpretationMode::Copied, $interpretation->mode);
-        $this->assertSame(InterpretationOutcome::NoAction, $interpretation->outcome);
+        $this->assertSame(RunOutcome::NoAction, $interpretation->outcome);
         $this->assertNull($interpretation->answer);
         $this->assertSame(ReplyStatus::None, $interpretation->reply_status);
         QuestionAnswerer::assertNeverPrompted();
@@ -91,7 +91,7 @@ class CopiedMailTest extends TestCase
             && str_contains($prompt->prompt, 'Hoeveel dagen mogen we thuiswerken?'));
 
         $this->assertSame(InterpretationMode::Copied, $interpretation->mode);
-        $this->assertSame(InterpretationOutcome::Added, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Added, $interpretation->outcome);
 
         $fact = Tenancy::for($this->account, fn () => KnowledgeFact::query()->sole());
         $this->assertSame('Medewerkers mogen maximaal drie dagen per week thuiswerken.', $fact->statement);
@@ -133,7 +133,7 @@ class CopiedMailTest extends TestCase
 
         $interpretation = $this->interpret($this->answer($this->question(), 'Je hebt er 30.'));
 
-        $this->assertSame(InterpretationOutcome::Conflict, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Conflict, $interpretation->outcome);
         $this->assertSame(ReplyStatus::None, $interpretation->reply_status);
         $this->assertSame(1, Tenancy::for($this->account, fn () => KnowledgeFact::query()->count()));
         Http::assertNothingSent();
@@ -179,11 +179,11 @@ class CopiedMailTest extends TestCase
         ]));
     }
 
-    private function interpret(Email $email): EmailInterpretation
+    private function interpret(Email $email): Interpreted
     {
         Tenancy::for($this->account, fn () => InterpretEmail::dispatchSync($email->id));
 
-        return Tenancy::for($this->account, fn () => $email->interpretation()->sole());
+        return Tenancy::for($this->account, fn () => new Interpreted($email));
     }
 
     private function fact(string $statement): KnowledgeFact
