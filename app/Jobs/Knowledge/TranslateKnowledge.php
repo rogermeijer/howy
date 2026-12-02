@@ -37,6 +37,6 @@ class TranslateKnowledge implements ShouldQueue, TenantAware
 
         // Written anew, in the language it has now.
         Entity::query()->whereNotNull('summary')->update(['summary_stale' => true]);
-        RefreshEntitySummaries::dispatch();
+        RefreshEntitySummaries::dispatchOnCommit();
     }
 }

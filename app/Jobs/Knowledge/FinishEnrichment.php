@@ -80,7 +80,7 @@ class FinishEnrichment extends KnowledgeJob
         $finisher->finish($run, $version);
         $version->document->touch();
 
-        RefreshTopicSummaries::dispatch();
+        RefreshTopicSummaries::dispatchOnCommit();
     }
 
     /**

@@ -66,7 +66,7 @@ class KnowledgeTranslation
         ];
 
         // What it is about, and whether what waits belongs, in the new language too.
-        RefreshKnowledgeProfile::dispatch(judgeAgain: $facts > 0);
+        RefreshKnowledgeProfile::dispatchOnCommit(judgeAgain: $facts > 0);
 
         return $result;
     }

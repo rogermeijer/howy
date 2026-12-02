@@ -64,7 +64,7 @@ class EntityLinks
     {
         Entity::query()->whereKey(array_map(fn (Entity $entity): int => $entity->id, $entities))->update(['summary_stale' => true]);
 
-        RefreshEntitySummaries::dispatch();
+        RefreshEntitySummaries::dispatchOnCommit();
     }
 
     /**

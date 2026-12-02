@@ -92,7 +92,7 @@ class LinkKnowledge implements ShouldQueue, TenantAware, WorksOnRun
         }
 
         $ledger->complete($run, $linked > 0 ? RunOutcome::Linked : RunOutcome::NoAction);
-        RefreshEntitySummaries::dispatch();
+        RefreshEntitySummaries::dispatchOnCommit();
     }
 
     /**

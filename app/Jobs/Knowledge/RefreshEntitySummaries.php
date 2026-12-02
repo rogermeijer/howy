@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Knowledge;
 
+use App\Jobs\Concerns\DispatchesOnCommit;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\Entities\EntitySummaryWriter;
 use App\Tenancy\Concerns\InteractsWithTenancy;
@@ -16,7 +17,7 @@ use Illuminate\Foundation\Queue\Queueable;
  */
 class RefreshEntitySummaries implements ShouldBeUniqueUntilProcessing, ShouldQueue, TenantAware
 {
-    use InteractsWithTenancy, Queueable;
+    use DispatchesOnCommit, InteractsWithTenancy, Queueable;
 
     public int $timeout = 900;
 

@@ -425,7 +425,7 @@ class EntityCandidates
         }
 
         if (Entity::query()->whereNull('embedding')->exists()) {
-            EmbedEntities::dispatch();
+            EmbedEntities::dispatchOnCommit();
         }
 
         try {

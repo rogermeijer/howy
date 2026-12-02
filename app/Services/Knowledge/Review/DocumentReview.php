@@ -110,7 +110,7 @@ class DocumentReview
             $this->ledger->resolve($run, RunStepType::ConfirmPublish, ConfirmationResolution::Approved, $reviewer, RunOutcome::Published);
         });
 
-        RefreshTopicSummaries::dispatch()->afterCommit();
+        RefreshTopicSummaries::dispatchOnCommit();
     }
 
     /**

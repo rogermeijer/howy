@@ -121,10 +121,10 @@ class ContributionReview
 
         // One more thing the knowledge base knows.
         if ($email !== null) {
-            RefreshKnowledgeProfile::dispatch();
+            RefreshKnowledgeProfile::dispatchOnCommit();
         }
 
-        RefreshEntitySummaries::dispatch();
+        RefreshEntitySummaries::dispatchOnCommit();
 
         return $added;
     }

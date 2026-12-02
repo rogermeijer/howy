@@ -107,7 +107,7 @@ class KnowledgeProfileWriter
             'written_at' => now(),
         ]);
 
-        RefreshKnowledgeProfile::dispatch(judgeAgain: true);
+        RefreshKnowledgeProfile::dispatchOnCommit(judgeAgain: true);
     }
 
     /**
@@ -121,7 +121,7 @@ class KnowledgeProfileWriter
             'input_hash' => null,
         ]);
 
-        RefreshKnowledgeProfile::dispatch(judgeAgain: true);
+        RefreshKnowledgeProfile::dispatchOnCommit(judgeAgain: true);
     }
 
     /**

@@ -35,7 +35,7 @@ class PollKnowledgeBatches extends Command
                     ->whereHas('run', fn ($query) => $query->whereNull('superseded_at')->whereNotNull('document_version_id')->whereIn('status', RunStatus::active()))
                     ->get()
                     ->each(function (RunStep $step) use (&$queued): void {
-                        CollectEnrichmentBatch::dispatch((int) $step->run->document_version_id, $step->run_id);
+                        CollectEnrichmentBatch::dispatchOnCommit((int) $step->run->document_version_id, $step->run_id);
                         $queued++;
                     });
             });

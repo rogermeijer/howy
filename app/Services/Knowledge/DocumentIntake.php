@@ -117,7 +117,7 @@ class DocumentIntake
         Storage::disk((string) config('knowledge.disk'))->deleteDirectory($directory);
 
         if ($published) {
-            RefreshKnowledgeProfile::dispatch();
+            RefreshKnowledgeProfile::dispatchOnCommit();
         }
 
         return $result;

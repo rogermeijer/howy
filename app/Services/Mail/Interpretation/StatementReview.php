@@ -39,7 +39,7 @@ class StatementReview
         }
 
         // One more thing the knowledge base knows.
-        RefreshKnowledgeProfile::dispatch();
+        RefreshKnowledgeProfile::dispatchOnCommit();
     }
 
     /**

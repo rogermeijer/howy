@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Knowledge;
 
+use App\Jobs\Concerns\DispatchesOnCommit;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\Enrichment\TopicSummaryWriter;
 use App\Tenancy\Concerns\InteractsWithTenancy;
@@ -16,7 +17,7 @@ use Illuminate\Foundation\Queue\Queueable;
  */
 class RefreshTopicSummaries implements ShouldBeUnique, ShouldQueue, TenantAware
 {
-    use InteractsWithTenancy, Queueable;
+    use DispatchesOnCommit, InteractsWithTenancy, Queueable;
 
     public int $timeout = 900;
 
@@ -38,6 +39,6 @@ class RefreshTopicSummaries implements ShouldBeUnique, ShouldQueue, TenantAware
         }
 
         // Written from the overviews, so after them.
-        RefreshKnowledgeProfile::dispatch();
+        RefreshKnowledgeProfile::dispatchOnCommit();
     }
 }

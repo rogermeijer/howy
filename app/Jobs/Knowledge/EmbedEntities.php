@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Knowledge;
 
+use App\Jobs\Concerns\DispatchesOnCommit;
 use App\Models\Entity;
 use App\Models\EntityIdentifier;
 use App\Services\Knowledge\Ai\AiGateway;
@@ -17,7 +18,7 @@ use Illuminate\Foundation\Queue\Queueable;
  */
 class EmbedEntities implements ShouldBeUniqueUntilProcessing, ShouldQueue, TenantAware
 {
-    use InteractsWithTenancy, Queueable;
+    use DispatchesOnCommit, InteractsWithTenancy, Queueable;
 
     public int $timeout = 600;
 
