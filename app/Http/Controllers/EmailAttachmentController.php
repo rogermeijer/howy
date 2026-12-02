@@ -18,8 +18,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * The attachments of a mail: look at one, download it, or add one the
- * classifier left out, or that came with mail Howy did not read, to the
- * knowledge base. Typed binding, so another account's email 404s through the
+ * classifier left out, a person turned down, or that came with mail Howy did
+ * not read, to the knowledge base. Typed binding, so another account's email 404s through the
  * tenant scope.
  */
 class EmailAttachmentController extends Controller
@@ -60,13 +60,13 @@ class EmailAttachmentController extends Controller
         );
     }
 
-    public function store(Email $email, int $attachment): RedirectResponse
+    public function store(Request $request, Email $email, int $attachment): RedirectResponse
     {
         abort_unless(isset(($email->attachments ?? [])[$attachment]), 404);
 
-        AddAttachmentToKnowledge::dispatch($email->id, $attachment);
+        AddAttachmentToKnowledge::dispatch($email->id, $attachment, $request->user()->id);
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => __(':name is being added to the knowledge base.', ['name' => ($email->attachments ?? [])[$attachment]['filename']])]);
+        Inertia::flash('toast', ['type' => 'success', 'message' => __(':name is being processed. After that it waits for approval.', ['name' => ($email->attachments ?? [])[$attachment]['filename']])]);
 
         return back();
     }

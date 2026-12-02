@@ -4,6 +4,7 @@ import type {
     EmailIntent,
     InterpretationSource,
     InterpretedStatement,
+    KeptOut,
     ReadingDecision,
     ReplyStatus,
 } from './interpretations';
@@ -117,6 +118,12 @@ export type RunDetails = {
             decisionLabel: string | null;
             reason: string | null;
             documentId: number | null;
+            /** Known, but not in the knowledge base. */
+            unapproved: boolean;
+            emailId: number;
+            keptOut: KeptOut | null;
+            /** Can be fetched from the mailbox again. */
+            canAdd: boolean;
         }[];
     } | null;
     answer: {

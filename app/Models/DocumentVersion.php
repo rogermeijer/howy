@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Concerns\BelongsToAccount;
+use App\Enums\ConfirmationResolution;
 use App\Enums\DocumentFormat;
 use App\Enums\KnowledgeFit;
 use App\Enums\ProcessingStatus;
@@ -203,12 +204,57 @@ class DocumentVersion extends Model
     }
 
     /**
-     * An administrator kept it out. Only the row is left, so the same file is
-     * recognised when it is sent again and not proposed a second time.
+     * Kept out. Only the row is left, so the same file is recognised when it
+     * is sent again.
      */
     public function isRejected(): bool
     {
         return $this->rejected_at !== null;
+    }
+
+    /**
+     * Kept out by a person rather than by Howy, which always says why.
+     */
+    public function wasTurnedDown(): bool
+    {
+        return $this->isRejected() && $this->rejection_reason === null;
+    }
+
+    /**
+     * Who last kept it out, and when; also when it was taken in again since.
+     *
+     * @return array{by: string|null, at: string|null}|null
+     */
+    public function turnedDown(): ?array
+    {
+        if ($this->isRejected() && ! $this->wasTurnedDown()) {
+            return null;
+        }
+
+        $step = RunStep::query()
+            ->with('resolvedBy')
+            ->where('step', RunStepType::ConfirmPublish)
+            ->where('resolution', ConfirmationResolution::Rejected)
+            ->whereHas('run', fn (Builder $runs) => $runs->where('document_version_id', $this->id))
+            ->orderByDesc('resolved_at')
+            ->first();
+
+        return match (true) {
+            $step !== null => ['by' => $step->resolvedBy?->name, 'at' => $step->resolved_at?->toIso8601String()],
+            // It failed, so nobody was asked.
+            $this->isRejected() => ['by' => null, 'at' => $this->rejected_at?->toIso8601String()],
+            default => null,
+        };
+    }
+
+    /**
+     * Kept out: by whom and when, or why Howy did.
+     *
+     * @return array{by: string|null, at: string|null, reason: string|null}|null
+     */
+    public function keptOut(): ?array
+    {
+        return $this->isRejected() ? [...($this->turnedDown() ?? ['by' => null, 'at' => null]), 'reason' => $this->rejection_reason] : null;
     }
 
     /**

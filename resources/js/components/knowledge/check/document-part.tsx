@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { ClaimRow } from '@/components/knowledge/check/claim-row';
 import { KnownSource } from '@/components/knowledge/check/known-source';
 import { FactSources } from '@/components/knowledge/fact-sources';
+import { useKeptOut } from '@/components/mail/kept-out';
 import { EmailSourceChip } from '@/components/knowledge/source-chip';
 import { AboutTags } from '@/components/knowledge/entities/about-tags';
 import { useTranslations } from '@/hooks/use-translations';
@@ -35,6 +36,7 @@ export function DocumentPart({
     onChoose: Choose;
 }) {
     const t = useTranslations();
+    const keptOut = useKeptOut();
     const suggestedOut = document.suggestion === 'omit';
 
     return (
@@ -66,6 +68,11 @@ export function DocumentPart({
                         {' · '}
                         {t(':count facts', { count: document.factsCount })}
                     </span>
+                    {document.turnedDown && (
+                        <span className="text-[13px] font-semibold text-cc-pending-fg">
+                            {keptOut({ ...document.turnedDown, reason: null })}
+                        </span>
+                    )}
                     <AboutTags about={document.about} />
                 </div>
                 {canManage && !document.forced && (
@@ -111,7 +118,7 @@ export function DocumentPart({
                     {document.forced
                         ? document.reason
                         : t(
-                              'The whole document stays out. On approval its file is removed; sent again, it is recognised. What the email says itself stays.',
+                              'The whole document stays out. On approval its file is removed. It is only looked at again when someone sends it to Howy or asks for it. What the email says itself stays.',
                           )}
                 </p>
             ) : (

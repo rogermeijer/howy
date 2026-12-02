@@ -23,7 +23,6 @@ use App\Models\User;
 use App\Services\Gmail\GmailClient;
 use App\Services\Knowledge\Ai\Agents\DocumentFitJudge;
 use App\Services\Knowledge\Ai\Agents\EmailClassifier;
-use App\Services\Knowledge\Review\DocumentReview;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
@@ -221,22 +220,6 @@ class MailAttachmentTest extends TestCase
 
         // Read once: the pipeline ran for the first copy only.
         Process::assertRanTimes(fn ($process) => str_contains(implode(' ', (array) $process->command), 'pdftohtml'), 1);
-    }
-
-    public function test_a_rejected_file_sent_again_stays_rejected(): void
-    {
-        $this->classifierSays([['id' => 'A1', 'use' => 'knowledge', 'reason' => '']]);
-        $this->interpret($this->email('m1', [$this->pdf()]));
-        Tenancy::for($this->account, fn () => app(DocumentReview::class)->reject(DocumentVersion::query()->sole()));
-
-        $again = $this->email('again', [$this->pdf()], ['provider_thread_id' => 'thread-2']);
-        $this->interpret($again);
-
-        Tenancy::for($this->account, function () use ($again) {
-            $this->assertSame(ProcessingStatus::Rejected, DocumentVersion::query()->sole()->displayStatus());
-            $this->assertSame(AttachmentDecision::Known, $again->attachmentDecisions()->sole()->decision);
-            $this->assertFalse((new Interpreted($again))->needs_review);
-        });
     }
 
     public function test_what_cannot_be_read_is_set_aside_without_downloading(): void

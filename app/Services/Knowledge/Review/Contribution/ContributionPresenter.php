@@ -26,6 +26,7 @@ use App\Models\Statement;
 use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Review\VersionReviewPresenter;
 use App\Services\Mail\Interpretation\InterpretationPresenter;
+use App\Services\Mail\MailAttachments;
 use App\Services\Runs\RunError;
 use App\Support\FileName;
 use Illuminate\Support\Collection;
@@ -39,6 +40,7 @@ class ContributionPresenter
     public function __construct(
         private readonly VersionReviewPresenter $versions,
         private readonly InterpretationPresenter $mail,
+        private readonly MailAttachments $attachments,
     ) {}
 
     /**
@@ -356,6 +358,8 @@ class ContributionPresenter
             'forced' => $decision['forced'],
             'suggestion' => $decision['suggestion'],
             'reason' => $decision['reason'],
+            // Kept out before; now it is asked once more.
+            'turnedDown' => $version->turnedDown(),
             'groups' => $decision['decision'] === Claim::OMIT ? [] : $this->groups($version, $claims, $in, $contribution),
             'known' => array_values(KnowledgeFact::query()
                 ->with(['relatedFact.document', 'relatedFact.version'])
@@ -480,10 +484,25 @@ class ContributionPresenter
                 'runId' => $run->id,
                 'documentId' => $version->document_id,
                 'versionId' => $version->id,
+                'keptOut' => $version->keptOut(),
+                ...$this->again($version),
             ];
         }
 
         return [...$items, ...$this->attachments($contribution)];
+    }
+
+    /**
+     * Where a file that was kept out can be fetched from again, to be looked
+     * at once more.
+     *
+     * @return array{canAdd: bool, emailId?: int, position?: int}
+     */
+    private function again(DocumentVersion $version): array
+    {
+        $carrier = $version->isRejected() ? $this->attachments->carrier($version) : null;
+
+        return $carrier === null ? ['canAdd' => false] : ['canAdd' => true, 'emailId' => $carrier->email_id, 'position' => $carrier->position];
     }
 
     /**
@@ -511,7 +530,8 @@ class ContributionPresenter
                 continue;
             }
 
-            $waiting = $version !== null && $version->awaitsApproval() ? $version->currentRun : null;
+            // Not decided on yet: that happens with the mail it is processed for.
+            $waiting = $version === null || $version->isApproved() || $version->isRejected() ? null : $version->currentRun;
 
             $items[] = [
                 'kind' => 'attachment',
@@ -523,12 +543,15 @@ class ContributionPresenter
                     $decision?->decision === AttachmentDecision::Failed => 'failed',
                     default => 'left_out',
                 },
-                'label' => $decision?->decision?->label(),
+                'label' => $decision?->standing()?->label(),
                 'reason' => $decision?->reason,
+                'keptOut' => $version?->keptOut(),
                 'position' => $position,
                 'emailId' => $email->id,
                 // Looked at by a person, it may belong after all.
-                'canAdd' => $version === null && DocumentFormat::detect($attachment['filename'], $attachment['mime_type']) !== null,
+                'canAdd' => $version === null
+                    ? DocumentFormat::detect($attachment['filename'], $attachment['mime_type']) !== null
+                    : $version->isRejected() && $email->canFetch($attachment),
                 'documentId' => $version?->document_id,
                 'elsewhere' => $waiting === null ? null : ['runId' => $waiting->id, 'title' => $waiting->root->email->subject ?? $version->document->title],
             ];

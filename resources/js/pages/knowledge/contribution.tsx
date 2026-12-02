@@ -11,6 +11,7 @@ import { KnownSource } from '@/components/knowledge/check/known-source';
 import { Pick } from '@/components/knowledge/check/pick';
 import type { QuestionAnswer } from '@/components/knowledge/check/question-card';
 import { QuestionCard } from '@/components/knowledge/check/question-card';
+import { ProcessAnyway, useKeptOut } from '@/components/mail/kept-out';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -416,10 +417,10 @@ export default function ContributionPage({ contribution, canManage }: Props) {
                     <DialogDescription className="cc-caption">
                         {asking === 'approve'
                             ? t(
-                                  'The rest is approved. What is left out as a whole is removed, and that cannot be undone. Sent again, it is recognised.',
+                                  'The rest is approved. What is left out as a whole is removed. It is only looked at again when someone sends it to Howy or asks for it.',
                               )
                             : t(
-                                  'Nothing of this goes into the knowledge base, and its documents are removed. Sent again, they are recognised.',
+                                  'Nothing of this goes into the knowledge base, and its documents are removed. They are only looked at again when someone sends them to Howy or asks for it.',
                               )}
                     </DialogDescription>
                     <DialogFooter className="gap-2">
@@ -630,6 +631,7 @@ function Brought({
     canManage: boolean;
 }) {
     const t = useTranslations();
+    const keptOut = useKeptOut();
     const Icon =
         item.kind === 'text'
             ? Mail
@@ -648,7 +650,7 @@ function Brought({
         failed: t('Could not be processed'),
         done: t('Nothing of it waits'),
         approved: t('In the knowledge base'),
-        rejected: t('Kept out'),
+        rejected: item.keptOut ? keptOut(item.keptOut) : t('Kept out'),
         known: t('Already known. This email is one more source of it.'),
         elsewhere: t('Waits with another email:'),
         left_out: item.label ?? t('Left out'),
@@ -698,27 +700,15 @@ function Brought({
                     </Link>
                 )}
             {canManage &&
-                item.kind === 'attachment' &&
-                item.state === 'left_out' &&
+                (item.state === 'left_out' || item.state === 'rejected') &&
                 item.canAdd &&
                 item.emailId !== undefined && (
-                    <Form
-                        {...emailRoutes.attachments.store.form([
-                            item.emailId,
-                            item.position ?? 0,
-                        ])}
-                        options={{ preserveScroll: true }}
-                    >
-                        {({ processing }) => (
-                            <button
-                                type="submit"
-                                disabled={processing}
-                                className={link}
-                            >
-                                {t('Process it anyway')}
-                            </button>
-                        )}
-                    </Form>
+                    <span className="pt-1.5">
+                        <ProcessAnyway
+                            emailId={item.emailId}
+                            index={item.position ?? 0}
+                        />
+                    </span>
                 )}
             {canManage &&
                 item.kind === 'document' &&

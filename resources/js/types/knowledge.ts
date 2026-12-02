@@ -1,5 +1,5 @@
 import type { EntityChip } from './entities';
-import type { InterpretedStatement } from './interpretations';
+import type { InterpretedStatement, KeptOut } from './interpretations';
 
 export type ProcessingStatus =
     | 'queued'
@@ -360,6 +360,8 @@ export type ContributionDocument = {
     forced: boolean;
     suggestion: 'add' | 'omit';
     reason: string | null;
+    /** Kept out before; now it is asked once more. */
+    turnedDown: { by: string | null; at: string | null } | null;
     groups: ContributionGroup[];
     known: { id: number; statement: string; existing: KnownFact | null }[];
     factsCount: number;
@@ -392,6 +394,7 @@ export type ContributionItem = {
     position?: number;
     emailId?: number;
     canAdd?: boolean;
+    keptOut?: KeptOut | null;
     elsewhere?: { runId: number; title: string | null } | null;
 };
 

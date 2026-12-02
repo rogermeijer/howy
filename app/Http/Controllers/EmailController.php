@@ -124,7 +124,7 @@ class EmailController extends Controller
         $embedded = [];
 
         foreach ($email->attachments ?? [] as $index => $attachment) {
-            if (($attachment['content_id'] ?? null) !== null && $this->canFetch($email, $attachment) && str_starts_with($attachment['mime_type'], 'image/')) {
+            if (($attachment['content_id'] ?? null) !== null && $email->canFetch($attachment) && str_starts_with($attachment['mime_type'], 'image/')) {
                 $embedded[$attachment['content_id']] = $index;
             }
         }
@@ -135,14 +135,6 @@ class EmailController extends Controller
     private function contentId(string $source): string
     {
         return rawurldecode(html_entity_decode($source, ENT_QUOTES | ENT_HTML5));
-    }
-
-    /**
-     * @param  array{attachment_id: string|null, ...}  $attachment
-     */
-    private function canFetch(Email $email, array $attachment): bool
-    {
-        return $attachment['attachment_id'] !== null && $email->mailbox?->isActive() === true;
     }
 
     /**
@@ -187,16 +179,21 @@ class EmailController extends Controller
                 'index' => $index,
                 'filename' => FileName::clean($attachment['filename']),
                 'size' => $attachment['size'],
-                'canFetch' => $this->canFetch($email, $attachment),
+                'canFetch' => $email->canFetch($attachment),
                 'canView' => DocumentFormat::detect($attachment['filename'], $attachment['mime_type'])?->opensInline() === true,
-                'decision' => $decision?->decision?->value,
+                'decision' => $decision?->standing()?->value,
                 'reason' => $decision?->reason,
-                'canAdd' => $decision?->decision === null || in_array($decision->decision, [AttachmentDecision::Ignored, AttachmentDecision::Decorative, AttachmentDecision::Failed], true),
+                'canAdd' => $version === null
+                    ? $decision?->decision === null || in_array($decision->decision, [AttachmentDecision::Ignored, AttachmentDecision::Decorative, AttachmentDecision::Failed], true)
+                    // Kept out, and looked at once more.
+                    : $version->isRejected() && $email->canFetch($attachment),
                 'document' => $version === null ? null : [
                     'id' => $version->document_id,
                     'title' => $version->document->title,
                     'versionNumber' => $version->version_number,
                     'status' => $version->displayStatus()->value,
+                    // Who kept it out, or why Howy did.
+                    'keptOut' => $version->keptOut(),
                     // What to look out for while someone still decides on it.
                     'misfit' => $version->isApproved() ? null : $version->misfit(),
                 ],

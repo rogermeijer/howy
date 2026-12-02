@@ -44,8 +44,12 @@ class ContributionController extends Controller
 
         $contribution = $this->contributions->of($root);
 
-        // It only answered, say: there is nothing of it to check.
-        abort_if($contribution->isEmpty(), 404);
+        if ($contribution->isEmpty()) {
+            // It only answered, say: there is nothing of it to check.
+            $moved = $this->contributions->movedTo($root) ?? abort(404);
+
+            return to_route('knowledge.contributions.show', $this->contributions->rootOf($moved)->id);
+        }
 
         return Inertia::render('knowledge/contribution', [
             'contribution' => fn () => $presenter->page($contribution, ContributionClaims::of($contribution)),

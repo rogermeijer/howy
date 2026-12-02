@@ -86,8 +86,15 @@ previous version hands over (`SectionEnrichment::handOver`: unchanged facts move
 superseded), facts become `core` (core document) or `supplementary`, a contradicted fact expires — unless the
 known one is kept, then the new fact goes. Only a fact that still waits replaces anything. An older draft of the same document is turned down; a newer one is
 processed again against what is now live. `reject` removes everything the version brought but keeps the row
-with `rejected_at` and its run, so the same file sent again is recognised and stays out; uploading it again on purpose is a new
-decision. A document with only rejected versions is not listed.
+with `rejected_at` and its run, so the same file sent again is recognised. A document with only rejected versions is not listed.
+
+**Turning down goes for that time.** A file a person turned down (`DocumentVersion::wasTurnedDown`) is put before them
+again when someone means it: it is mailed to Howy itself, its mail or its own run is run again, an administrator
+presses _Process it anyway_ (thread, activity, check page), or it is uploaded. Only copied along, it stays out, and says
+so: "Rejected before by … on …", never "already known" (`EmailAttachment::standing`). `DocumentIntake::takeInAgain`
+brings the same version back with its file, fetched from the mailbox, in a new run; the runs it had stay, so who turned it
+down can still be seen, also while it waits again. What Howy left out by itself (it has a `rejection_reason`: decoration,
+an older draft) only comes back by hand. Without the mailbox, uploading is what is left.
 
 ## What it is about, and what belongs in it
 
@@ -178,14 +185,14 @@ so a removed document can still be named.
 
 Nothing is processed or added twice. Each unit has a fingerprint, and what is known is context, never a source:
 
-| Unit              | Fingerprint                                                                                    | When it was seen before                                                                        |
-| ----------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| file              | `document_versions.sha256` (rejected ones included)                                            | an upload is refused; a mail is added as one more `document_sources` row, nothing is processed |
-| file content      | `document_versions.text_sha256`                                                                | a re-exported copy by mail is mapped to the existing version; an upload gets a hint            |
-| document          | section `content_hash` overlap (≥ `placement.min_section_overlap`) or the file name's stem     | a mailed file becomes the next version, so only what changed is processed and reviewed         |
-| mail message      | `message_id_header` across the account's mailboxes                                             | the same mail in a second mailbox is not read again (`skip_reason`)                            |
-| paragraph / quote | `email_fingerprints` (normalised: letters and digits only, per paragraph and whole message)    | left out of the text the classifier gets; a mail with nothing new makes **no AI call**         |
-| statement         | `content_hash`, then the nearest facts — published and **pending** — via `FactConflictChecker` | `duplicate` (not proposed again) or `conflict` (shown side by side)                            |
+| Unit              | Fingerprint                                                                                    | When it was seen before                                                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| file              | `document_versions.sha256` (rejected ones included)                                            | an upload is refused; a mail is added as one more `document_sources` row, nothing is processed; turned down before: see above |
+| file content      | `document_versions.text_sha256`                                                                | a re-exported copy by mail is mapped to the existing version; an upload gets a hint                                           |
+| document          | section `content_hash` overlap (≥ `placement.min_section_overlap`) or the file name's stem     | a mailed file becomes the next version, so only what changed is processed and reviewed                                        |
+| mail message      | `message_id_header` across the account's mailboxes                                             | the same mail in a second mailbox is not read again (`skip_reason`)                                                           |
+| paragraph / quote | `email_fingerprints` (normalised: letters and digits only, per paragraph and whole message)    | left out of the text the classifier gets; a mail with nothing new makes **no AI call**                                        |
+| statement         | `content_hash`, then the nearest facts — published and **pending** — via `FactConflictChecker` | `duplicate` (not proposed again) or `conflict` (shown side by side)                                                           |
 
 `MailNovelty` splits a mail into its new text (paragraphs read before replaced by `[…]`), known quotes
 (context) and unseen quotes (a source). Fingerprints are written once what a mail says was learned (`read`), when history is
@@ -303,8 +310,8 @@ forwarded `.eml`), downloads the rest and hashes it. A file the knowledge base h
 more source — the thread is linked to the existing document, nothing is processed again. The new ones are
 listed in the prompt; the classifier decides per attachment (`knowledge` / `ignore`, with a reason), and
 knowledge goes through `DocumentIntake` and waits for approval like an upload, its facts proposed like a
-mail's, in a `learn` run of its own under the mail's. The decision is kept in `email_attachments`; an admin can add a left-out attachment by hand
-(`emails.attachments.store`). The document waits in the approvals. The
+mail's, in a `learn` run of its own under the mail's. The decision is kept in `email_attachments`; an admin can add a left-out or
+turned-down attachment by hand (`emails.attachments.store`). The document waits in the approvals. The
 classifier never makes a statement that only announces or describes an attachment ("the new handbook is
 attached"): a mail whose point is to send a file has no statements, its attachments carry the content.
 

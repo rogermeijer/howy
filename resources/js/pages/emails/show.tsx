@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import { WithHowy } from '@/components/brand/howy-name';
 import { EntityChips } from '@/components/knowledge/entities/entity-chips';
 import { EmailSourceChip } from '@/components/knowledge/source-chip';
+import { ProcessAnyway, useKeptOut } from '@/components/mail/kept-out';
 import { messageAnchor, ThreadMessage } from '@/components/mail/thread-message';
 import type { TimelinePlace } from '@/components/mail/timeline';
 import {
@@ -76,6 +77,7 @@ export default function EmailShow({
 }: Props) {
     const t = useTranslations();
     const formatDate = useFormatDate();
+    const keptOut = useKeptOut();
 
     // A reply that comes in, or Howy reading one, shows as it happens.
     useAccountUpdates('mail', ['messages']);
@@ -289,11 +291,15 @@ export default function EmailShow({
                             </TimelineNode>
                         }
                     >
-                        <p className="flex min-h-11 flex-wrap items-center gap-x-1.5 py-2 text-[13px] text-cc-muted">
+                        <div className="flex min-h-11 flex-wrap items-center gap-x-1.5 gap-y-2 py-2 text-[13px] text-cc-muted">
                             <span className="font-semibold text-cc-ink">
                                 {item.attachment.decision === 'known'
-                                    ? t('Already known:')
-                                    : t('Left out')}
+                                    ? item.attachment.unapproved
+                                        ? t('Known, not approved yet:')
+                                        : t('Already known:')
+                                    : item.attachment.keptOut
+                                      ? t('Kept out')
+                                      : t('Left out')}
                             </span>
                             {item.attachment.documentId ? (
                                 <Link
@@ -310,11 +316,19 @@ export default function EmailShow({
                             {item.attachment.decision !== 'known' && (
                                 <span className="text-cc-subtle">
                                     {'· '}
-                                    {item.attachment.reason ??
-                                        item.attachment.decisionLabel}
+                                    {item.attachment.keptOut
+                                        ? keptOut(item.attachment.keptOut)
+                                        : (item.attachment.reason ??
+                                          item.attachment.decisionLabel)}
                                 </span>
                             )}
-                        </p>
+                            {canReview && item.attachment.canAdd && (
+                                <ProcessAnyway
+                                    emailId={item.attachment.emailId}
+                                    index={item.attachment.index}
+                                />
+                            )}
+                        </div>
                     </TimelineItem>
                 );
             case 'feedback':

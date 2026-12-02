@@ -124,7 +124,9 @@ class EmailInterpreter
             return null;
         }
 
-        $prepared = $this->attachments->prepare($email);
+        // Written to Howy itself, or read again because someone asked: then
+        // what was turned down before is put to them once more.
+        $prepared = $this->attachments->prepare($email, again: $trigger === RunTrigger::Manual || $mode === InterpretationMode::Addressed);
 
         try {
             $novelty = $this->novelty->read($email);
@@ -198,7 +200,7 @@ class EmailInterpreter
         $learns = $access->learns();
 
         if (($email->attachments ?? []) !== []) {
-            $this->steps->run($run, RunStepType::Attachments, fn (): array => ['attachments' => count($email->attachments ?? []), 'new' => count($prepared->indexes())]);
+            $this->steps->run($run, RunStepType::Attachments, fn (): array => ['attachments' => count($email->attachments ?? []), 'new' => $prepared->count()]);
         }
 
         // History Howy has not read is a source: short, it is read with the
@@ -301,6 +303,8 @@ class EmailInterpreter
             ->current()
             ->with(['steps', 'documentVersion'])
             ->where('root_id', $run->id)
+            // One this reading brought looks at that by itself.
+            ->where('id', '<', $run->id)
             ->whereNotNull('document_version_id')
             ->get()
             ->filter(fn (Run $document): bool => $document->waitingStep(RunStepType::ConfirmPublish) !== null);
@@ -330,11 +334,12 @@ class EmailInterpreter
      */
     private function outcome(Email $email): RunOutcome
     {
-        $decisions = $email->attachmentDecisions()->get()->map(fn (EmailAttachment $attachment): ?AttachmentDecision => $attachment->decision);
+        $decisions = $email->attachmentDecisions()->with('documentVersion')->get()->map(fn (EmailAttachment $attachment): ?AttachmentDecision => $attachment->standing());
 
         return match (true) {
             $decisions->contains(AttachmentDecision::New) => RunOutcome::Added,
             $decisions->contains(AttachmentDecision::Known) => RunOutcome::Duplicate,
+            $decisions->contains(AttachmentDecision::Rejected) => RunOutcome::Rejected,
             default => RunOutcome::NoAction,
         };
     }

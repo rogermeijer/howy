@@ -67,6 +67,16 @@ class EmailAttachment extends Model
     }
 
     /**
+     * What it comes down to now: a file that is known may have been kept out.
+     */
+    public function standing(): ?AttachmentDecision
+    {
+        return $this->decision === AttachmentDecision::Known && $this->documentVersion?->isRejected() === true
+            ? AttachmentDecision::Rejected
+            : $this->decision;
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array

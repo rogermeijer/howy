@@ -29,8 +29,9 @@ use Throwable;
  * Every file is known by its sha256, within the account. A file that is
  * already there is never processed again: an upload of it is refused, a mail
  * sharing it is added to it as one more source, which links the document to
- * that conversation as well. A file an administrator rejected stays rejected
- * when it is mailed again; uploading it on purpose is a new decision.
+ * that conversation as well. A file that was turned down is known too, and
+ * stays out until someone means it: by uploading it, by mailing it to Howy
+ * itself, or by asking for it (takeInAgain).
  *
  * Storing answers immediately; everything expensive happens on the queue, and
  * a new version is only searched once it is approved.
@@ -79,6 +80,49 @@ class DocumentIntake
 
         return $this->known($sha256, $source)
             ?? $this->transaction($sha256, $source, fn (): DocumentVersion => $this->storeVersion($document, $path, $filename, $sha256, $source));
+    }
+
+    /**
+     * A file that was turned down, for a new judgement: the same version with
+     * its file back, in a run of its own. The runs it had stay, so who turned
+     * it down can still be seen.
+     *
+     * @return bool whether it was; someone else may have been first
+     */
+    public function takeInAgain(DocumentVersion $version, string $path, string $filename, IntakeSource $source): bool
+    {
+        $taken = false;
+
+        $this->transaction($version->sha256, $source, function () use ($version, $path, $filename, $source, &$taken): DocumentVersion {
+            DocumentVersion::query()->whereKey($version->id)->lockForUpdate()->first();
+            $version->refresh();
+
+            $this->addSource($version, $source, $filename);
+
+            if (! $version->isRejected()) {
+                return $version;
+            }
+
+            $version->update([
+                // Newer than what came after it.
+                'version_number' => DocumentVersion::query()->where('document_id', $version->document_id)->where('version_number', '>', $version->version_number)->exists()
+                    ? $this->nextNumber($version->document)
+                    : $version->version_number,
+                'rejected_at' => null,
+                'rejection_reason' => null,
+                'placement' => null,
+                'processed_at' => null,
+            ]);
+            $version->update(['disk' => (string) config('knowledge.disk'), 'path' => $this->storeFile($version->document, $version->version_number, $path, $version->sha256, $version->format())]);
+
+            $this->runs->start($version, $source->trigger, $source->run, $source->by ?? $source->user);
+            $version->document->touch();
+            $taken = true;
+
+            return $version;
+        });
+
+        return $taken;
     }
 
     /**
@@ -186,16 +230,9 @@ class DocumentIntake
     private function storeVersion(Document $document, string $path, string $filename, string $sha256, IntakeSource $source): DocumentVersion
     {
         $disk = (string) config('knowledge.disk');
-        $number = (int) DocumentVersion::query()->where('document_id', $document->id)->max('version_number') + 1;
+        $number = $this->nextNumber($document);
         $format = DocumentFormat::detect($filename, mime_content_type($path) ?: null) ?? DocumentFormat::Pdf;
-
-        $stored = Storage::disk($disk)->putFileAs(
-            self::directory($document)."/v{$number}",
-            new File($path),
-            "{$sha256}.{$format->extension()}",
-        ) ?: throw new \RuntimeException('The file could not be stored.');
-
-        $this->written[] = $stored;
+        $stored = $this->storeFile($document, $number, $path, $sha256, $format);
 
         $version = DocumentVersion::create([
             'document_id' => $document->id,
@@ -211,9 +248,25 @@ class DocumentIntake
 
         $this->addSource($version, $source, $filename);
 
-        $this->runs->start($version, $source->trigger, $source->run, $source->user);
+        $this->runs->start($version, $source->trigger, $source->run, $source->by ?? $source->user);
 
         return $version;
+    }
+
+    private function nextNumber(Document $document): int
+    {
+        return (int) DocumentVersion::query()->where('document_id', $document->id)->max('version_number') + 1;
+    }
+
+    private function storeFile(Document $document, int $number, string $path, string $sha256, DocumentFormat $format): string
+    {
+        $stored = Storage::disk((string) config('knowledge.disk'))->putFileAs(
+            self::directory($document)."/v{$number}",
+            new File($path),
+            "{$sha256}.{$format->extension()}",
+        ) ?: throw new \RuntimeException('The file could not be stored.');
+
+        return $this->written[] = $stored;
     }
 
     /**

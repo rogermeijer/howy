@@ -69,6 +69,13 @@ export type ReadingDecision = {
 };
 
 /** An attachment of a mail and what became of it. */
+/** Who kept a file out of the knowledge base, or why Howy did. */
+export type KeptOut = {
+    by: string | null;
+    at: string | null;
+    reason: string | null;
+};
+
 export type MailAttachment = {
     index: number;
     filename: string;
@@ -85,6 +92,7 @@ export type MailAttachment = {
         title: string;
         versionNumber: number;
         status: string;
+        keptOut: KeptOut | null;
         misfit: Misfit | null;
     } | null;
 };

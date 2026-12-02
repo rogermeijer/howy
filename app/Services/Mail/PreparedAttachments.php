@@ -10,12 +10,13 @@ final class PreparedAttachments
 {
     /**
      * @param  array<int, string>  $files  index in the mail's attachments => temp file
+     * @param  array<int, string>  $returning  turned down before, and for a new judgement now
      */
-    public function __construct(private array $files = []) {}
+    public function __construct(private array $files = [], private array $returning = []) {}
 
     public function hasNew(): bool
     {
-        return $this->files !== [];
+        return $this->files !== [] || $this->returning !== [];
     }
 
     public function has(int $index): bool
@@ -29,19 +30,25 @@ final class PreparedAttachments
     }
 
     /**
-     * @return list<int>
+     * @return array<int, string>
      */
-    public function indexes(): array
+    public function returning(): array
     {
-        return array_keys($this->files);
+        return $this->returning;
+    }
+
+    public function count(): int
+    {
+        return count($this->files) + count($this->returning);
     }
 
     public function cleanup(): void
     {
-        foreach ($this->files as $file) {
+        foreach ([...$this->files, ...$this->returning] as $file) {
             @unlink($file);
         }
 
         $this->files = [];
+        $this->returning = [];
     }
 }

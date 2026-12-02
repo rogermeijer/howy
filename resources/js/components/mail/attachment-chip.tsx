@@ -10,6 +10,7 @@ import {
 import { cloneElement } from 'react';
 import type { ReactElement } from 'react';
 import EmailAttachmentController from '@/actions/App/Http/Controllers/EmailAttachmentController';
+import { useKeptOut } from '@/components/mail/kept-out';
 import {
     Tooltip,
     TooltipContent,
@@ -41,25 +42,26 @@ const decisionLabels: Record<string, string> = {
 
 /**
  * An attachment and what became of it: the document it is now (new, waiting
- * for approval, or already known), or why it was left out. On its right
+ * for approval, already known, or kept out), or why it was left out. On its right
  * what can be done with it: look at it, download it, add it.
  */
 export function AttachmentChip({ emailId, attachment, canAdd }: Props) {
     const t = useTranslations();
+    const keptOut = useKeptOut();
     const document = attachment.document;
 
     const status = document
         ? document.status === 'review'
             ? t('Ready for approval')
-            : document.status === 'rejected'
-              ? t('Rejected')
-              : attachment.decision === 'known'
-                ? t(decisionLabels.known)
-                : document.status === 'ready'
-                  ? t('In the knowledge base')
-                  : document.status === 'failed'
-                    ? t('Processing failed')
-                    : t('Being processed')
+            : document.keptOut
+              ? keptOut(document.keptOut)
+              : document.status === 'ready'
+                ? attachment.decision === 'known'
+                    ? t(decisionLabels.known)
+                    : t('In the knowledge base')
+                : document.status === 'failed'
+                  ? t('Processing failed')
+                  : t('Being processed')
         : attachment.decision
           ? t(decisionLabels[attachment.decision] ?? 'Not added')
           : null;
@@ -94,7 +96,7 @@ export function AttachmentChip({ emailId, attachment, canAdd }: Props) {
     );
 
     const fileUrl = attachmentRoutes.show.url([emailId, attachment.index]);
-    const addable = canAdd && attachment.canAdd && !document;
+    const addable = canAdd && attachment.canAdd;
     const actions =
         attachment.canFetch || addable || document !== null ? (
             <span className="flex shrink-0 items-center gap-0.5 border-l border-cc-border px-1">
@@ -148,7 +150,11 @@ export function AttachmentChip({ emailId, attachment, canAdd }: Props) {
                     >
                         {({ processing }) => (
                             <Action
-                                label={t('Add to knowledge base')}
+                                label={
+                                    document
+                                        ? t('Process it anyway')
+                                        : t('Add to knowledge base')
+                                }
                                 name={attachment.filename}
                             >
                                 <button

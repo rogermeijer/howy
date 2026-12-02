@@ -2,6 +2,7 @@
 
 namespace App\Services\Runs;
 
+use App\Enums\AttachmentDecision;
 use App\Enums\Locale;
 use App\Enums\ReplyStatus;
 use App\Models\AiUsageRecord;
@@ -101,13 +102,22 @@ class RunDetails
      */
     private function attachment(Email $email, int $index, EmailAttachment $decision): array
     {
+        $version = $decision->documentVersion;
+        $unapproved = $decision->standing() === AttachmentDecision::Known && $version?->isApproved() === false;
+
         return [
             'index' => $index,
             'filename' => FileName::clean($email->attachments[$index]['filename'] ?? ''),
-            'decision' => $decision->decision?->value,
-            'decisionLabel' => $decision->decision?->label(),
+            'decision' => $decision->standing()?->value,
+            'decisionLabel' => $unapproved ? __('Known, not approved yet') : $decision->standing()?->label(),
             'reason' => $decision->reason,
-            'documentId' => $decision->documentVersion?->document_id,
+            'documentId' => $version?->document_id,
+            // Known, but not in the knowledge base.
+            'unapproved' => $unapproved,
+            'emailId' => $email->id,
+            // Who kept it out, or why Howy did.
+            'keptOut' => $version?->keptOut(),
+            'canAdd' => $version?->isRejected() === true && $email->canFetch($email->attachments[$index] ?? null),
         ];
     }
 

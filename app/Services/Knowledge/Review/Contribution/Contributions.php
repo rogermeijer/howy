@@ -36,6 +36,23 @@ class Contributions
         return $root->email->readRun ?? $root;
     }
 
+    /**
+     * Where a document of it is looked at again: the mail that brought it
+     * once more has it now.
+     */
+    public function movedTo(Run $root): ?Run
+    {
+        return Run::query()
+            ->with('documentVersion.currentRun')
+            ->where('root_id', $root->id)
+            ->whereNotNull('document_version_id')
+            ->whereNotNull('superseded_at')
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (Run $run): ?Run => $run->documentVersion?->currentRun)
+            ->first(fn (?Run $run): bool => $run !== null && $run->rootKey() !== $root->id);
+    }
+
     public function of(Run $root): Contribution
     {
         $email = $root->email ?? $this->mailOf($root);

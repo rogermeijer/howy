@@ -4,6 +4,7 @@ namespace App\Services\Runs;
 
 use App\Enums\RunKind;
 use App\Enums\RunTrigger;
+use App\Jobs\Mail\AddAttachmentToKnowledge;
 use App\Jobs\Mail\AnswerFromMail;
 use App\Jobs\Mail\InterpretEmail;
 use App\Jobs\Mail\LearnFromMail;
@@ -13,6 +14,7 @@ use App\Models\EntityMentionTarget;
 use App\Models\Run;
 use App\Models\Statement;
 use App\Models\User;
+use App\Services\Mail\MailAttachments;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -27,6 +29,7 @@ class RunAgain
         private readonly RunLedger $ledger,
         private readonly DocumentRuns $documents,
         private readonly RunPresenter $presenter,
+        private readonly MailAttachments $attachments,
     ) {}
 
     public function start(Run $run, User $by): void
@@ -45,9 +48,18 @@ class RunAgain
 
     private function document(Run $run, User $by): void
     {
-        if ($run->documentVersion !== null) {
-            $this->documents->start($run->documentVersion, RunTrigger::Manual, by: $by);
+        $version = $run->documentVersion;
+
+        if ($version === null) {
+            return;
         }
+
+        // Turned down, its file went: it is fetched from its mail again.
+        $carrier = $version->isRejected() ? $this->attachments->carrier($version) : null;
+
+        $carrier !== null
+            ? AddAttachmentToKnowledge::dispatch($carrier->email_id, $carrier->position, $by->id)
+            : $this->documents->start($version, RunTrigger::Manual, by: $by);
     }
 
     private function answer(Run $run, User $by): void

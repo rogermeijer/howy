@@ -26,7 +26,14 @@ export type ThreadItem =
     | { type: 'feedback'; key: string; feedback: ThreadFeedback };
 
 /** Left out of the knowledge base by someone's judgement, or for want of reading it. */
-const leftOut = ['ignored', 'unsupported', 'too_large', 'failed', 'known'];
+const leftOut = [
+    'ignored',
+    'unsupported',
+    'too_large',
+    'failed',
+    'known',
+    'rejected',
+];
 
 /**
  * A thread as one line in time, oldest first: each email, what Howy did with

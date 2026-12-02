@@ -9,6 +9,7 @@ import {
     EmailSourceChip,
     SourceChip,
 } from '@/components/knowledge/source-chip';
+import { ProcessAnyway, useKeptOut } from '@/components/mail/kept-out';
 import { RatingTag } from '@/components/mail/rating-tag';
 import { SenderRequestNote } from '@/components/mail/sender-request';
 import { SourceLink, StatementCard } from '@/components/mail/statement-card';
@@ -19,6 +20,7 @@ import { useTranslations } from '@/hooks/use-translations';
 import aiCalls from '@/routes/admin/ai';
 import documentRoutes from '@/routes/knowledge/documents';
 import type {
+    Auth,
     InterpretationSource,
     InterpretedStatement,
     LocalizationProps,
@@ -87,6 +89,8 @@ function Reading({
 }) {
     const t = useTranslations();
     const formatDate = useFormatDate();
+    const keptOut = useKeptOut();
+    const { auth } = usePage<{ auth: Auth }>().props;
 
     return (
         <>
@@ -176,13 +180,27 @@ function Reading({
                                         </span>
                                     )}
                                     <span className="cc-caption">
-                                        {attachment.decisionLabel ??
-                                            t('Not decided')}
+                                        {attachment.keptOut
+                                            ? t('Kept out')
+                                            : (attachment.decisionLabel ??
+                                              t('Not decided'))}
                                     </span>
                                 </span>
                                 {attachment.reason && (
                                     <span className="text-[13px] text-cc-muted">
                                         {attachment.reason}
+                                    </span>
+                                )}
+                                {attachment.keptOut && (
+                                    <span className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-cc-muted">
+                                        {keptOut(attachment.keptOut)}
+                                        {auth.isAccountAdmin &&
+                                            attachment.canAdd && (
+                                                <ProcessAnyway
+                                                    emailId={attachment.emailId}
+                                                    index={attachment.index}
+                                                />
+                                            )}
                                     </span>
                                 )}
                             </li>

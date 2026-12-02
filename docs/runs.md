@@ -93,7 +93,8 @@ stays as history with its steps. What it changes:
 - A read run: the mail is read again whole. Its documents move along to the new run. What was learned stays, and can
   still be decided on, until the new reading learned something (or turned out to have nothing to learn).
 - Decisions stay decided: a statement that says the same (`content_hash`) keeps its approval or rejection and the
-  sender's request about it.
+  sender's request about it. A file that was turned down is the exception: reading its mail again, or running its own
+  run again, fetches it and puts it before a person once more.
 - A document: steps and batches of the old run stop (`WithinRun`, `PollKnowledgeBatches`).
 - A reply is sent once per mail (`ThreadReplier`, with the mail locked): one that went out, or waits for its
   mailbox, is never written again. One that was held back or failed may go.

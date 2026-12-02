@@ -3,6 +3,7 @@
 namespace App\Jobs\Mail;
 
 use App\Models\Email;
+use App\Models\User;
 use App\Services\Mail\MailAttachments;
 use App\Tenancy\Concerns\InteractsWithTenancy;
 use App\Tenancy\Contracts\TenantAware;
@@ -26,8 +27,12 @@ class AddAttachmentToKnowledge implements ShouldQueue, TenantAware
      */
     public array $backoff = [30, 120];
 
-    public function __construct(public int $emailId, public int $index)
+    /** Not promoted: jobs queued before this existed carry none. */
+    public ?int $userId = null;
+
+    public function __construct(public int $emailId, public int $index, ?int $userId = null)
     {
+        $this->userId = $userId;
         $this->rememberTenant();
         $this->onQueue((string) config('knowledge.queue'));
     }
@@ -40,6 +45,6 @@ class AddAttachmentToKnowledge implements ShouldQueue, TenantAware
             return;
         }
 
-        $attachments->addByHand($email, $this->index);
+        $attachments->addByHand($email, $this->index, $this->userId === null ? null : User::query()->find($this->userId));
     }
 }

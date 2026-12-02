@@ -21,6 +21,7 @@ final readonly class IntakeSource
         public ?string $context = null,
         public RunTrigger $trigger = RunTrigger::Upload,
         public ?Run $run = null,
+        public ?User $by = null,
     ) {}
 
     public static function upload(User $user): self
@@ -28,8 +29,11 @@ final readonly class IntakeSource
         return new self(SourceKind::Upload, user: $user);
     }
 
-    public static function mail(Email $email, ?string $context = null, RunTrigger $trigger = RunTrigger::Attachment, ?Run $run = null): self
+    /**
+     * @param  User|null  $by  who asked for it, when a person did
+     */
+    public static function mail(Email $email, ?string $context = null, RunTrigger $trigger = RunTrigger::Attachment, ?Run $run = null, ?User $by = null): self
     {
-        return new self(SourceKind::Mail, email: $email, context: $context, trigger: $trigger, run: $run);
+        return new self(SourceKind::Mail, email: $email, context: $context, trigger: $trigger, run: $run, by: $by);
     }
 }

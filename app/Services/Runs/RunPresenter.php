@@ -8,6 +8,7 @@ use App\Enums\StepStatus;
 use App\Models\AiUsageRecord;
 use App\Models\Run;
 use App\Models\RunStep;
+use App\Services\Mail\MailAttachments;
 use Illuminate\Support\Collection;
 
 /**
@@ -16,6 +17,8 @@ use Illuminate\Support\Collection;
  */
 class RunPresenter
 {
+    public function __construct(private readonly MailAttachments $attachments) {}
+
     /**
      * What run() needs loaded.
      *
@@ -104,14 +107,15 @@ class RunPresenter
 
     /**
      * Run again: what is not being worked on, and is not replaced already.
-     * A version that was turned down keeps no file to work on.
+     * A version that was turned down keeps no file to work on, so the mail it
+     * came with must still be there to fetch it from.
      */
     public function canRerun(Run $run): bool
     {
         return ! $run->isSuperseded()
             && ! $run->status->isActive()
             && match (true) {
-                $run->kind === RunKind::Learn && ! $run->learnsFromText() => $run->documentVersion !== null && ! $run->documentVersion->isRejected(),
+                $run->kind === RunKind::Learn && ! $run->learnsFromText() => $run->documentVersion !== null && (! $run->documentVersion->isRejected() || $this->attachments->carrier($run->documentVersion) !== null),
                 // A document of it may be underway; reading it again leaves that be.
                 default => $run->email !== null && ($run->status !== RunStatus::Cancelled || $run->kind === RunKind::Read),
             };
