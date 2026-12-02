@@ -7,15 +7,16 @@ use Illuminate\JsonSchema\Types\ObjectType;
 
 /**
  * A name in a text and what it is, the same whether a mail or a document is
- * read (MentionReading).
+ * read (MentionReading). Only a document has roles in place of names.
  */
 class MentionSchema
 {
-    public static function item(JsonSchema $schema): ObjectType
+    public static function item(JsonSchema $schema, bool $roles = false): ObjectType
     {
         return $schema->object([
             'id' => $schema->string()->required(),
             'text' => $schema->string()->required(),
+            ...($roles ? ['role' => $schema->boolean()->required()] : []),
             'sentence' => $schema->string()->required(),
             'type' => $schema->string()->required(),
             'is' => $schema->string()->enum(['existing', 'new', 'own', 'outside', 'unknown'])->required(),

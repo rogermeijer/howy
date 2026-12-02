@@ -166,6 +166,51 @@ class DocumentEntityLinkingTest extends TestCase
         });
     }
 
+    public function test_a_role_is_not_asked_about_in_a_document_that_names_whose_it_is(): void
+    {
+        $this->says([
+            $this->mention(['id' => 'M1', 'text' => 'Digital Event Support BV', 'type' => 'T1', 'is' => 'new', 'new_name' => 'Digital Event Support BV']),
+            $this->mention(['id' => 'M2', 'text' => 'Controller', 'role' => true, 'type' => 'T1', 'is' => 'unknown']),
+        ], ['M1', 'M2'], ['M2']);
+
+        $page = $this->checkPage($this->admin, $this->runOf($this->upload('DPA')));
+
+        $this->assertSame(['Digital Event Support BV'], array_column($page['questions'], 'mention'));
+        $this->assertSame(0, $page['counts']['openQuestions']);
+        $this->assertSame(['Digital Event Support BV'], array_column($page['documents'][0]['about'], 'name'));
+
+        // What is said of the role is not company-wide.
+        $rows = collect($page['documents'][0]['groups'])->flatMap(fn (array $group): array => $group['facts']);
+        $this->assertSame(['Digital Event Support BV', 'Digital Event Support BV'], $rows->map(fn (array $row): ?string => $row['about'][0]['name'] ?? null)->all());
+    }
+
+    public function test_a_role_is_called_after_who_has_it(): void
+    {
+        $this->says([$this->mention(['id' => 'M1', 'text' => 'Opdrachtgever', 'role' => true, 'type' => 'T1', 'is' => 'existing', 'entity' => 'K1', 'certain' => true])], ['M1'], ['M1']);
+
+        $page = $this->checkPage($this->admin, $this->runOf($this->upload('Contract Acme B.V.')));
+
+        $this->assertSame(['Acme B.V.'], array_column($page['questions'], 'mention'));
+    }
+
+    public function test_a_role_in_a_document_that_names_nobody_is_asked_every_time(): void
+    {
+        $this->says([$this->mention(['id' => 'M1', 'text' => 'Controller', 'role' => true, 'type' => 'T1', 'is' => 'unknown'])], ['M1'], ['M1']);
+
+        $run = $this->runOf($this->upload('DPA'));
+        $page = $this->checkPage($this->admin, $run);
+        $this->assertSame(['Controller'], array_column($page['questions'], 'mention'));
+        $this->assertNull($page['questions'][0]['suggestion']);
+
+        $this->answer($run, $page['questions'][0]['id'], ['answer' => 'existing', 'entity_id' => $this->acme->id])->assertSessionHasNoErrors();
+        $this->approveOnPage($this->admin, $run)->assertSessionHasNoErrors();
+
+        // Who it was in this one says nothing about the next.
+        $next = $this->checkPage($this->admin, $this->runOf($this->upload('Andere DPA')));
+        $this->assertNull(collect($next['questions'])->firstWhere('mention', 'Controller')['suggestion'] ?? null);
+        $this->assertContains('Controller', array_column($next['questions'], 'mention'));
+    }
+
     public function test_one_left_out_creates_nothing(): void
     {
         $this->says([$this->mention(['id' => 'M1', 'text' => 'Nachtwerk B.V.', 'type' => 'T1', 'is' => 'new', 'new_name' => 'Nachtwerk B.V.'])], ['M1'], ['M1']);

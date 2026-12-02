@@ -92,9 +92,37 @@ class DocumentEntities
             }
         }
 
+        [$ofDocument, $about] = $this->withoutRoles($drafts, array_unique($ofDocument), $about);
+
         return $version->isApproved()
-            ? $this->linkCertain($version, $facts->all(), $drafts, array_unique($ofDocument), $about)
-            : $this->write($version, $run, $facts->all(), $drafts, array_unique($ofDocument), $about);
+            ? $this->linkCertain($version, $facts->all(), $drafts, $ofDocument, $about)
+            : $this->write($version, $run, $facts->all(), $drafts, $ofDocument, $about);
+    }
+
+    /**
+     * A role is nobody by itself: what is said of it is about whoever the
+     * document is about. In one that is about nobody it names, the role is
+     * all there is to ask about.
+     *
+     * @param  array<string, MentionDraft|null>  $drafts
+     * @param  array<int, string>  $ofDocument
+     * @param  array<int, list<string>>  $about  by fact id
+     * @return array{0: array<int, string>, 1: array<int, list<string>>}
+     */
+    private function withoutRoles(array $drafts, array $ofDocument, array $about): array
+    {
+        $isRole = fn (string $id): bool => ($drafts[$id] ?? null)?->role === true;
+        $named = array_values(array_filter($ofDocument, fn (string $id): bool => ! $isRole($id)));
+
+        if ($named === []) {
+            return [$ofDocument, $about];
+        }
+
+        return [$named, array_map(function (array $ids) use ($isRole, $named): array {
+            $others = array_values(array_filter($ids, fn (string $id): bool => ! $isRole($id)));
+
+            return $others === [] && $ids !== [] ? $named : $others;
+        }, $about)];
     }
 
     /**

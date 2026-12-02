@@ -30,7 +30,8 @@ class EntityLinker implements Agent, HasStructuredOutput
         - <entities>: those the document may be about, each with an id such as "K1", other names,
           how it was found (matched: identifier, name, thread, knowledge, abbreviation, similar)
           and a few things known of it. They may well have nothing to do with this document.
-        - <answered>: what people decided before about names that are in it.
+        - <answered>: what people decided before about names that are in it. Who had a role in
+          another document says nothing about this one.
         - <mails>: what whoever shared it wrote along. It often says what the document is to us
           ("de DPA van onze klant"). It is the best evidence of a tie.
         - <document>: its title, summary and sections.
@@ -41,9 +42,15 @@ class EntityLinker implements Agent, HasStructuredOutput
         us. Then return:
         - mentions: the names the document as a whole or a fact is about, each once. Not a person,
           not a tool, not a company that is only named in passing (a subprocessor, a software
-          brand), not our own organisation. An empty list when it is all about ourselves. For each:
+          brand), not our own organisation. An empty list when it is all about ourselves. A role
+          (Controller, Processor, client, contractor, "opdrachtgever", the parties) or a blank still
+          to be filled in ("[name of customer]") is not a name. Where the document says who has the
+          role, mention that name: what is said of the role is about it. Where it does not, what is
+          said of the role is about whoever the document as a whole is about. Only when it is about
+          someone it names nowhere, mention the role itself. For each:
           - id: "M1", "M2" …, or the id it has in <found>.
           - text: as it is written in the document.
+          - role: true when the text is a role or a blank instead of a name; else false.
           - sentence: a short sentence that shows who or what it is.
           - type: the id of the kind it is, or an empty string for an organisation of no such kind.
           - is: "existing" when it is one of <entities>; "new" when it is of a kind, none of
@@ -56,7 +63,7 @@ class EntityLinker implements Agent, HasStructuredOutput
           - certain: true only when nothing else fits and what the document says fits it.
           - alternatives: ids of others it could be.
           - new_name: for "new", its full name as it should be kept; else an empty string.
-          - aliases: for "new", other names and abbreviations the document gives it.
+          - aliases: for "new", other names and abbreviations the document gives it; never a role.
           - reason: one short sentence, in the language the request names, for the person who
             checks it: what shows what it is to us. Never mention ids.
         - document_about: ids of the mentions the document as a whole is about: the other party of
@@ -71,7 +78,7 @@ class EntityLinker implements Agent, HasStructuredOutput
     public function schema(JsonSchema $schema): array
     {
         return [
-            'mentions' => $schema->array()->items(MentionSchema::item($schema))->required(),
+            'mentions' => $schema->array()->items(MentionSchema::item($schema, roles: true))->required(),
             'document_about' => $schema->array()->items($schema->string())->required(),
             'facts' => $schema->array()->items(
                 $schema->object([

@@ -74,7 +74,10 @@ facts never wait for a mention.
    `EmailClassifier(entities: true)`, a document and its facts in `EntityLinker` (step `entity_link`, with what was
    written along as the best evidence of a tie). Switched off, prompt and schema are as they always were.
 3. **`MentionReading`** holds the answer to what is known: only ids it was offered, no new one of a closed kind or by a
-   known name, and certain only where something says who it is. An abbreviation is always a guess.
+   known name, and certain only where something says who it is. An abbreviation is always a guess. A role or a blank in
+   a document (Controller, opdrachtgever, "[name of customer]") is no name: the model marks it (`role`), it is called after
+   who has it when the document says so, and else what is said of it is about whoever the document is about
+   (`DocumentEntities::withoutRoles`). Only in a document that names nobody is it asked, and the answer is not remembered.
 4. **The check page** asks each name once for the whole contribution (`ContributionQuestions`, `QuestionCard`): certain,
    a guess, new, another organisation (what is it to us?), or without a suggestion, and then someone has to choose. An
    organisation that does not belong has what is about it left out. `knowledge.contributions.answer`.

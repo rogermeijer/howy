@@ -48,7 +48,16 @@ class MentionReading
         $reason = Str::limit(trim(EntityPrompt::mask((string) ($mention['reason'] ?? ''))), 500) ?: null;
         $context = Str::limit(trim(EntityPrompt::mask((string) ($mention['sentence'] ?? ''))), 400) ?: null;
         $candidate = $prompt->candidates[(string) ($mention['entity'] ?? '')] ?? null;
-        $before = $prompt->answered[EntityNames::normalize($text)] ?? null;
+        $is = (string) ($mention['is'] ?? '');
+        $role = ($mention['role'] ?? false) === true;
+
+        // It is known whose role it is: then that is what it is called.
+        if ($role && ($name = $this->nameOf($is, $mention, $candidate)) !== null) {
+            [$text, $role] = [$name, false];
+        }
+
+        // Who was the client in one contract says nothing about the next.
+        $before = $role ? null : $prompt->answered[EntityNames::normalize($text)] ?? null;
         $others = $this->alternatives($mention, $prompt);
 
         $make = fn (?MentionAnswer $suggestion, bool $certain = false, ?Entity $entity = null, ?string $name = null, array $aliases = []): MentionDraft => new MentionDraft(
@@ -62,9 +71,8 @@ class MentionReading
             newAliases: array_values(array_map(strval(...), $aliases)),
             reason: $reason,
             context: $context,
+            role: $role,
         );
-
-        $is = (string) ($mention['is'] ?? '');
 
         // Asked before and answered that it is nothing to keep track of: not
         // asked again for the same name alone.
@@ -94,6 +102,20 @@ class MentionReading
 
         // One it was offered but is not sure of, or nothing fits.
         return $candidate !== null ? $make(MentionAnswer::Existing, false, $candidate->entity) : $make(null);
+    }
+
+    /**
+     * @param  array<mixed>  $mention
+     */
+    private function nameOf(string $is, array $mention, ?EntityCandidate $candidate): ?string
+    {
+        $name = match ($is) {
+            'existing' => $candidate?->entity->name,
+            'new' => Str::limit(Str::squish(EntityPrompt::mask((string) ($mention['new_name'] ?? ''))), 150, ''),
+            default => null,
+        };
+
+        return $name === null || $name === '' ? null : $name;
     }
 
     /**
