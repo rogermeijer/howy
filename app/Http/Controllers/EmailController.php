@@ -6,6 +6,7 @@ use App\Enums\AttachmentDecision;
 use App\Enums\DocumentFormat;
 use App\Facades\Tenancy;
 use App\Models\Email;
+use App\Services\Mail\EmailContentExtractor;
 use App\Services\Mail\Interpretation\InterpretationPresenter;
 use App\Services\Mail\MailAttachments;
 use App\Services\Mail\MailNovelty;
@@ -24,7 +25,7 @@ class EmailController extends Controller
      *
      * Typed binding, so another account's email 404s through the tenant scope.
      */
-    public function show(Request $request, Email $email, InterpretationPresenter $presenter, MailNovelty $novelty, MailAttachments $attachments, ThreadRuns $runs, SentMails $sentMails): Response
+    public function show(Request $request, Email $email, InterpretationPresenter $presenter, MailNovelty $novelty, MailAttachments $attachments, ThreadRuns $runs, SentMails $sentMails, EmailContentExtractor $extractor): Response
     {
         $thread = Email::query()
             ->with(['readRun', 'mailbox', 'sentMail', 'outboundMail', 'attachmentDecisions.documentVersion.document', 'attachmentDecisions.documentVersion.currentRun.steps'])
@@ -37,6 +38,8 @@ class EmailController extends Controller
         $oldest = $thread->first();
         $runsByEmail = $runs->runs($thread);
         $feedbackByEmail = $runs->feedback($thread);
+        // Howy's own are shown in their words.
+        $layouts = $thread->mapWithKeys(fn (Email $item): array => [$item->id => $item->sent_mail_id === null ? $extractor->layout($item->body_html) : null])->all();
 
         $participants = $thread
             ->map(fn (Email $item): ?string => $item->senderName())
@@ -58,7 +61,9 @@ class EmailController extends Controller
                 'to' => $item->to ?? [],
                 'cc' => $item->cc ?? [],
                 'receivedAt' => $item->received_at?->toIso8601String(),
-                'contentHtml' => $this->html($item),
+                'contentHtml' => $this->embed($item, $item->content_html),
+                // As its sender laid it out, for a frame of its own.
+                'contentLayout' => $this->embed($item, $layouts[$item->id]),
                 // Mail without HTML, or stored before extraction existed.
                 ...$this->text($item, $sentMails),
                 // Sent by Howy, from the mailbox.
@@ -75,7 +80,7 @@ class EmailController extends Controller
                     'sentAt' => $item->outboundMail->sent_at?->toIso8601String(),
                 ] : null,
                 'excerpt' => Str::limit(Str::squish($item->content_text ?? $item->snippet ?? ''), 160),
-                'attachments' => $this->attachments($item, $attachments),
+                'attachments' => $this->attachments($item, $attachments, $layouts[$item->id]),
                 'quotes' => array_map(
                     fn (array $quote): array => [
                         'name' => $quote['name'] ?? $quote['email'],
@@ -93,17 +98,13 @@ class EmailController extends Controller
     /**
      * The mail as it was written, with the images it carries itself in place.
      */
-    private function html(Email $email): ?string
+    private function embed(Email $email, ?string $html): ?string
     {
-        if ($email->content_html === null) {
-            return null;
-        }
-
-        return (string) preg_replace_callback('/<img\b[^>]*\bsrc="cid:([^"]*)"[^>]*>/i', function (array $image) use ($email): string {
+        return $html === null ? null : (string) preg_replace_callback('/<img\b[^>]*\bsrc="cid:([^"]*)"[^>]*>/i', function (array $image) use ($email): string {
             $index = $this->embedded($email)[$this->contentId($image[1])] ?? null;
 
             return $index === null ? '' : str_replace('cid:'.$image[1], e(route('emails.attachments.show', [$email, $index])), $image[0]);
-        }, $email->content_html);
+        }, $html);
     }
 
     /**
@@ -162,10 +163,10 @@ class EmailController extends Controller
      *
      * @return list<array<string, mixed>>
      */
-    private function attachments(Email $email, MailAttachments $attachments): array
+    private function attachments(Email $email, MailAttachments $attachments, ?string $layout): array
     {
         $decisions = $attachments->decisions($email);
-        preg_match_all('/\bsrc="cid:([^"]*)"/i', (string) $email->content_html, $sources);
+        preg_match_all('/\bsrc="cid:([^"]*)"/i', $layout ?? (string) $email->content_html, $sources);
         $shown = array_intersect_key($this->embedded($email), array_flip(array_map($this->contentId(...), $sources[1])));
 
         // What stands in the mail itself is not listed under it as well.

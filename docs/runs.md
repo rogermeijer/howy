@@ -125,3 +125,8 @@ would. Oldest first, or newest first as whoever looks prefers (kept in their bro
 `SentMails` as it goes out, made from the mail log in the words of its text part, without the links that are for the
 recipient alone. Fetched from Gmail later, an import finds it by its Gmail id and it stays one email. It is never
 read (`EmailSkipReason::OwnMail`) and is no source. Howy's own mails (welcome and the like) stay out of the inbox.
+
+**A mail with a layout of its own** (a table or a background colour) is shown as its sender laid it out, made on the spot
+from the stored HTML (`EmailContentExtractor::layout()`) and shown in a sandboxed frame without scripts (`MailFrame`).
+Its styles load nothing, and images only come from the mail itself; the frame's content policy holds the same line.
+Every other mail reads in our own type.

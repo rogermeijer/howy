@@ -284,6 +284,7 @@ class MailAttachmentTest extends TestCase
     {
         $image = fn (string $name, string $id): array => ['filename' => $name, 'mime_type' => 'image/png', 'size' => 4_000, 'attachment_id' => 'att-'.$id, 'part_id' => $id, 'content_id' => $id, 'is_inline' => false];
         $email = $this->email('m1', [$image('icon.png', 'icon@x'), $this->pdf(), $image('los.png', 'los')], [
+            'body_html' => '<table><tr><td><img src="cid:icon@x"></td></tr></table>',
             'content_html' => '<p>Kijk <img src="cid:icon%40x" alt="Icoon" /> en <img src="cid:weg" alt="Weg" /></p>',
         ]);
 
@@ -291,6 +292,7 @@ class MailAttachmentTest extends TestCase
             ->get(route('emails.show', $email))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('messages.0.contentHtml', '<p>Kijk <img src="'.route('emails.attachments.show', [$email, 0]).'" alt="Icoon" /> en </p>')
+                ->where('messages.0.contentLayout', fn (string $layout): bool => str_contains($layout, 'src="'.route('emails.attachments.show', [$email, 0]).'"'))
                 ->has('messages.0.attachments', 2)
                 ->where('messages.0.attachments.0.index', 1)
                 ->where('messages.0.attachments.0.canView', true)

@@ -150,6 +150,52 @@ class EmailContentExtractorTest extends TestCase
         $this->assertNull($result['content_text']);
     }
 
+    public function test_a_mail_with_a_layout_keeps_it_but_runs_and_loads_nothing(): void
+    {
+        $layout = (string) (new EmailContentExtractor)->layout(
+            '<html><head><style>.k{color:#757575;background:url(https://tracker.example/a.png)}@import "https://tracker.example/b.css";</style></head>'
+            .'<body style="background-color:#fafafa"><table bgcolor="#eeeeee" width="560"><tr><td class="k" style="padding:24px;background-image:url(\'https://tracker.example/c.png\')" onclick="steal()">Hallo</td></tr></table>'
+            .'<script>steal()</script><iframe src="https://tracker.example"></iframe><form action="https://tracker.example"><input name="x"></form>'
+            .'<img src="https://tracker.example/p.gif"><img src="cid:icon.png" width="72"><a href="javascript:steal()">klik</a></body></html>',
+        );
+
+        foreach (['<style>.k{color:#757575', 'bgcolor="#eeeeee"', 'padding:24px', 'background-color:#fafafa', 'width="560"', 'src="cid:icon.png"', 'Hallo'] as $kept) {
+            $this->assertStringContainsString($kept, $layout);
+        }
+
+        foreach (['tracker.example', 'steal', '<script', '<iframe', '<form', '<input', 'javascript:', 'onclick', '@import'] as $gone) {
+            $this->assertStringNotContainsString($gone, $layout);
+        }
+    }
+
+    public function test_styles_cannot_break_out_of_their_element(): void
+    {
+        $layout = (string) (new EmailContentExtractor)->layout('<style>a{content:"<img src=x onerror=steal()>"}</style><table><tr><td>x</td></tr></table>');
+
+        $this->assertStringNotContainsString('<img', $layout);
+        $this->assertSame(1, substr_count($layout, '</style>'));
+    }
+
+    public function test_a_plain_mail_has_no_layout_and_quotes_stay_out_of_one(): void
+    {
+        $extractor = new EmailContentExtractor;
+
+        $this->assertNull($extractor->layout('<div style="font-family:Arial">Gewoon een antwoord.</div>'));
+        $this->assertNull($extractor->layout(null));
+        // Only the quoted mail had one.
+        $this->assertNull($extractor->layout('<div>Prima.</div><blockquote type="cite"><table><tr><td>Nieuwsbrief</td></tr></table></blockquote>'));
+        $this->assertStringNotContainsString('Eerder', (string) $extractor->layout('<table><tr><td>Nu</td></tr></table><blockquote type="cite">Eerder</blockquote>'));
+    }
+
+    public function test_addresses_in_the_text_become_links(): void
+    {
+        $content = (string) (new EmailContentExtractor)->extract('<p>Zie https://haarlem.nl/a?b=1&amp;c=2. En <a href="https://x.nl">https://x.nl</a></p>', null)['content_html'];
+
+        $this->assertStringContainsString('<a href="https://haarlem.nl/a?b&#61;1&amp;c&#61;2"', $content);
+        $this->assertSame(2, substr_count($content, '<a '));
+        $this->assertStringContainsString('</a>. En', $content);
+    }
+
     public function test_mail_without_a_quote_keeps_all_its_content(): void
     {
         $result = (new EmailContentExtractor)->extract('<p>Eerste bericht.</p><ul><li>een</li><li>twee</li><li>drie</li></ul>', null);

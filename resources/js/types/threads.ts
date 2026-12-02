@@ -21,6 +21,8 @@ export type ThreadMessage = {
     cc: ThreadAddress[];
     receivedAt: string | null;
     contentHtml: string | null;
+    /** As its sender laid it out, when it has a layout: for a frame of its own. */
+    contentLayout: string | null;
     contentText: string | null;
     /** Of Howy's own: what stands under every answer. */
     contentTail: string | null;

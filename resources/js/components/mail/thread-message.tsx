@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { BRAND_NAME } from '@/components/brand/brand';
 import { WithHowy } from '@/components/brand/howy-name';
 import { AttachmentChip } from '@/components/mail/attachment-chip';
+import { MailFrame } from '@/components/mail/mail-frame';
 import { MailAvatar } from '@/components/mail/message-parts';
 import type { TimelinePlace } from '@/components/mail/timeline';
 import { TimelineItem } from '@/components/mail/timeline';
@@ -183,7 +184,12 @@ export function ThreadMessage({
                             </span>
                         </p>
                     )}
-                    {message.contentHtml ? (
+                    {message.contentLayout ? (
+                        <MailFrame
+                            html={message.contentLayout}
+                            title={t('Email from :sender', { sender })}
+                        />
+                    ) : message.contentHtml ? (
                         <div
                             className="cc-email-body"
                             // Sanitised on the server: no scripts, styles, handlers or images.
@@ -193,8 +199,11 @@ export function ThreadMessage({
                         />
                     ) : (
                         <div className="cc-email-body whitespace-pre-line">
-                            {message.contentText ??
-                                t('This email has no plain-text body.')}
+                            {message.contentText ? (
+                                <Linked text={message.contentText} />
+                            ) : (
+                                t('This email has no plain-text body.')
+                            )}
                         </div>
                     )}
                     {message.contentTail && tailOpen && (
@@ -344,4 +353,24 @@ function MoreDots({
             <span className="size-1 rounded-full bg-current" />
         </button>
     );
+}
+
+/** Text with the addresses in it as links, as mail clients make them. */
+function Linked({ text }: { text: string }) {
+    return text
+        .split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'])/i)
+        .map((part, index) =>
+            index % 2 === 0 ? (
+                part
+            ) : (
+                <a
+                    key={index}
+                    href={part}
+                    target="_blank"
+                    rel="noopener noreferrer nofollow"
+                >
+                    {part}
+                </a>
+            ),
+        );
 }
