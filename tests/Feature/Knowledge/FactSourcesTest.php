@@ -15,10 +15,11 @@ use App\Models\Email;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeFactSource;
 use App\Models\Mailbox;
+use App\Models\Statement;
 use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\SectionEnricher;
 use App\Services\Knowledge\Facts\FactSources;
-use App\Services\Mail\Interpretation\MailFactWriter;
+use App\Services\Knowledge\Facts\FactWriter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Process;
@@ -120,7 +121,7 @@ class FactSourcesTest extends TestCase
         // Proposed in a mail nobody approved yet: the document keeps its own fact.
         Tenancy::for($this->account, function () {
             $email = Email::factory()->create(['subject' => 'Verlof']);
-            app(MailFactWriter::class)->write($email, [['statement' => self::LEAVE, 'subject' => 'verlof', 'valid_from' => null, 'flag' => null]], FactStatus::Proposed);
+            app(FactWriter::class)->write($email, [new Statement(['statement' => self::LEAVE, 'subject' => 'verlof'])], FactStatus::Proposed);
         });
         $this->enricherSays(self::LEAVE);
 
@@ -180,7 +181,7 @@ class FactSourcesTest extends TestCase
 
             KnowledgeFact::factory()->create(['section_id' => $kept->id, 'statement' => 'Iedereen heeft 25 vakantiedagen.']);
             KnowledgeFact::factory()->create(['section_id' => $changed->id, 'statement' => 'Ziekmelden voor 9 uur.', 'subject' => 'ziekmelding']);
-            $same = KnowledgeFact::factory()->create(['section_id' => $changed->id, 'statement' => 'Bel je leidinggevende.', 'content_hash' => MailFactWriter::hash('Bel je leidinggevende.')]);
+            $same = KnowledgeFact::factory()->create(['section_id' => $changed->id, 'statement' => 'Bel je leidinggevende.', 'content_hash' => FactWriter::hash('Bel je leidinggevende.')]);
             $gone = KnowledgeFact::factory()->create(['section_id' => $removed->id, 'statement' => 'Reiskosten worden vergoed.']);
             $stays = KnowledgeFact::factory()->create(['section_id' => $removed->id, 'statement' => 'Declareren kan tot 30 dagen achteraf.']);
 
@@ -193,7 +194,7 @@ class FactSourcesTest extends TestCase
             $now = $section('Ziekte', 2, $v2, ['previous_section_id' => $changed->id, 'change_type' => SectionChange::Changed]);
             $replacement = KnowledgeFact::factory()->create(['section_id' => $now->id, 'statement' => 'Ziekmelden voor 8 uur.', 'subject' => 'ziekmelding', 'status' => FactStatus::Proposed]);
             // Said again word for word.
-            KnowledgeFact::factory()->create(['section_id' => $now->id, 'statement' => 'Bel je leidinggevende.', 'content_hash' => MailFactWriter::hash('Bel je leidinggevende.'), 'status' => FactStatus::Proposed]);
+            KnowledgeFact::factory()->create(['section_id' => $now->id, 'statement' => 'Bel je leidinggevende.', 'content_hash' => FactWriter::hash('Bel je leidinggevende.'), 'status' => FactStatus::Proposed]);
 
             return [$document, $replacement, $gone, $stays, $same, $now];
         });
@@ -244,7 +245,7 @@ class FactSourcesTest extends TestCase
             return KnowledgeFact::factory()->create([
                 'section_id' => $section->id,
                 'statement' => $statement,
-                'content_hash' => MailFactWriter::hash($statement),
+                'content_hash' => FactWriter::hash($statement),
                 'embedding' => $this->fakeVector('verlof: '.$statement, (int) config('knowledge.embeddings.dimensions')),
                 'embedding_model' => config('knowledge.embeddings.model'),
             ]);

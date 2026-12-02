@@ -1,0 +1,132 @@
+# Runs
+
+An email is a message and a document is a document. Everything Howy **does** with them is a `Run`
+(`App\Models\Run`): what set it off, what it works on, where it stands, what came of it, which steps it took, whom
+it waits for and what it cost. A chat or an MCP call will be one more trigger of the same runs.
+
+## The tree
+
+```
+Mail ── Run read ─┬─ Run answer ── Answer ── OutboundMail
+                  ├─ Run learn  ── Statements      (waits for an administrator)
+                  └─ Run learn  ── document version (waits for an administrator)
+Upload ───────────── Run learn  ── document version (the same run, without a parent)
+```
+
+A run works on **one** thing: a mail with five files is one `read` and five `learn` runs. What a mail and its
+documents have to do with each other is in `email_attachments` (one row per attachment: what was decided, and the
+version it is) and `document_sources` (one document, several mails).
+
+| Kind     | Does                                                                            | Result                                              |
+| -------- | ------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `read`   | reads a mail and decides what has to happen                                     | `EmailReading`: how it was read, with what, and why |
+| `answer` | answers a question from the knowledge base                                      | `Answer`                                            |
+| `learn`  | adds statements (has an `email_id`) or a document (has a `document_version_id`) | `Statement` rows, or the version's content          |
+
+`AnswerQuestion` and `LearnStatements` (`app/Services/Knowledge/Actions`) know nothing of mail: the jobs
+`AnswerFromMail` and `LearnFromMail` bring the question or statements and get the result to whoever is due it.
+
+## Where a run stands
+
+`queued → running → action_required | done | failed`, or `cancelled`. `App\Services\Runs\RunLedger` is the **only**
+place that changes it. A run's own work comes first (`worked_at`); after that it stands where what it set off
+stands: busy, then waiting for a person, then failed, then done. `RunLedger::settle()` works that out for a whole
+tree, with its top run locked, so two runs finishing at once never miss each other. Runs replaced
+(`superseded_at`) or called off do not count.
+
+**Waiting for someone** is a step (`run_steps`, `RunRecorder::wait()`), not a run: `confirm_publish`,
+`confirm_statements` or `confirm_sender_request`, with status `waiting`, who is asked (`asked`, `asked_email`),
+through what (`channel`) and how it was settled (`resolution`, `resolved_by_user_id`, `resolved_at`). Only the
+administrators are asked, in the app; asking one person by mail is the same step with other values. The approvals
+(`ApprovalQueue`) are the runs with a waiting step, grouped by the mail or upload they belong to, which is also what
+the top bar counts.
+
+`LearnRunFinisher` is the one way out for a document: published → done, new → waits for approval. A failure after
+its content is usable (the embed step's `meta.settled`) is a note on the run, not a failed run. `DocumentVersion`
+itself only knows whether it is published (`approved_at`) or turned down (`rejected_at`); `displayStatus()` puts
+that and its run together for the pages.
+
+## Before a mail is read
+
+A mail Howy does not read gets no run, only `emails.skip_reason` (`EmailSkipReason`). In order, and without a
+model call:
+
+1. on arrival (`EmailEligibility` in `StoreGmailMessage`): sent by the mailbox, automated, a sender outside the
+   mailbox's rules, or copied by a sender Howy only answers. Imports are never read and have no reason;
+2. at the start of `InterpretEmail`: read through another mailbox, nothing new in it, no AI provider.
+
+So a live mail has a reason, a run, or is waiting to be read.
+
+## Reading a mail
+
+`InterpretEmail` → `EmailInterpreter`: attachments are screened and fetched, history that was not read before is
+taken as a source, the thread is gathered (`ThreadContext`) and the mail is classified. One transaction writes the
+`EmailReading`, the decisions on attachments and the runs that follow. The answer and learn jobs retry on their
+own, so a mail is never classified twice because sending failed: an answer that was worded is kept on the run and
+sent as it is.
+
+`EmailReading::$decisions` says per thing Howy could have done whether it did and why (`DecisionReason`). A mail can
+be both answered and learned from.
+
+**The thread** comes along as context, never as a source: the message replied to in full (`<earlier>`), the rest
+newest first as far as `knowledge.mail.thread_max_chars` goes (`<thread>`), older mails by how they were read, each
+with what Howy did with it. A correction of a statement nobody decided on yet takes its place (`replaced_by_id`);
+of one that was approved it is a conflict. What was turned down in the thread is not proposed again. Mail the rules
+told Howy to leave alone, and mail it never read, stays out. Answers come from the knowledge base alone.
+
+Mails of a thread are read in order: a mail waits (released, not failed) for earlier ones that are being read,
+answered or learned from, up to `thread_wait_minutes`; not for documents or for people.
+
+**Read once.** Fingerprints are written when learning succeeded (`LearnFromMail`), or after reading when there is
+nothing to learn. Had learning failed, a forward must still be news.
+
+## Running again
+
+`RunAgain`, from the activity page, a mail's or a document's runs, for administrators. Always a new run; the old one
+stays as history with its steps. What it changes:
+
+- A read run: the mail is read again whole. Its documents move along to the new run. What was learned stays, and can
+  still be decided on, until the new reading learned something (or turned out to have nothing to learn).
+- Decisions stay decided: a statement that says the same (`content_hash`) keeps its approval or rejection and the
+  sender's request about it.
+- A document: steps and batches of the old run stop (`WithinRun`, `PollKnowledgeBatches`).
+- A reply is sent once per mail (`ThreadReplier`, with the mail locked): one that went out, or waits for its
+  mailbox, is never written again. One that was held back or failed may go.
+
+## Working on a run
+
+A job that does a run's work implements `WorksOnRun` and has the `WithinRun` middleware: it skips a run that was
+replaced, and makes the run current (`CurrentRun`), so `AiGateway` records every call with its `run_id`, a search's
+embedding included. `CurrentRun::during()` hands the outer run back, as `Tenancy::for()` does.
+
+Jobs carry the run **id**. In `KnowledgeJob` and `InterpretEmail` what was added later is a plain property, not a
+promoted one: a job queued before it existed must still unserialise.
+
+`php artisan runs:resume` queues what waits to be worked on again, after the queue was emptied.
+
+## Pages
+
+_Activity_ (`/activity`, administrators) lists every run by what set it off; a run's page shows the whole tree, the
+steps, what it cost and the runs before it. `RunDetails` adds what is behind each run: the mail as it came in, how it
+was read and the model's own reasoning (`email_readings.reasoning`, `answers.reasoning`), the sources cited and the
+ones found but left out (`answers.considered`), statements with their verdict, contradictions of a document, the
+reply, and, for super-admins only, the model calls per step and what they cost. Nobody else sees anything of the AI
+behind a run: errors that tell of it read "Processing failed." (`RunError`). Runs moved over from before runs
+existed have their result, not their steps or reasoning. The prompts themselves stay in the super-admins' log. A
+thread and a document's _Processing_ tab show their own runs to everyone who sees them. Open pages follow the `runs`
+topic.
+
+**A thread is a timeline** (`emails/show`, `resources/js/lib/thread-timeline.ts`): the emails in full size, and in
+between, as small lines, what Howy did with each (`ThreadRuns::runs()`), what it left alone, and the feedback on an
+answer at the time it was given (`ThreadRuns::feedback()`). Feedback will be a run of its own, and stands where a run
+would. Oldest first, or newest first as whoever looks prefers (kept in their browser).
+
+**A reply of Howy's is an email of the thread** (`emails.sent_mail_id`, `EmailSource::Sent`). `HowyMailer` hands it to
+`SentMails` as it goes out, made from the mail log in the words of its text part, without the links that are for the
+recipient alone. Fetched from Gmail later, an import finds it by its Gmail id and it stays one email. It is never
+read (`EmailSkipReason::OwnMail`) and is no source. Howy's own mails (welcome and the like) stay out of the inbox.
+
+**A mail with a layout of its own** (a table or a background colour) is shown as its sender laid it out, made on the spot
+from the stored HTML (`EmailContentExtractor::layout()`) and shown in a sandboxed frame without scripts (`MailFrame`).
+Its styles load nothing, and images only come from the mail itself; the frame's content policy holds the same line.
+Every other mail reads in our own type.

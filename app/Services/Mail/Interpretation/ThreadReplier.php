@@ -5,18 +5,19 @@ namespace App\Services\Mail\Interpretation;
 use App\Enums\OutboundMailKind;
 use App\Enums\OutboundMailStatus;
 use App\Enums\OutboundSkipReason;
-use App\Enums\ReplyStatus;
 use App\Mail\Content\RenderedMail;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
+use App\Models\OutboundMail;
+use App\Models\Run;
 use App\Services\Gmail\GmailMessageParser;
 use App\Services\Mail\HowyMailer;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Replies to a mail in its own thread, from the mailbox it came in on, to the
  * sender and only to whom the mailbox's rules allow, through HowyMailer like
- * every mail Howy sends. A blocked, waiting or failed reply is kept on the
- * interpretation, so the answer is never lost.
+ * every mail Howy sends. A blocked, waiting or failed reply is kept in the
+ * mail log, so the answer is never lost.
  */
 class ThreadReplier
 {
@@ -29,11 +30,11 @@ class ThreadReplier
      * Answer the sender (Reply-To when set, else From), with everyone else
      * the mail was addressed or copied to in CC, so they see Howy has it.
      */
-    public function reply(EmailInterpretation $interpretation, Email $email, ComposedReply $body, OutboundMailKind $kind = OutboundMailKind::Answer): void
+    public function reply(Run $run, Email $email, ComposedReply $body, OutboundMailKind $kind): OutboundMail
     {
         $recipient = $this->recipient($email);
 
-        $this->deliver($interpretation, $email, $kind, $recipient, $body, $this->copiedOn($email, $recipient));
+        return $this->deliver($run, $email, $kind, $recipient, $body, $this->copiedOn($email, $recipient));
     }
 
     /**
@@ -58,51 +59,52 @@ class ThreadReplier
 
     /**
      * Send to the recipient when the rules allow it, copying in those of $cc
-     * they allow too. Not allowed, the reply is kept, blocked, and nobody is
-     * copied; a retried job never sends it twice, and a reply that waits for
-     * its mailbox goes as it was written.
+     * they allow too. Not allowed, the reply is logged as held back, and
+     * nobody is copied. Whatever run asks, one mail is answered once: a reply
+     * that went out is not sent again, and one that waits for its mailbox
+     * goes as it was written.
      *
      * @param  list<string>  $cc
      */
-    private function deliver(EmailInterpretation $interpretation, Email $email, OutboundMailKind $kind, ?string $recipient, ComposedReply $body, array $cc = []): void
+    private function deliver(Run $run, Email $email, OutboundMailKind $kind, ?string $recipient, ComposedReply $body, array $cc): OutboundMail
     {
-        if ($interpretation->reply_provider_message_id !== null || $interpretation->reply_status === ReplyStatus::Waiting) {
-            return;
-        }
+        $outbound = DB::transaction(function () use ($run, $email, $kind, $recipient, $body, $cc): OutboundMail {
+            // One run at a time looks at what was sent for this mail.
+            Email::query()->whereKey($email->id)->lockForUpdate()->first(['id']);
 
-        $interpretation->reply_text = $body->text;
+            return $this->alreadySent($email, $kind) ?? $this->log($run, $email, $kind, $recipient, $body, $cc);
+        });
+
+        return $outbound->status === OutboundMailStatus::Pending ? $this->mailer->deliver($outbound) : $outbound;
+    }
+
+    /**
+     * An answer and "no answer found" are one reply; a conflict is another.
+     */
+    private function alreadySent(Email $email, OutboundMailKind $kind): ?OutboundMail
+    {
+        return OutboundMail::query()
+            ->where('email_id', $email->id)
+            ->whereIn('kind', $kind === OutboundMailKind::Conflict ? [$kind] : [OutboundMailKind::Answer, OutboundMailKind::NotFound])
+            ->whereIn('status', [OutboundMailStatus::Sent, OutboundMailStatus::Pending])
+            ->latest('id')
+            ->first();
+    }
+
+    /**
+     * @param  list<string>  $cc
+     */
+    private function log(Run $run, Email $email, OutboundMailKind $kind, ?string $recipient, ComposedReply $body, array $cc): OutboundMail
+    {
         $mailbox = $email->mailbox;
-
-        if ($mailbox === null) {
-            $interpretation->reply_recipients = $recipient !== null ? [$recipient] : [];
-            $this->finish($interpretation, ReplyStatus::Failed, __('The mailbox is no longer connected.'));
-
-            return;
-        }
-
-        $allowed = $recipient !== null && $mailbox->maySendTo($recipient);
+        $allowed = $mailbox !== null && $recipient !== null && $mailbox->maySendTo($recipient);
         $copied = $allowed ? array_values(array_filter($cc, fn (string $address): bool => $mailbox->maySendTo($address))) : [];
-        $interpretation->reply_recipients = array_values(array_filter([$recipient, ...$copied]));
 
-        if ($recipient === null) {
-            $this->finish($interpretation, ReplyStatus::Blocked);
-
-            return;
-        }
-
-        $outbound = $this->mailer->reply($email, $kind, $recipient, $copied, new RenderedMail('', $body->html, $body->text));
-
-        match ($outbound->status) {
-            OutboundMailStatus::Sent => $this->finish($interpretation->fill([
-                'reply_provider_message_id' => $outbound->provider_message_id,
-                'replied_at' => $outbound->sent_at,
-            ]), ReplyStatus::Sent),
-            OutboundMailStatus::Pending => $this->finish($interpretation, ReplyStatus::Waiting),
-            OutboundMailStatus::Skipped => $outbound->skip_reason === OutboundSkipReason::NoMailbox
-                ? $this->finish($interpretation, ReplyStatus::Failed, __('The mailbox is no longer connected.'))
-                : $this->finish($interpretation, ReplyStatus::Blocked),
-            OutboundMailStatus::Failed => $this->finish($interpretation, ReplyStatus::Failed, $outbound->error),
-        };
+        return $this->mailer->logReply($email, $kind, (string) $recipient, $copied, new RenderedMail('', $body->html, $body->text), $run, match (true) {
+            $mailbox === null => OutboundSkipReason::NoMailbox,
+            $recipient === null => OutboundSkipReason::NoRecipient,
+            default => null,
+        });
     }
 
     /**
@@ -114,16 +116,5 @@ class ThreadReplier
         $address = $replyTo !== null ? ($this->parser->addresses($replyTo)[0]['email'] ?? null) : null;
 
         return $address ?? $email->from_email;
-    }
-
-    private function finish(EmailInterpretation $interpretation, ReplyStatus $status, ?string $error = null): void
-    {
-        $interpretation->reply_status = $status;
-
-        if ($error !== null) {
-            $interpretation->error = $error;
-        }
-
-        $interpretation->save();
     }
 }

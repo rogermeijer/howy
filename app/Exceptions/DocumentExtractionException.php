@@ -32,6 +32,6 @@ class DocumentExtractionException extends RuntimeException
 
     public static function unreadableImage(): self
     {
-        return new self(__('This image could not be read. Images are read by the AI provider, so one has to be configured.'));
+        return new self(__('This image could not be read: reading images is not set up yet.'));
     }
 }

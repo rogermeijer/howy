@@ -4,8 +4,8 @@ namespace Tests\Feature\Knowledge;
 
 use App\Facades\Tenancy;
 use App\Models\Account;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentSection;
+use App\Models\RunStep;
 use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\ScanReader;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -64,7 +64,7 @@ class ScannedPagesTest extends TestCase
         Tenancy::for($account, function () {
             $section = DocumentSection::query()->where('heading', '2 Gereedschap')->sole();
             $this->assertSame(2, $section->page_from);
-            $this->assertSame([2], DocumentProcessingStep::query()->where('step', 'extract')->sole()->meta['scanned_pages'] ?? null);
+            $this->assertSame([2], RunStep::query()->where('step', 'extract')->sole()->meta['scanned_pages'] ?? null);
         });
     }
 }

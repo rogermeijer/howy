@@ -3,40 +3,49 @@
 namespace App\Services\Mail\Interpretation;
 
 use App\Enums\FactStatus;
-use App\Models\Email;
-use App\Models\EmailInterpretation;
+use App\Enums\StatementReviewStatus;
+use App\Enums\StatementVerdict;
 use App\Models\KnowledgeFact;
+use App\Models\Statement;
 use App\Models\User;
+use App\Services\Knowledge\Actions\LearnStatements;
+use App\Services\Knowledge\Facts\FactWriter;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
- * A person decides on what a mail would add to or change in the knowledge
+ * A person decides on what a run would add to or change in the knowledge
  * base. Approving a new statement makes its proposed fact count; approving a
  * conflicting one replaces the fact it contradicts. Rejecting keeps it out.
- *
- * @phpstan-import-type Statement from EmailInterpretation
+ * The run waits until every one of its statements is decided on.
  */
 class StatementReview
 {
-    public function __construct(private readonly MailFactWriter $facts) {}
+    public function __construct(
+        private readonly FactWriter $facts,
+        private readonly LearnStatements $learning,
+    ) {}
 
-    public function approve(EmailInterpretation $interpretation, int $index, User $reviewer): void
+    public function approve(Statement $statement, User $reviewer): void
     {
-        $this->decide($interpretation, $index, $reviewer, function (array $statement, Email $email): array {
-            $fact = $statement['fact_id'] !== null ? KnowledgeFact::query()->find($statement['fact_id']) : null;
+        $written = [];
+
+        $this->decide($statement, $reviewer, function (Statement $statement) use (&$written): array {
+            $fact = $statement->fact;
 
             if ($fact !== null) {
                 $fact->update(['status' => FactStatus::Supplementary]);
             } else {
                 // A conflict, or a proposed fact that has gone since.
-                $fact = $this->facts->write($email, [$statement], FactStatus::Supplementary)[0];
+                $email = $statement->run->email ?? throw new InvalidArgumentException('What this statement was taken from is gone.');
+                $written = $this->facts->write($email, [$statement], FactStatus::Supplementary, $email->received_at?->toDateString());
+                $fact = $written[0];
             }
 
             // The fact it contradicts no longer holds: this one replaces it.
-            if ($statement['verdict'] === 'conflict' && $statement['existing_fact_id'] !== null) {
+            if ($statement->verdict === StatementVerdict::Conflict && $statement->existing_fact_id !== null) {
                 KnowledgeFact::query()
-                    ->whereKey($statement['existing_fact_id'])
+                    ->whereKey($statement->existing_fact_id)
                     ->where('status', '!=', FactStatus::Expired)
                     ->update([
                         'status' => FactStatus::Expired,
@@ -45,60 +54,61 @@ class StatementReview
                     ]);
             }
 
-            return [...$statement, 'fact_id' => $fact->id, 'review' => 'approved'];
+            return ['fact_id' => $fact->id, 'review' => StatementReviewStatus::Approved];
         });
+
+        if ($written !== [] && $statement->run->email !== null) {
+            $this->facts->embed($statement->run->email, $written);
+        }
     }
 
-    public function reject(EmailInterpretation $interpretation, int $index, User $reviewer): void
+    public function reject(Statement $statement, User $reviewer): void
     {
-        $this->decide($interpretation, $index, $reviewer, $this->rejection(...));
+        $this->decide($statement, $reviewer, $this->rejection(...));
     }
 
     /**
      * The sender takes back a statement still waiting, from the page linked in
      * Saved! (04): rejected, by nobody in the account, and marked so.
      */
-    public function rejectBySender(EmailInterpretation $interpretation, int $index): void
+    public function rejectBySender(Statement $statement): void
     {
-        $this->decide($interpretation, $index, null, fn (array $statement): array => [...$this->rejection($statement), 'by_sender' => true]);
+        $this->decide($statement, null, fn (Statement $statement): array => [...$this->rejection($statement), 'by_sender' => true]);
     }
 
     /**
-     * @param  Statement  $statement
-     * @return Statement
+     * @return array<string, mixed>
      */
-    private function rejection(array $statement): array
+    private function rejection(Statement $statement): array
     {
-        if ($statement['fact_id'] !== null) {
-            KnowledgeFact::query()->whereKey($statement['fact_id'])->where('status', FactStatus::Proposed)->delete();
+        if ($statement->fact_id !== null) {
+            KnowledgeFact::query()->whereKey($statement->fact_id)->where('status', FactStatus::Proposed)->delete();
         }
 
-        return [...$statement, 'fact_id' => null, 'review' => 'rejected'];
+        return ['fact_id' => null, 'review' => StatementReviewStatus::Rejected];
     }
 
     /**
-     * @param  callable(Statement, Email): Statement  $decision
+     * @param  callable(Statement): array<string, mixed>  $decision
      */
-    private function decide(EmailInterpretation $interpretation, int $index, ?User $reviewer, callable $decision): void
+    private function decide(Statement $statement, ?User $reviewer, callable $decision): void
     {
-        $statements = $interpretation->statements ?? [];
-        $statement = $statements[$index] ?? null;
+        DB::transaction(function () use ($statement, $reviewer, $decision): void {
+            $current = Statement::query()->with('run.email')->lockForUpdate()->findOrFail($statement->id);
 
-        if ($statement === null || $statement['review'] !== 'pending') {
-            throw new InvalidArgumentException('This statement is not waiting for review.');
-        }
+            if (! $current->isPending() || $current->run->isAbandoned()) {
+                throw new InvalidArgumentException('This statement is not waiting for review.');
+            }
 
-        DB::transaction(function () use ($interpretation, $statements, $statement, $index, $reviewer, $decision): void {
-            $statements[$index] = [
-                ...$decision($statement, $interpretation->email),
-                'reviewed_by' => $reviewer?->id,
-                'reviewed_at' => now()->toIso8601String(),
-            ];
-
-            $interpretation->update([
-                'statements' => $statements,
-                'needs_review' => $interpretation->waitsForReview($statements),
+            $current->update([
+                ...$decision($current),
+                'reviewed_by_user_id' => $reviewer?->id,
+                'reviewed_at' => now(),
             ]);
+
+            $this->learning->settleConfirmation($current->run, $reviewer);
         });
+
+        $statement->refresh();
     }
 }

@@ -3,14 +3,12 @@
 namespace App\Http\Controllers\Knowledge;
 
 use App\Enums\FactStatus;
-use App\Enums\ProcessingStatus;
 use App\Enums\SectionChange;
 use App\Enums\TopicReview;
 use App\Facades\Tenancy;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Knowledge\DocumentResource;
 use App\Models\Document;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentSection;
 use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
@@ -19,8 +17,11 @@ use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeTopic;
 use App\Models\KnowledgeTopicLink;
+use App\Models\Run;
 use App\Services\Knowledge\Enrichment\SectionEnrichment;
 use App\Services\Knowledge\Facts\FactSourcePresenter;
+use App\Services\Runs\RunError;
+use App\Services\Runs\RunPresenter;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -36,11 +37,12 @@ class DocumentInspectorController extends Controller
     public function __construct(
         private readonly FactSourcePresenter $sources,
         private readonly SectionEnrichment $enrichment,
+        private readonly RunPresenter $presenter,
     ) {}
 
     public function show(Request $request, Document $document): Response
     {
-        $document->load(['currentVersion', 'latestVersion', 'uploadedBy']);
+        $document->load(['currentVersion', 'latestVersion.currentRun.steps', 'uploadedBy']);
 
         // The version on screen is the one that is live, unless a newer one
         // is in progress or waiting for approval.
@@ -60,11 +62,11 @@ class DocumentInspectorController extends Controller
 
         return Inertia::render('knowledge/documents/show', [
             'document' => (new DocumentResource($document))->resolve(),
-            'versions' => $document->versions()->get()->map(fn (DocumentVersion $item): array => [
+            'versions' => $document->versions()->with('currentRun.steps')->get()->map(fn (DocumentVersion $item): array => [
                 'id' => $item->id,
                 'number' => $item->version_number,
                 'filename' => $item->original_filename,
-                'status' => $item->status->value,
+                'status' => $item->displayStatus()->value,
                 'isApproved' => $item->isApproved(),
                 'isCurrent' => $item->id === $document->current_version_id,
                 'createdAt' => $item->created_at?->toIso8601String(),
@@ -85,10 +87,26 @@ class DocumentInspectorController extends Controller
                 'factsCount' => $section->facts_count,
             ]),
             'section' => fn () => $selectedId ? $this->section($sections->firstWhere('id', $selectedId)) : null,
-            'steps' => fn () => $version === null ? [] : $this->steps($version),
+            'runs' => fn () => $version === null ? [] : $this->runs($version),
             'review' => fn () => $version === null ? null : $this->review($document, $version),
             'canManage' => $request->user()->isAdminOf(Tenancy::account()),
         ]);
+    }
+
+    /**
+     * Every time the version was processed, newest first.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function runs(DocumentVersion $version): array
+    {
+        return array_values($version->runs()
+            ->with(RunPresenter::loads())
+            ->reorder()
+            ->latest('id')
+            ->get()
+            ->map(fn (Run $run): array => $this->presenter->run($run))
+            ->all());
     }
 
     /**
@@ -168,7 +186,7 @@ class DocumentInspectorController extends Controller
      */
     private function review(Document $document, DocumentVersion $version): ?array
     {
-        if ($version->isApproved() || $version->status !== ProcessingStatus::Review) {
+        if (! $version->awaitsApproval()) {
             return null;
         }
 
@@ -222,7 +240,7 @@ class DocumentInspectorController extends Controller
                 'createdAt' => $source->created_at?->toIso8601String(),
             ])->values()->all(),
             'summary' => $version->summary?->text,
-            'error' => $version->error,
+            'error' => RunError::shown($version->currentRun?->error),
             'sections' => [
                 'unchanged' => $sections->where('change_type', SectionChange::Unchanged)->count(),
                 'changed' => $sections->where('change_type', SectionChange::Changed)->count(),
@@ -373,27 +391,5 @@ class DocumentInspectorController extends Controller
     private function readable(?string $explanation): ?string
     {
         return $explanation === null ? null : (string) preg_replace('/\b(?:fact|feit)\s+#?\d+\b/iu', __('the known fact'), $explanation);
-    }
-
-    /**
-     * @return array<int, array<string, mixed>>
-     */
-    private function steps(DocumentVersion $version): array
-    {
-        return DocumentProcessingStep::query()
-            ->where('document_version_id', $version->id)
-            ->orderBy('id')
-            ->get()
-            ->map(fn (DocumentProcessingStep $step): array => [
-                'step' => $step->step->value,
-                'status' => $step->status->value,
-                'attempts' => $step->attempts,
-                'startedAt' => $step->started_at?->toIso8601String(),
-                'finishedAt' => $step->finished_at?->toIso8601String(),
-                'error' => $step->error,
-                'meta' => $step->meta ?? (object) [],
-            ])
-            ->values()
-            ->all();
     }
 }

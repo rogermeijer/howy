@@ -5,18 +5,18 @@ namespace Tests\Feature\Knowledge;
 use App\Enums\FactStatus;
 use App\Enums\KnowledgeOrigin;
 use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Enums\StepStatus;
 use App\Enums\TopicReview;
 use App\Facades\Tenancy;
 use App\Models\Account;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeSummary;
 use App\Models\KnowledgeTopic;
 use App\Models\KnowledgeTopicLink;
+use App\Models\RunStep;
 use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\SectionEnricher;
 use App\Services\Knowledge\Ai\Agents\TopicTreeProposer;
@@ -56,7 +56,7 @@ class KnowledgeEnrichmentTest extends TestCase
 
         Tenancy::for($this->account, function () {
             $version = DocumentVersion::query()->sole();
-            $this->assertSame(ProcessingStatus::Ready, $version->status);
+            $this->assertSame(ProcessingStatus::Ready, $version->displayStatus());
 
             $section = DocumentSection::query()->where('heading', '3 Ziekmelding')->sole();
             $this->assertSame('Samenvatting van 3 Ziekmelding.', $section->summary?->text);
@@ -84,7 +84,7 @@ class KnowledgeEnrichmentTest extends TestCase
             $this->assertSame(0, KnowledgeTopic::query()->where('summary_stale', true)->count());
             $this->assertStringStartsWith('Overzicht:', (string) $ziekte->fresh()?->summary);
 
-            $this->assertSame(StepStatus::Succeeded, DocumentProcessingStep::query()->where('step', ProcessingStep::Topics)->sole()->status);
+            $this->assertSame(StepStatus::Succeeded, RunStep::query()->where('step', RunStepType::Topics)->sole()->status);
         });
     }
 
@@ -128,7 +128,7 @@ class KnowledgeEnrichmentTest extends TestCase
             $this->assertNotSame(2, $unchangedFact->version->version_number);
 
             $v2 = DocumentVersion::query()->where('version_number', 2)->sole();
-            $this->assertSame(ProcessingStatus::Review, $v2->status);
+            $this->assertSame(ProcessingStatus::Review, $v2->displayStatus());
             $this->assertTrue(KnowledgeFact::query()->where('document_version_id', $v2->id)->get()->every(fn (KnowledgeFact $fact) => $fact->status === FactStatus::Proposed));
         });
 
@@ -154,7 +154,7 @@ class KnowledgeEnrichmentTest extends TestCase
             $this->assertTrue(KnowledgeTopicLink::query()->where('linkable_id', $vacation->id)->exists());
             $this->assertSame('Samenvatting van 2.1 Vakantiedagen.', $vacation->summary?->text);
 
-            $enrich = DocumentProcessingStep::query()->where('document_version_id', $v2->id)->where('step', ProcessingStep::Enrich)->sole();
+            $enrich = RunStep::query()->whereHas('run', fn ($query) => $query->where('document_version_id', $v2->id))->where('step', RunStepType::Enrich)->sole();
             $this->assertSame(1, $enrich->meta['requests'] ?? null);
         });
     }

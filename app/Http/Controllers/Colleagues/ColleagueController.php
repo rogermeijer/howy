@@ -3,8 +3,8 @@
 namespace App\Http\Controllers\Colleagues;
 
 use App\Enums\EmailIntent;
-use App\Enums\InterpretationOutcome;
 use App\Enums\OutboundMailStatus;
+use App\Enums\RunOutcome;
 use App\Enums\SenderAccess;
 use App\Facades\Tenancy;
 use App\Http\Controllers\Controller;
@@ -98,7 +98,7 @@ class ColleagueController extends Controller
             ],
             'access' => $mailboxes->map(fn (Mailbox $mailbox): array => $this->accessOn($mailbox, $colleague))->values()->all(),
             'emails' => $colleague->emails()
-                ->with('interpretation')
+                ->with(InterpretationPresenter::briefLoads())
                 ->orderByRaw('received_at desc nulls last')
                 ->limit(25)
                 ->get()
@@ -106,7 +106,7 @@ class ColleagueController extends Controller
                     'id' => $email->id,
                     'subject' => $email->subject,
                     'receivedAt' => $email->received_at?->toIso8601String(),
-                    'interpretation' => $email->interpretation !== null ? $presenter->brief($email->interpretation) : null,
+                    'interpretation' => $presenter->brief($email),
                 ])
                 ->all(),
             // Per kind of Howy's own mail, the latest that went or failed: the
@@ -238,8 +238,12 @@ class ColleagueController extends Controller
     {
         return [
             'emails',
-            'emails as questions_count' => fn (Builder $query) => $query->whereHas('interpretation', fn (Builder $query) => $query->where('intent', EmailIntent::Question)),
-            'emails as contributions_count' => fn (Builder $query) => $query->whereHas('interpretation', fn (Builder $query) => $query->where('outcome', InterpretationOutcome::Added)),
+            'emails as questions_count' => fn (Builder $query) => $query->where(fn (Builder $query) => $query
+                ->whereHas('answerRun')
+                ->orWhereHas('readRun.reading', fn (Builder $query) => $query->where('intent', EmailIntent::Question))),
+            'emails as contributions_count' => fn (Builder $query) => $query->where(fn (Builder $query) => $query
+                ->whereHas('learnRun', fn (Builder $query) => $query->whereIn('outcome', [RunOutcome::Added, RunOutcome::Published]))
+                ->orWhereHas('readRun', fn (Builder $query) => $query->whereIn('outcome', [RunOutcome::Added, RunOutcome::Published]))),
         ];
     }
 

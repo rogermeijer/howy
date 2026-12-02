@@ -2,15 +2,15 @@
 
 namespace App\Jobs\Knowledge;
 
-use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
+use App\Models\Run;
 use App\Services\Knowledge\Ai\Agents\ContextLineWriter;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\Extraction\Block;
-use App\Services\Knowledge\StepRecorder;
 use App\Services\Knowledge\TokenEstimator;
+use App\Services\Runs\RunRecorder;
 use Illuminate\Support\Collection;
 use Throwable;
 
@@ -22,20 +22,19 @@ use Throwable;
  */
 class ContextualizeChunks extends KnowledgeJob
 {
-    public function handle(AiGateway $ai, StepRecorder $steps, TokenEstimator $tokens): void
+    public function handle(AiGateway $ai, RunRecorder $steps, TokenEstimator $tokens): void
     {
         $version = DocumentVersion::query()->with('document')->findOrFail($this->versionId);
+        $run = $this->currentRun();
 
         if (! $ai->enabled()) {
-            $steps->skip($version, ProcessingStep::Contextualize, 'No AI provider configured.');
+            $steps->skip($run, RunStepType::Contextualize, 'No AI provider configured.');
 
             return;
         }
 
-        $version->update(['status' => ProcessingStatus::Contextualizing]);
-
         try {
-            $this->contextualize($version, $ai, $steps, $tokens);
+            $this->contextualize($run, $version, $ai, $steps, $tokens);
         } catch (Throwable $e) {
             // Context lines improve retrieval but are not required for it.
             if (! $this->isLastAttempt()) {
@@ -46,9 +45,9 @@ class ContextualizeChunks extends KnowledgeJob
         }
     }
 
-    private function contextualize(DocumentVersion $version, AiGateway $ai, StepRecorder $steps, TokenEstimator $tokens): void
+    private function contextualize(Run $run, DocumentVersion $version, AiGateway $ai, RunRecorder $steps, TokenEstimator $tokens): void
     {
-        $steps->run($version, ProcessingStep::Contextualize, function () use ($version, $ai, $tokens): array {
+        $steps->run($run, RunStepType::Contextualize, function () use ($version, $ai, $tokens): array {
             $chunks = KnowledgeChunk::query()
                 ->with('section')
                 ->where('source_type', 'document_version')

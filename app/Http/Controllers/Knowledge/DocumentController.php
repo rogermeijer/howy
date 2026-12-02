@@ -4,16 +4,17 @@ namespace App\Http\Controllers\Knowledge;
 
 use App\Enums\DocumentFormat;
 use App\Enums\DocumentType;
+use App\Enums\RunTrigger;
 use App\Facades\Tenancy;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Knowledge\DestroyDocumentRequest;
 use App\Http\Requests\Knowledge\StoreDocumentRequest;
 use App\Http\Requests\Knowledge\UpdateDocumentRequest;
 use App\Http\Resources\Knowledge\DocumentResource;
-use App\Jobs\Knowledge\ProcessDocumentVersion;
 use App\Models\Document;
 use App\Services\Knowledge\DocumentUploader;
 use App\Services\Knowledge\Facts\FactSources;
+use App\Services\Runs\DocumentRuns;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,7 +31,7 @@ class DocumentController extends Controller
     {
         $documents = Document::query()
             ->listed()
-            ->with(['currentVersion', 'latestVersion', 'uploadedBy'])
+            ->with(['currentVersion', 'latestVersion.currentRun.steps', 'uploadedBy'])
             ->orderBy('title')
             ->get();
 
@@ -101,10 +102,10 @@ class DocumentController extends Controller
     /**
      * Run the pipeline again for the newest version, e.g. after a failure.
      */
-    public function reprocess(Document $document): RedirectResponse
+    public function reprocess(Request $request, Document $document, DocumentRuns $runs): RedirectResponse
     {
         if ($document->latestVersion !== null) {
-            ProcessDocumentVersion::dispatch($document->latestVersion->id);
+            $runs->start($document->latestVersion, RunTrigger::Manual, by: $request->user());
         }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => __('Processing again.')]);

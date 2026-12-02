@@ -2,18 +2,17 @@
 
 namespace Database\Factories;
 
-use App\Enums\InterpretationStatus;
-use App\Enums\ReplyStatus;
+use App\Enums\AttachmentDecision;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
+use App\Models\EmailAttachment;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
  * account_id is deliberately absent: BelongsToAccount fills it from the context.
  *
- * @extends Factory<EmailInterpretation>
+ * @extends Factory<EmailAttachment>
  */
-class EmailInterpretationFactory extends Factory
+class EmailAttachmentFactory extends Factory
 {
     /**
      * @return array<string, mixed>
@@ -22,8 +21,8 @@ class EmailInterpretationFactory extends Factory
     {
         return [
             'email_id' => Email::factory(),
-            'status' => InterpretationStatus::Queued,
-            'reply_status' => ReplyStatus::None,
+            'position' => 0,
+            'decision' => AttachmentDecision::Ignored,
         ];
     }
 }

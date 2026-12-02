@@ -43,6 +43,7 @@ export default function Inbox({
 
     // Mail that comes in, and what Howy makes of it, shows as it happens.
     useAccountUpdates('mail', ['threads']);
+    useAccountUpdates('runs', ['threads']);
 
     const time = (value: string) => {
         const date = new Date(value);

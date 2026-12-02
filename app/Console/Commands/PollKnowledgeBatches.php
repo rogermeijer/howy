@@ -2,12 +2,13 @@
 
 namespace App\Console\Commands;
 
-use App\Enums\ProcessingStep;
+use App\Enums\RunStatus;
+use App\Enums\RunStepType;
 use App\Enums\StepStatus;
 use App\Facades\Tenancy;
 use App\Jobs\Knowledge\CollectEnrichmentBatch;
 use App\Models\Account;
-use App\Models\DocumentProcessingStep;
+use App\Models\RunStep;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -26,13 +27,15 @@ class PollKnowledgeBatches extends Command
 
         Account::query()->each(function (Account $account) use (&$queued): void {
             Tenancy::for($account, function () use (&$queued): void {
-                DocumentProcessingStep::query()
-                    ->where('step', ProcessingStep::Enrich)
+                RunStep::query()
+                    ->with('run')
+                    ->where('step', RunStepType::Enrich)
                     ->where('status', StepStatus::Running)
                     ->whereNotNull('provider_batch_id')
-                    ->pluck('document_version_id')
-                    ->each(function (int $versionId) use (&$queued): void {
-                        CollectEnrichmentBatch::dispatch($versionId);
+                    ->whereHas('run', fn ($query) => $query->whereNull('superseded_at')->whereNotNull('document_version_id')->whereIn('status', RunStatus::active()))
+                    ->get()
+                    ->each(function (RunStep $step) use (&$queued): void {
+                        CollectEnrichmentBatch::dispatch((int) $step->run->document_version_id, $step->run_id);
                         $queued++;
                     });
             });

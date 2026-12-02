@@ -33,7 +33,9 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // Nothing is handed out by address: the knowledge base's files
+            // stand below it, and go through a controller.
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],

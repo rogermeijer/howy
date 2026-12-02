@@ -2,7 +2,7 @@
 
 namespace App\Services\Mail\Interpretation;
 
-use App\Enums\EmailSource;
+use App\Enums\EmailSkipReason;
 use App\Enums\InterpretationMode;
 use App\Enums\SenderAccess;
 use App\Models\Email;
@@ -17,15 +17,6 @@ use App\Models\Mailbox;
  */
 class EmailEligibility
 {
-    public function mode(Email $email, Mailbox $mailbox): ?InterpretationMode
-    {
-        if (! $this->considered($email, $mailbox) || $this->refusal($email, $mailbox) !== null) {
-            return null;
-        }
-
-        return $this->role($email, $mailbox);
-    }
-
     /**
      * What the mailbox's rules let Howy do with the sender's mail.
      */
@@ -35,21 +26,19 @@ class EmailEligibility
     }
 
     /**
-     * Why Howy leaves a mail it would read alone: stored, and marked as
-     * ignored so it is clear why nothing followed. Null when it is read, or
-     * when it is not Howy's to read at all (imported, automated, its own).
+     * Why Howy leaves a mail that came in alone, before anything else looks
+     * at it; null when it is to be read. Imported mail was never Howy's to
+     * read: it stays unread without a reason.
      */
-    public function refusal(Email $email, Mailbox $mailbox): ?string
+    public function skipReason(Email $email, Mailbox $mailbox): ?EmailSkipReason
     {
-        if (! $this->considered($email, $mailbox)) {
-            return null;
-        }
-
         $access = $this->access($email, $mailbox);
 
         return match (true) {
-            $access === SenderAccess::Ignore => (string) __('The sender is outside the rules of this mailbox.'),
-            ! $access->learns() && $this->role($email, $mailbox) === InterpretationMode::Copied => (string) __('Howy only answers this sender, and was only copied on this mail.'),
+            strtolower((string) $email->from_email) === strtolower($mailbox->email_address) => EmailSkipReason::OwnMail,
+            $this->automated($email) => EmailSkipReason::Automated,
+            $access === SenderAccess::Ignore => EmailSkipReason::SenderNotAllowed,
+            ! $access->learns() && $this->role($email, $mailbox) === InterpretationMode::Copied => EmailSkipReason::CopiedNotLearning,
             default => null,
         };
     }
@@ -93,14 +82,6 @@ class EmailEligibility
     {
         return ! $this->automated($email)
             && strtolower((string) $email->from_email) !== strtolower($mailbox->email_address);
-    }
-
-    /**
-     * Live mail from a person other than the mailbox itself.
-     */
-    private function considered(Email $email, Mailbox $mailbox): bool
-    {
-        return $email->source !== EmailSource::Import && $this->fromPerson($email, $mailbox);
     }
 
     /**

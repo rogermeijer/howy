@@ -203,6 +203,28 @@ php artisan schedule:list                       # four commands
 
 Then upload a PDF and a DOCX in the knowledge base and check that both are processed and wait for approval.
 
+### The release that moved processing to runs
+
+Once. `2026_12_02_110000_move_processing_to_runs` moves how mail was interpreted and documents were processed to runs
+and **drops** `email_interpretations`, `document_processing_steps` and `document_versions.status/error`. It does that
+in one transaction and checks itself: should anything not add up, nothing has changed. It cannot be rolled back, so
+deploy it by hand instead of with the script above:
+
+```bash
+php artisan down
+php artisan horizon:pause          # then wait until /horizon shows nothing running (up to 15 minutes)
+pg_dump forge > ~/before-runs.sql
+php artisan migrate --force
+php artisan optimize
+php artisan horizon:terminate
+php artisan up
+php artisan emails:extract-content # images that stand in a mail
+php artisan emails:store-sent      # replies sent before become emails of their thread
+php artisan runs:resume            # queues what was underway
+```
+
+Mail that comes in meanwhile is caught by the poll. To go back: restore the dump together with the release before it.
+
 Once, after deploying the read-once release on a server that already interpreted mail, remember what was read
 before it, so forwards of older mail are recognised too:
 

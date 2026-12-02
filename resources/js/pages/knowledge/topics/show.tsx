@@ -121,7 +121,7 @@ export default function TopicPage({
                             )}
                             {topic.isNew && (
                                 <span className="rounded-md bg-cc-accent-tint px-2 py-0.5 text-[12px] font-semibold text-cc-accent-deep">
-                                    {t('new (AI)')}
+                                    {t('new')}
                                 </span>
                             )}
                             {topic.description && (

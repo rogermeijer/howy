@@ -3,17 +3,16 @@
 namespace App\Jobs\Knowledge;
 
 use App\Enums\FactStatus;
-use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Enums\SectionChange;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeFact;
 use App\Services\Knowledge\Chunking\StructuralChunker;
-use App\Services\Knowledge\StepRecorder;
 use App\Services\Knowledge\Structure\SectionMatcher;
 use App\Services\Knowledge\Structure\StructureBuilder;
+use App\Services\Runs\RunRecorder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -28,12 +27,12 @@ use Illuminate\Support\Facades\DB;
  */
 class BuildDocumentStructure extends KnowledgeJob
 {
-    public function handle(StructureBuilder $builder, SectionMatcher $matcher, StructuralChunker $chunker, StepRecorder $steps): void
+    public function handle(StructureBuilder $builder, SectionMatcher $matcher, StructuralChunker $chunker, RunRecorder $steps): void
     {
         $version = DocumentVersion::query()->with('document')->findOrFail($this->versionId);
-        $version->update(['status' => ProcessingStatus::Structuring]);
+        $run = $this->currentRun();
 
-        $steps->run($version, ProcessingStep::Structure, function () use ($version, $builder, $matcher, $chunker): array {
+        $steps->run($run, RunStepType::Structure, function () use ($version, $builder, $matcher, $chunker): array {
             $drafts = $builder->build(ExtractDocumentText::load($version));
 
             $previous = $version->previous();

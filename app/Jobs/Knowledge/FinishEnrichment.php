@@ -2,8 +2,7 @@
 
 namespace App\Jobs\Knowledge;
 
-use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeFact;
@@ -13,8 +12,9 @@ use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\Enrichment\TopicOrganizer;
 use App\Services\Knowledge\KnowledgeLanguage;
 use App\Services\Knowledge\Review\FactReconciler;
-use App\Services\Knowledge\StepRecorder;
 use App\Services\Knowledge\TokenEstimator;
+use App\Services\Runs\LearnRunFinisher;
+use App\Services\Runs\RunRecorder;
 use Throwable;
 
 /**
@@ -26,15 +26,16 @@ use Throwable;
  */
 class FinishEnrichment extends KnowledgeJob
 {
-    public function handle(AiGateway $ai, TopicOrganizer $topics, StepRecorder $steps, TokenEstimator $tokens, FactReconciler $reconciler): void
+    public function handle(AiGateway $ai, TopicOrganizer $topics, RunRecorder $steps, TokenEstimator $tokens, FactReconciler $reconciler, LearnRunFinisher $finisher): void
     {
         $version = DocumentVersion::query()->with('document')->findOrFail($this->versionId);
+        $run = $this->currentRun();
 
         $this->summarize($version, $ai, $tokens);
 
-        $steps->run($version, ProcessingStep::Topics, fn (): array => $topics->organize($version));
+        $steps->run($run, RunStepType::Topics, fn (): array => $topics->organize($version));
 
-        $steps->run($version, ProcessingStep::EmbedFacts, function () use ($version, $ai): array {
+        $steps->run($run, RunStepType::EmbedFacts, function () use ($version, $ai): array {
             $facts = KnowledgeFact::query()->where('document_version_id', $version->id)->whereNull('embedding')->get();
 
             $vectors = $ai->embed(
@@ -53,7 +54,7 @@ class FinishEnrichment extends KnowledgeJob
         if (! $version->isApproved()) {
             // What it would add, held against what is known, for the reviewer.
             try {
-                $steps->run($version, ProcessingStep::Reconcile, fn (): array => $reconciler->reconcile($version));
+                $steps->run($run, RunStepType::Reconcile, fn (): array => $reconciler->reconcile($version));
             } catch (Throwable $e) {
                 if (! $this->isLastAttempt()) {
                     throw $e;
@@ -63,13 +64,13 @@ class FinishEnrichment extends KnowledgeJob
                 report($e);
             }
 
-            $version->update(['status' => ProcessingStatus::Review, 'error' => null]);
+            $finisher->finish($run, $version);
             $version->document->touch();
 
             return;
         }
 
-        $version->update(['status' => ProcessingStatus::Ready, 'error' => null]);
+        $finisher->finish($run, $version);
         $version->document->touch();
 
         RefreshTopicSummaries::dispatch();

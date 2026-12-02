@@ -1,25 +1,9 @@
-import type { SenderAccess } from './mailboxes';
+import type { RunOutcome, RunStatus } from './runs';
 
-export type InterpretationStatus =
-    | 'queued'
-    | 'processing'
-    | 'done'
-    | 'skipped'
-    | 'failed';
+/** Where a mail's run is, or that Howy left the mail alone. */
+export type InterpretationStatus = RunStatus | 'skipped';
 
 export type EmailIntent = 'question' | 'information' | 'other';
-
-export type InterpretationOutcome =
-    | 'answered'
-    | 'not_found'
-    | 'suggested'
-    | 'unsure'
-    | 'added'
-    | 'duplicate'
-    | 'conflict'
-    | 'no_action';
-
-export type InterpretationMode = 'addressed' | 'copied';
 
 export type ReplyStatus = 'none' | 'sent' | 'waiting' | 'blocked' | 'failed';
 
@@ -28,7 +12,7 @@ export type InterpretationBrief = {
     statusLabel: string;
     intent: EmailIntent | null;
     intentLabel: string | null;
-    outcome: InterpretationOutcome | null;
+    outcome: RunOutcome | null;
     outcomeLabel: string | null;
     /** How whoever asked rated the answer. Mirrors App\Enums\AnswerRating. */
     rating: AnswerRating | null;
@@ -47,8 +31,7 @@ export type InterpretationSource = {
 };
 
 export type InterpretedStatement = {
-    /** Its position in the mail's statements: what a decision refers to. */
-    index: number;
+    id: number;
     statement: string;
     verdict: 'new' | 'duplicate' | 'conflict';
     factId: number | null;
@@ -59,7 +42,9 @@ export type InterpretedStatement = {
     flag: string | null;
     /** Taken from earlier messages of the thread that had not been read. */
     fromHistory: boolean;
-    review: 'pending' | 'approved' | 'rejected' | null;
+    /** The earlier statement of the thread it takes the place of. */
+    corrects: string | null;
+    review: 'pending' | 'approved' | 'rejected' | 'replaced' | null;
     reviewedBy: string | null;
     reviewedAt: string | null;
     /** Taken back by whoever sent the mail. */
@@ -73,31 +58,11 @@ export type InterpretedStatement = {
     } | null;
 };
 
-export type Interpretation = InterpretationBrief & {
-    mode: InterpretationMode;
-    modeLabel: string;
-    /** What the mailbox's rules let Howy do with the sender when it arrived. */
-    senderAccess: SenderAccess;
-    senderAccessLabel: string;
-    /** Why nothing followed, when the rules for the sender are the reason. */
-    note: string | null;
-    confidence: number | null;
-    answerConfidence: number | null;
-    answerGaps: string | null;
-    summary: string | null;
-    question: string | null;
-    answer: string | null;
-    citations: InterpretationSource[];
-    statements: InterpretedStatement[];
-    replyStatus: ReplyStatus;
-    replyStatusLabel: string;
-    replyText: string | null;
-    replyRecipients: string[];
-    repliedAt: string | null;
-    ratingNote: string | null;
-    ratedAt: string | null;
-    error: string | null;
-    processedAt: string | null;
+export type ReadingDecision = {
+    action: 'answer' | 'learn' | 'history';
+    taken: boolean;
+    reason: string;
+    reasonLabel: string;
 };
 
 /** An attachment of a mail and what became of it. */
@@ -105,6 +70,10 @@ export type MailAttachment = {
     index: number;
     filename: string;
     size: number;
+    /** Can still be fetched from the mailbox. */
+    canFetch: boolean;
+    /** Opens in the browser: a PDF or an image. */
+    canView: boolean;
     decision: string | null;
     reason: string | null;
     canAdd: boolean;

@@ -88,6 +88,7 @@ export default function Colleagues({
 
     // Someone new who mails Howy, or their latest mail, shows as it happens.
     useAccountUpdates('mail', ['colleagues', 'total', 'withoutMailbox']);
+    useAccountUpdates('runs', ['colleagues']);
     const [query, setQuery] = useState(filters.q);
 
     const filter = (changes: Partial<Filters>) => {

@@ -2,23 +2,36 @@
 
 namespace App\Jobs\Mail;
 
-use App\Enums\InterpretationStatus;
+use App\Enums\InterpretationMode;
+use App\Enums\RunKind;
+use App\Enums\RunStatus;
+use App\Enums\RunTrigger;
+use App\Enums\SenderAccess;
 use App\Facades\Tenancy;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
+use App\Models\Run;
+use App\Models\User;
 use App\Services\Adoption\AdoptionTriggers;
+use App\Services\Mail\Interpretation\EmailEligibility;
 use App\Services\Mail\Interpretation\EmailInterpreter;
+use App\Services\Mail\ThreadContext;
+use App\Services\Runs\RunLedger;
 use App\Tenancy\Concerns\InteractsWithTenancy;
 use App\Tenancy\Contracts\TenantAware;
+use DateTimeInterface;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
-use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * Interprets one mail addressed to a mailbox. Carries the email id, never the
+ * Reads one mail addressed to a mailbox. Carries the email id, never the
  * model: SerializesModels would re-fetch it before the tenant context exists.
+ *
+ * Waiting costs no attempts: for the same mail in another mailbox, or for an
+ * earlier mail of its thread. So it is retried for a while, not a number of
+ * times, and only what goes wrong is counted.
  */
 class InterpretEmail implements ShouldQueue, TenantAware
 {
@@ -27,8 +40,8 @@ class InterpretEmail implements ShouldQueue, TenantAware
     }
     use Queueable;
 
-    /** Waiting for the same mail in another mailbox is not a failure. */
-    public int $tries = 6;
+    /** Until retryUntil(). */
+    public int $tries = 0;
 
     public int $maxExceptions = 3;
 
@@ -39,17 +52,35 @@ class InterpretEmail implements ShouldQueue, TenantAware
      */
     public array $backoff = [60, 300, 900];
 
-    /**
-     * @param  bool  $force  interpret again even if it was done before
-     */
     /** The Message-ID, so one mail reaching two mailboxes is read one at a time. */
     public string $messageKey;
 
-    public function __construct(public int $emailId, public bool $force = false)
+    /** Not promoted: jobs queued before these existed carry none. */
+    public ?InterpretationMode $mode = null;
+
+    public ?SenderAccess $access = null;
+
+    public ?int $userId = null;
+
+    /**
+     * @param  bool  $force  read it again even if it was done before
+     * @param  InterpretationMode|null  $mode  the role the mailbox has in it
+     * @param  SenderAccess|null  $access  what Howy may do with its sender, as it was when it arrived
+     * @param  int|null  $userId  who asked to read it again
+     */
+    public function __construct(public int $emailId, public bool $force = false, ?InterpretationMode $mode = null, ?SenderAccess $access = null, ?int $userId = null)
     {
+        $this->mode = $mode;
+        $this->access = $access;
+        $this->userId = $userId;
         $this->rememberTenant();
         $this->onQueue((string) config('knowledge.queue'));
         $this->messageKey = sha1((string) (Email::query()->whereKey($emailId)->value('message_id_header') ?? "email-{$emailId}"));
+    }
+
+    public function retryUntil(): DateTimeInterface
+    {
+        return now()->addHours(2);
     }
 
     /**
@@ -63,25 +94,43 @@ class InterpretEmail implements ShouldQueue, TenantAware
         ];
     }
 
-    public function handle(EmailInterpreter $interpreter, AdoptionTriggers $triggers): void
+    public function handle(EmailInterpreter $interpreter, EmailEligibility $eligibility, ThreadContext $thread, AdoptionTriggers $triggers): void
     {
-        $email = Email::query()->with('mailbox')->find($this->emailId);
+        $email = Email::query()->with(['mailbox', 'readRun.reading'])->find($this->emailId);
 
         if ($email === null) {
             return;
         }
 
-        // A redelivered job leaves a finished interpretation alone.
-        $status = EmailInterpretation::query()->where('email_id', $email->id)->first()?->status;
+        $read = $email->readRun;
 
-        if (! $this->force && $status?->isFinal() === true) {
+        // A redelivered job leaves a mail that was read, or left alone, alone.
+        if (! $this->force && ($email->skip_reason !== null || $read?->worked_at !== null || $read?->status === RunStatus::Failed)) {
             return;
         }
 
-        $interpreter->interpret($email);
+        // In the order they were written: a mail is read with what came of the
+        // ones before it. On the sync queue there is no later.
+        if (! $this->force && $this->job !== null && ! $this->job instanceof SyncJob && $thread->isWaitingFor($email)) {
+            $this->release(30);
 
-        // What the mail sets off in the flow: a colleague's first mail brings the welcome.
-        $triggers->afterInterpretation($email);
+            return;
+        }
+
+        // Read by hand, a mail is read as it was before, or like an imported one.
+        $run = $interpreter->interpret(
+            $email,
+            $this->mode ?? $read?->reading->mode ?? $eligibility->role($email, $email->mailbox),
+            $this->access ?? $read?->reading->sender_access ?? SenderAccess::LearnAndAnswer,
+            $this->force ? RunTrigger::Manual : RunTrigger::Mail,
+            $this->userId === null ? null : User::query()->find($this->userId),
+        );
+
+        // What the mail sets off in the flow: a colleague's first mail brings
+        // the welcome. A run it set off does this once it is done.
+        if ($run === null || ! $run->currentChildren()->whereNotNull('email_id')->exists()) {
+            $triggers->afterInterpretation($email);
+        }
     }
 
     /**
@@ -90,11 +139,12 @@ class InterpretEmail implements ShouldQueue, TenantAware
     public function failed(?Throwable $exception): void
     {
         Tenancy::for($this->tenantAccountId, function () use ($exception): void {
-            EmailInterpretation::query()->where('email_id', $this->emailId)->update([
-                'status' => InterpretationStatus::Failed,
-                'error' => Str::limit((string) $exception?->getMessage(), 500),
-                'processed_at' => now(),
-            ]);
+            $run = Run::query()->where('email_id', $this->emailId)->where('kind', RunKind::Read)->current()->latest('id')->first();
+
+            // Read: what failed is something it set off, which says so itself.
+            if ($run !== null && $run->worked_at === null) {
+                app(RunLedger::class)->fail($run, $exception?->getMessage() ?? (string) __('Processing failed.'));
+            }
         });
     }
 }

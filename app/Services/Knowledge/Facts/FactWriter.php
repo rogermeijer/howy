@@ -1,46 +1,44 @@
 <?php
 
-namespace App\Services\Mail\Interpretation;
+namespace App\Services\Knowledge\Facts;
 
 use App\Enums\FactStatus;
-use App\Models\Email;
 use App\Models\KnowledgeFact;
+use App\Models\Statement;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\KnowledgeLanguage;
+use Illuminate\Database\Eloquent\Model;
 use Throwable;
 
 /**
- * Writes statements from a mail as facts sourced from that mail, embedded so
- * search can find them once they count. Used when a mail is read (proposed
- * facts) and when a reviewer approves a statement that had none yet.
+ * Writes statements taken from a text as facts sourced from it: a mail now,
+ * whatever else tells Howy something later. Writing and embedding are apart,
+ * so facts can be written inside a transaction and embedded after it.
  */
-class MailFactWriter
+class FactWriter
 {
     public function __construct(private readonly AiGateway $ai) {}
 
     /**
-     * @param  list<array{statement: string, subject: string|null, valid_from: string|null}>  $statements
+     * @param  list<Statement>  $statements
+     * @param  string|null  $validFrom  from when, for a statement that does not say
      * @return list<KnowledgeFact> in the order given
      */
-    public function write(Email $email, array $statements, FactStatus $status): array
+    public function write(Model $source, array $statements, FactStatus $status, ?string $validFrom = null): array
     {
-        // Statements are written in the knowledge base's language, whatever the mail's.
+        // Statements are written in the knowledge base's language, whatever the source's.
         $searchConfig = KnowledgeLanguage::searchConfiguration();
 
-        $facts = array_map(fn (array $statement): KnowledgeFact => KnowledgeFact::create([
-            'source_type' => 'email',
-            'source_id' => $email->id,
-            'statement' => $statement['statement'],
-            'subject' => $statement['subject'] === null ? null : mb_substr($statement['subject'], 0, 120),
+        return array_map(fn (Statement $statement): KnowledgeFact => KnowledgeFact::create([
+            'source_type' => $source->getMorphClass(),
+            'source_id' => $source->getKey(),
+            'statement' => $statement->statement,
+            'subject' => $statement->subject === null ? null : mb_substr($statement->subject, 0, 120),
             'status' => $status,
-            'valid_from' => $statement['valid_from'] ?? $email->received_at?->toDateString(),
-            'content_hash' => self::hash($statement['statement']),
+            'valid_from' => $statement->valid_from?->toDateString() ?? $validFrom,
+            'content_hash' => self::hash($statement->statement),
             'search_config' => $searchConfig,
         ]), $statements);
-
-        $this->embed($email, $facts);
-
-        return $facts;
     }
 
     /**
@@ -57,7 +55,7 @@ class MailFactWriter
      *
      * @param  list<KnowledgeFact>  $facts
      */
-    private function embed(Email $email, array $facts): void
+    public function embed(Model $source, array $facts): void
     {
         if ($facts === [] || ! $this->ai->enabled()) {
             return;
@@ -67,7 +65,7 @@ class MailFactWriter
             $vectors = $this->ai->embed(
                 array_map(fn (KnowledgeFact $fact): string => trim(($fact->subject ? $fact->subject.': ' : '').$fact->statement), $facts),
                 'embed',
-                $email,
+                $source,
             );
         } catch (Throwable $exception) {
             report($exception);

@@ -2,13 +2,15 @@
 
 namespace App\Services\Knowledge;
 
+use App\Enums\RunTrigger;
 use App\Enums\SourceKind;
 use App\Models\Email;
+use App\Models\Run;
 use App\Models\User;
 
 /**
  * Who or what brings a file in: someone uploading it, or a mail sharing it,
- * with what that mail said about it.
+ * with what that mail said about it and the run that read it.
  */
 final readonly class IntakeSource
 {
@@ -17,6 +19,8 @@ final readonly class IntakeSource
         public ?User $user = null,
         public ?Email $email = null,
         public ?string $context = null,
+        public RunTrigger $trigger = RunTrigger::Upload,
+        public ?Run $run = null,
     ) {}
 
     public static function upload(User $user): self
@@ -24,8 +28,8 @@ final readonly class IntakeSource
         return new self(SourceKind::Upload, user: $user);
     }
 
-    public static function mail(Email $email, ?string $context = null): self
+    public static function mail(Email $email, ?string $context = null, RunTrigger $trigger = RunTrigger::Attachment, ?Run $run = null): self
     {
-        return new self(SourceKind::Mail, email: $email, context: $context);
+        return new self(SourceKind::Mail, email: $email, context: $context, trigger: $trigger, run: $run);
     }
 }

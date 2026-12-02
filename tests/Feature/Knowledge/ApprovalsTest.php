@@ -3,21 +3,21 @@
 namespace Tests\Feature\Knowledge;
 
 use App\Enums\FactStatus;
-use App\Enums\InterpretationOutcome;
-use App\Enums\InterpretationStatus;
+use App\Enums\RunOutcome;
 use App\Enums\SourceKind;
+use App\Enums\StatementReviewStatus;
 use App\Facades\Tenancy;
 use App\Models\Account;
 use App\Models\Document;
 use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
 use App\Models\KnowledgeFact;
 use App\Models\Mailbox;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\ReadsMail;
 use Tests\TestCase;
 
 /**
@@ -27,7 +27,7 @@ use Tests\TestCase;
  */
 class ApprovalsTest extends TestCase
 {
-    use RefreshDatabase;
+    use ReadsMail, RefreshDatabase;
 
     private Account $account;
 
@@ -50,17 +50,37 @@ class ApprovalsTest extends TestCase
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('knowledge/approvals')
-                ->has('documents', 1)
-                ->where('documents.0.versionId', $version->id)
-                ->where('documents.0.title', 'Verlofregeling 2027')
-                ->where('documents.0.replaces', null)
-                ->where('documents.0.sources.0.kind', 'mail')
-                ->where('documents.0.sources.0.subject', 'Verlof')
-                ->has('mails', 1)
-                ->where('mails.0.emailId', $email->id)
-                ->where('mails.0.statements.0.index', 0)
-                ->where('mails.0.statements.0.statement', 'Het kantoor is op 5 december gesloten.')
+                ->has('groups', 2)
+                ->where('groups.0.documents.0.versionId', $version->id)
+                ->where('groups.0.documents.0.title', 'Verlofregeling 2027')
+                ->where('groups.0.documents.0.replaces', null)
+                ->where('groups.0.documents.0.sources.0.kind', 'mail')
+                ->where('groups.0.documents.0.sources.0.subject', 'Verlof')
+                ->where('groups.1.mail.emailId', $email->id)
+                ->where('groups.1.statements.0.statement', 'Het kantoor is op 5 december gesloten.')
                 ->where('knowledge.awaitingApproval', 2));
+    }
+
+    public function test_what_one_mail_brought_is_listed_together_and_counts_once(): void
+    {
+        $email = $this->mailWaiting('Het kantoor is op 5 december gesloten.');
+
+        $version = Tenancy::for($this->account, function () use ($email): DocumentVersion {
+            $version = DocumentVersion::factory()->awaitingReview()->create();
+            $read = $email->readRun()->sole();
+            $version->currentRun?->update(['parent_id' => $read->id, 'root_id' => $read->id]);
+
+            return $version;
+        });
+
+        $this->actingAs($this->admin)
+            ->get(route('knowledge.approvals'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('groups', 1)
+                ->where('groups.0.mail.emailId', $email->id)
+                ->where('groups.0.documents.0.versionId', $version->id)
+                ->has('groups.0.statements', 1)
+                ->where('knowledge.awaitingApproval', 1));
     }
 
     public function test_a_new_version_says_what_it_replaces(): void
@@ -71,8 +91,8 @@ class ApprovalsTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('documents.0.versionNumber', 2)
-                ->where('documents.0.replaces', 1));
+                ->where('groups.0.documents.0.versionNumber', 2)
+                ->where('groups.0.documents.0.replaces', 1));
     }
 
     public function test_only_what_still_waits_is_listed(): void
@@ -83,8 +103,7 @@ class ApprovalsTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->has('documents', 0)
-                ->has('mails', 0)
+                ->has('groups', 0)
                 ->where('knowledge.awaitingApproval', 0));
     }
 
@@ -94,13 +113,13 @@ class ApprovalsTest extends TestCase
 
         $this->actingAs($this->admin)
             ->from(route('knowledge.approvals'))
-            ->post(route('emails.statements.approve', ['email' => $email, 'statement' => 0]))
+            ->post(route('emails.statements.approve', [$email, Tenancy::for($this->account, fn () => $email->statements()->sole())]))
             ->assertRedirect(route('knowledge.approvals'));
 
         $this->actingAs($this->admin)
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->has('mails', 0)
+                ->has('groups', 0)
                 ->where('knowledge.awaitingApproval', 0));
     }
 
@@ -115,7 +134,7 @@ class ApprovalsTest extends TestCase
                 'provider_thread_id' => $email->provider_thread_id,
                 'received_at' => $email->received_at?->addHour(),
             ]);
-            EmailInterpretation::factory()->create(['email_id' => $later->id, 'status' => InterpretationStatus::Done, 'outcome' => InterpretationOutcome::Answered]);
+            $this->mailRead($later, RunOutcome::Answered, answer: ['answer' => 'Ja.']);
 
             return $later;
         });
@@ -179,27 +198,11 @@ class ApprovalsTest extends TestCase
                 'status' => $review === 'pending' ? FactStatus::Proposed : FactStatus::Supplementary,
             ]);
 
-            EmailInterpretation::factory()->create([
-                'email_id' => $email->id,
-                'status' => InterpretationStatus::Done,
-                'outcome' => InterpretationOutcome::Added,
-                'language' => 'nl',
-                'needs_review' => $review === 'pending',
-                'statements' => [[
-                    'statement' => $text,
-                    'subject' => null,
-                    'valid_from' => null,
-                    'verdict' => 'new',
-                    'fact_id' => $fact->id,
-                    'existing_fact_id' => null,
-                    'existing_statement' => null,
-                    'explanation' => null,
-                    'flag' => null,
-                    'review' => $review,
-                    'reviewed_by' => null,
-                    'reviewed_at' => null,
-                ]],
-            ]);
+            $this->mailRead($email, RunOutcome::Added, statements: [[
+                'statement' => $text,
+                'fact_id' => $fact->id,
+                'review' => StatementReviewStatus::from($review),
+            ]]);
 
             return $email;
         });

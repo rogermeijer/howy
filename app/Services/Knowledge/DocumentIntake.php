@@ -5,13 +5,15 @@ namespace App\Services\Knowledge;
 use App\Enums\DocumentFormat;
 use App\Enums\DocumentType;
 use App\Enums\Locale;
-use App\Enums\ProcessingStatus;
+use App\Enums\RunStatus;
 use App\Enums\SourceKind;
-use App\Jobs\Knowledge\ProcessDocumentVersion;
 use App\Models\Document;
 use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
+use App\Models\Run;
 use App\Services\Knowledge\Facts\FactSources;
+use App\Services\Runs\DocumentRuns;
+use App\Services\Runs\RunLedger;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\File;
 use Illuminate\Support\Facades\DB;
@@ -41,7 +43,11 @@ class DocumentIntake
      */
     private array $written = [];
 
-    public function __construct(private readonly FactSources $facts) {}
+    public function __construct(
+        private readonly FactSources $facts,
+        private readonly DocumentRuns $runs,
+        private readonly RunLedger $ledger,
+    ) {}
 
     /**
      * @param  array{title?: string|null, type: string|DocumentType, is_core: bool, language: string|Locale, effective_date?: string|null}  $attributes
@@ -88,6 +94,19 @@ class DocumentIntake
 
         $result = DB::transaction(function () use ($document, $keepFacts): array {
             $result = $this->facts->release($document, $keepFacts);
+
+            // What was done with it stays; what was underway, or waited for
+            // someone, has nothing left to be about.
+            $open = Run::query()
+                ->whereIn('document_version_id', $document->versions()->select('id'))
+                ->current()
+                ->whereIn('status', [...RunStatus::active(), RunStatus::ActionRequired])
+                ->get();
+
+            foreach ($open as $run) {
+                $this->ledger->cancel($run);
+            }
+
             $document->delete();
 
             return $result;
@@ -138,7 +157,7 @@ class DocumentIntake
         }
 
         // Turned down before; uploading it on purpose is a new decision.
-        if ($existing->status === ProcessingStatus::Rejected) {
+        if ($existing->isRejected()) {
             $document = $existing->document;
             $existing->delete();
 
@@ -181,13 +200,12 @@ class DocumentIntake
             'disk' => $disk,
             'path' => $stored,
             'sha256' => $sha256,
-            'status' => ProcessingStatus::Queued,
             'uploaded_by_user_id' => $source->user?->id,
         ]);
 
         $this->addSource($version, $source, $filename);
 
-        ProcessDocumentVersion::dispatch($version->id)->afterCommit();
+        $this->runs->start($version, $source->trigger, $source->run, $source->user);
 
         return $version;
     }

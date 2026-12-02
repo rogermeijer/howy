@@ -3,16 +3,15 @@
 namespace App\Services\Gmail;
 
 use App\Enums\EmailSource;
-use App\Enums\InterpretationStatus;
 use App\Jobs\Mail\InterpretEmail;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
 use App\Models\Mailbox;
 use App\Services\Colleagues\Colleagues;
 use App\Services\Mail\EmailContentExtractor;
 use App\Services\Mail\Interpretation\EmailEligibility;
 use App\Services\Mail\MailFingerprints;
 use App\Services\Mail\ReplyRecognizer;
+use App\Services\Mail\SentMails;
 
 /**
  * Stores one Gmail message as an Email, idempotently.
@@ -25,7 +24,6 @@ use App\Services\Mail\ReplyRecognizer;
  *
  * @phpstan-import-type Forwarded from GmailMessageParser
  * @phpstan-import-type Quote from Email
- * @phpstan-import-type Attachment from Email
  */
 class StoreGmailMessage
 {
@@ -35,6 +33,7 @@ class StoreGmailMessage
         private readonly EmailEligibility $eligibility,
         private readonly Colleagues $colleagues,
         private readonly ReplyRecognizer $replies,
+        private readonly SentMails $sentMails,
     ) {}
 
     /**
@@ -51,9 +50,7 @@ class StoreGmailMessage
             'provider_message_id' => $attributes['provider_message_id'],
         ]);
 
-        $decided = $email->attachments ?? [];
         $email->fill($attributes);
-        $email->attachments = $this->keepDecisions($attributes['attachments'], $decided);
 
         $content = $this->extractor->extract($attributes['body_html'], $attributes['body_text']);
         $email->fill([
@@ -62,6 +59,13 @@ class StoreGmailMessage
             'quotes' => [...$content['quotes'], ...$this->forwardedQuotes($forwarded)],
             'content_hash' => $content['content_text'] === null ? null : MailFingerprints::hash($content['content_text']),
         ]);
+
+        // One Howy sent stays Howy's, in its own words.
+        $sent = $this->sentMails->find($mailbox, $attributes['provider_message_id']);
+
+        if ($sent !== null) {
+            $this->sentMails->mark($email, $sent);
+        }
 
         // The inbox groups by thread, so every email needs one. Gmail always
         // sends a threadId; a message without one is a thread of its own.
@@ -82,26 +86,21 @@ class StoreGmailMessage
         $this->replies->recognise($email, $mailbox);
 
         // New mail gets read and acted on, once: answered when written to the
-        // mailbox, listened to when the mailbox is only copied.
-        // What Howy may do with the sender is kept with the mail, as it was
-        // when the mail arrived.
-        $mode = $email->wasRecentlyCreated ? $this->eligibility->mode($email, $mailbox) : null;
-        $refusal = $email->wasRecentlyCreated ? $this->eligibility->refusal($email, $mailbox) : null;
+        // mailbox, listened to when the mailbox is only copied. Whether it is
+        // read is decided here, before any of it goes to a model, and so is
+        // what Howy may do with the sender, as it is now that the mail arrives.
+        if ($email->wasRecentlyCreated && $source !== EmailSource::Import) {
+            $reason = $this->eligibility->skipReason($email, $mailbox);
 
-        if ($mode !== null) {
-            EmailInterpretation::query()->firstOrCreate(['email_id' => $email->id], [
-                'mode' => $mode,
-                'sender_access' => $this->eligibility->access($email, $mailbox),
-            ]);
-            InterpretEmail::dispatch($email->id);
-        } elseif ($refusal !== null) {
-            EmailInterpretation::query()->firstOrCreate(['email_id' => $email->id], [
-                'mode' => $this->eligibility->role($email, $mailbox),
-                'sender_access' => $this->eligibility->access($email, $mailbox),
-                'status' => InterpretationStatus::Skipped,
-                'error' => $refusal,
-                'processed_at' => now(),
-            ]);
+            if ($reason !== null) {
+                $email->forceFill(['skip_reason' => $reason])->save();
+            } else {
+                InterpretEmail::dispatch(
+                    $email->id,
+                    mode: $this->eligibility->role($email, $mailbox),
+                    access: $this->eligibility->access($email, $mailbox),
+                );
+            }
         }
 
         if ($email->received_at !== null
@@ -110,30 +109,6 @@ class StoreGmailMessage
         }
 
         return $email;
-    }
-
-    /**
-     * A message stored again keeps what was decided about its attachments.
-     *
-     * @param  list<Attachment>  $attachments
-     * @param  list<Attachment>  $decided
-     * @return list<Attachment>
-     */
-    private function keepDecisions(array $attachments, array $decided): array
-    {
-        return array_map(function (array $attachment) use ($decided): array {
-            foreach ($decided as $earlier) {
-                $same = ($attachment['part_id'] ?? null) !== null
-                    ? ($earlier['part_id'] ?? null) === $attachment['part_id']
-                    : $earlier['filename'] === $attachment['filename'] && $earlier['size'] === $attachment['size'];
-
-                if ($same) {
-                    return [...$attachment, ...array_intersect_key($earlier, array_flip(['sha256', 'decision', 'reason', 'document_version_id']))];
-                }
-            }
-
-            return $attachment;
-        }, $attachments);
     }
 
     /**

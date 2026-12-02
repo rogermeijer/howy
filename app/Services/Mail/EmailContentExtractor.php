@@ -28,12 +28,16 @@ use Throwable;
  * mail gets the same treatment from its "On … wrote:" and ">" lines.
  *
  * The new content is sanitised before it is stored: no scripts, styles, event
- * handlers or images (remote images are mostly tracking pixels), and links open
- * in a new tab.
+ * handlers or remote images (mostly tracking pixels), and links open in a new
+ * tab. An image the mail carries itself keeps its cid: address, for the page to
+ * point at the attachment.
  */
 class EmailContentExtractor
 {
     private const int MAX_DEPTH = 12;
+
+    /** Stands in for cid: while a mail is sanitised; resolves nowhere. */
+    private const string EMBEDDED_HOST = 'embedded.invalid';
 
     private const string QUOTE_MARKERS = "//*[contains(concat(' ', normalize-space(@class), ' '), ' gmail_quote ')]"
         ." | //blockquote[@type='cite']"
@@ -51,22 +55,84 @@ class EmailContentExtractor
         'ul', 'ol', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
     ];
 
+    /** What a mail's own layout is made of, beyond what we keep anyway. */
+    private const array LAYOUT_ATTRIBUTES = ['style', 'class', 'bgcolor', 'width', 'height', 'border', 'cellpadding', 'cellspacing', 'align', 'valign', 'color', 'face', 'size'];
+
     private HtmlSanitizer $sanitizer;
+
+    private HtmlSanitizer $layoutSanitizer;
 
     public function __construct()
     {
-        $this->sanitizer = new HtmlSanitizer(
-            (new HtmlSanitizerConfig)
-                ->allowSafeElements()
-                ->allowLinkSchemes(['http', 'https', 'mailto'])
-                ->allowRelativeLinks(false)
-                ->dropElement('img')
-                ->dropElement('style')
-                ->dropElement('script')
-                ->forceAttribute('a', 'rel', 'noopener noreferrer nofollow')
-                ->forceAttribute('a', 'target', '_blank')
-                ->withMaxInputLength(1_000_000),
+        $config = (new HtmlSanitizerConfig)
+            ->allowSafeElements()
+            ->allowLinkSchemes(['http', 'https', 'mailto'])
+            ->allowRelativeLinks(false)
+            // Only images the mail carries itself: a cid: address has no
+            // host to allow, so it passes as one of ours (sanitise()).
+            ->allowElement('img', ['src', 'alt', 'width', 'height'])
+            ->allowMediaSchemes(['https'])
+            ->allowMediaHosts([self::EMBEDDED_HOST])
+            ->dropElement('style')
+            ->dropElement('script')
+            ->forceAttribute('a', 'rel', 'noopener noreferrer nofollow')
+            ->forceAttribute('a', 'target', '_blank')
+            ->withMaxInputLength(1_000_000);
+
+        $this->sanitizer = new HtmlSanitizer($config);
+        $this->layoutSanitizer = new HtmlSanitizer(array_reduce(
+            self::LAYOUT_ATTRIBUTES,
+            fn (HtmlSanitizerConfig $config, string $attribute): HtmlSanitizerConfig => $config->allowAttribute($attribute, '*'),
+            $config,
+        ));
+    }
+
+    /**
+     * The mail's own content as its sender laid it out, styles included, for
+     * a frame of its own; null for a mail without a layout, which reads
+     * better in ours. Nothing in it runs or loads anything from elsewhere;
+     * the frame it is shown in sees to that once more.
+     */
+    public function layout(?string $html): ?string
+    {
+        if ($html === null || trim($html) === '') {
+            return null;
+        }
+
+        $doc = $this->load($html);
+        [$content] = $this->splitHtml($html, 0);
+
+        if (preg_match('/<table\b|\bbgcolor\s*=/i', $content) !== 1) {
+            return null;
+        }
+
+        $css = '';
+
+        foreach (iterator_to_array($doc->getElementsByTagName('style')) as $style) {
+            $css .= $style->textContent."\n";
+        }
+
+        // Styles of the body itself move to an element that stays.
+        $body = $doc->getElementsByTagName('body')->item(0);
+        $bodyStyle = $body?->getAttribute('style') ?? '';
+        $bodyColor = $body?->getAttribute('bgcolor') ?? '';
+        $content = '<div style="'.e($bodyStyle).'"'.($bodyColor !== '' ? ' bgcolor="'.e($bodyColor).'"' : '').'>'.$content.'</div>';
+
+        $laidOut = (string) preg_replace_callback(
+            '/\bstyle="([^"]*)"/i',
+            fn (array $style): string => 'style="'.$this->css($style[1]).'"',
+            $this->sanitise($content, $this->layoutSanitizer),
         );
+
+        return '<style>'.$this->css(str_replace('<', '', $css)).'</style>'.$laidOut;
+    }
+
+    /**
+     * Styles that load nothing.
+     */
+    private function css(string $css): string
+    {
+        return (string) preg_replace(['/@import[^;]*;?/i', '/url\s*\([^)]*\)?/i', '/@font-face\s*\{[^}]*\}?/i'], ['', 'none', ''], $css);
     }
 
     /**
@@ -84,7 +150,7 @@ class EmailContentExtractor
             $contentText = $this->toText($content);
 
             return [
-                'content_html' => $contentText === '' ? null : trim($this->sanitizer->sanitize($content)),
+                'content_html' => $contentText === '' && ! str_contains($content, '<img') ? null : $this->sanitise($content, $this->sanitizer),
                 'content_text' => $contentText === '' ? null : $contentText,
                 'quotes' => $quotes,
             ];
@@ -104,6 +170,59 @@ class EmailContentExtractor
     }
 
     /**
+     * Addresses written out in the text, as links: mail clients make them so.
+     */
+    private function linked(string $html): string
+    {
+        if (! str_contains($html, '://')) {
+            return $html;
+        }
+
+        $doc = $this->load($html);
+        $texts = (new DOMXPath($doc))->query("//text()[contains(., '://') and not(ancestor::a) and not(ancestor::style) and not(ancestor::script)]");
+
+        foreach ($texts === false ? [] : iterator_to_array($texts) as $text) {
+            if (! $text instanceof DOMNode) {
+                continue;
+            }
+
+            $parts = preg_split('~(https?://[^\s<>"]*[^\s<>".,;:!?)\]\'])~i', (string) $text->nodeValue, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [];
+
+            if (count($parts) < 2) {
+                continue;
+            }
+
+            foreach ($parts as $index => $part) {
+                $node = $index % 2 === 0 ? $doc->createTextNode($part) : $doc->createElement('a');
+
+                if ($node instanceof DOMElement) {
+                    $node->setAttribute('href', $part);
+                    $node->appendChild($doc->createTextNode($part));
+                }
+
+                $text->parentNode?->insertBefore($node, $text);
+            }
+
+            $text->parentNode?->removeChild($text);
+        }
+
+        return $this->innerHtml($this->body($doc));
+    }
+
+    private function sanitise(string $html, HtmlSanitizer $sanitizer): string
+    {
+        $html = $this->linked($html);
+        $standIn = 'https://'.self::EMBEDDED_HOST.'/';
+        $marked = (string) preg_replace_callback(
+            '/(<img\b[^>]*\bsrc=")\s*cid:([^"]*)"/i',
+            fn (array $image): string => $image[1].$standIn.rawurlencode(rawurldecode(html_entity_decode(trim($image[2]), ENT_QUOTES | ENT_HTML5))).'"',
+            $html,
+        );
+
+        return trim(str_replace('src="'.$standIn, 'src="cid:', $sanitizer->sanitize($marked)));
+    }
+
+    /**
      * @return array{0: string, 1: list<array{name: string|null, email: string|null, date: string|null, date_text: string|null, text: string}>}
      */
     private function splitHtml(string $html, int $depth): array
@@ -114,6 +233,12 @@ class EmailContentExtractor
         foreach (['script', 'style', 'title', 'head'] as $tag) {
             foreach (iterator_to_array($doc->getElementsByTagName($tag)) as $node) {
                 $node->parentNode?->removeChild($node);
+            }
+        }
+
+        foreach (iterator_to_array($doc->getElementsByTagName('img')) as $image) {
+            if (! str_starts_with(strtolower(trim($image->getAttribute('src'))), 'cid:')) {
+                $image->parentNode?->removeChild($image);
             }
         }
 

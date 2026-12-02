@@ -3,8 +3,9 @@
 namespace App\Services\Adoption;
 
 use App\Enums\EmailSource;
-use App\Enums\InterpretationOutcome;
 use App\Enums\OutboundMailKind;
+use App\Enums\RunOutcome;
+use App\Enums\StatementVerdict;
 use App\Facades\Tenancy;
 use App\Models\Colleague;
 use App\Models\Email;
@@ -27,8 +28,8 @@ class AdoptionTriggers
 
     public function afterInterpretation(Email $email): void
     {
-        // As the interpretation left them, not as they were loaded before it.
-        $email->load(['interpretation', 'colleague']);
+        // As the runs left them, not as they were loaded before.
+        $email->load(['learnRun.statements', 'colleague']);
         $colleague = $email->colleague;
 
         if ($colleague === null || $email->source === EmailSource::Import) {
@@ -50,12 +51,12 @@ class AdoptionTriggers
      */
     private function isFirstContribution(Email $email, Colleague $colleague): bool
     {
-        $interpretation = $email->interpretation;
+        $run = $email->learnRun;
         $sentAt = $email->received_at ?? $email->created_at;
 
         return Tenancy::account()->isLive()
-            && $interpretation?->outcome === InterpretationOutcome::Added
-            && collect($interpretation->statements ?? [])->contains(fn (array $statement): bool => $statement['verdict'] === 'new')
+            && $run?->outcome === RunOutcome::Added
+            && $run->statements->contains('verdict', StatementVerdict::New)
             && $colleague->welcomed_at !== null
             && $sentAt !== null
             && $colleague->welcomed_at->lt($sentAt)

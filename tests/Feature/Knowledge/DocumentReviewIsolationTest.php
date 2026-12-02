@@ -57,7 +57,7 @@ class DocumentReviewIsolationTest extends TestCase
         $this->assertNull(Tenancy::for($this->theirs, fn () => $fact->fresh()?->review_choice));
 
         Tenancy::for($this->theirs, function () use ($version) {
-            $this->assertSame(ProcessingStatus::Review, $version->fresh()?->status);
+            $this->assertSame(ProcessingStatus::Review, $version->fresh()?->displayStatus());
             $this->assertNull($version->fresh()?->approved_at);
         });
     }

@@ -5,6 +5,8 @@ namespace App\Services\Adoption;
 use App\Enums\MailLinkPurpose;
 use App\Enums\OutboundMailKind;
 use App\Enums\SenderAccess;
+use App\Enums\StatementReviewStatus;
+use App\Enums\StatementVerdict;
 use App\Facades\Tenancy;
 use App\Mail\Content\MailContent;
 use App\Mail\Content\MailRenderer;
@@ -13,6 +15,7 @@ use App\Mail\Flow\FlowMails;
 use App\Mail\Flow\FlowRecipient;
 use App\Models\Colleague;
 use App\Models\Email;
+use App\Models\Statement;
 use App\Services\Mail\MailLinks;
 use Illuminate\Support\Traits\Localizable;
 use InvalidArgumentException;
@@ -80,15 +83,10 @@ class FlowMailComposer
      */
     private function firstSave(FlowRecipient $to, Email $about, string $reviewUrl): MailContent
     {
-        $interpretation = $about->interpretation;
-        $statements = array_values(array_map(
-            fn (array $statement): string => $statement['statement'],
-            array_filter(
-                $interpretation->statements ?? [],
-                fn (array $statement): bool => $statement['verdict'] === 'new' && ($statement['review'] ?? null) !== 'rejected',
-            ),
-        ));
+        $added = ($about->learnRun->statements ?? collect())
+            ->where('verdict', StatementVerdict::New)
+            ->reject(fn (Statement $statement): bool => in_array($statement->review, [StatementReviewStatus::Rejected, StatementReviewStatus::Replaced], true));
 
-        return $this->flow->firstSave($to, trim((string) $about->subject), $statements, (bool) $interpretation?->needs_review, $reviewUrl);
+        return $this->flow->firstSave($to, trim((string) $about->subject), array_values($added->pluck('statement')->all()), $added->contains(fn (Statement $statement): bool => $statement->isPending() || $statement->hasOpenRequest()), $reviewUrl);
     }
 }

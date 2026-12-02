@@ -13,10 +13,12 @@ export function MailAvatar({
     name,
     small = false,
     howy = false,
+    className,
 }: {
     name: string;
     small?: boolean;
     howy?: boolean;
+    className?: string;
 }) {
     const initials = useInitials();
 
@@ -26,78 +28,11 @@ export function MailAvatar({
                 'flex shrink-0 items-center justify-center rounded-full font-semibold text-cc-ink',
                 howy ? 'bg-cc-accent' : 'bg-cc-raised',
                 small ? 'size-8 text-[12px]' : 'size-10 text-[13px]',
+                className,
             )}
         >
             {initials(name)}
         </span>
-    );
-}
-
-/**
- * The head of an opened message: who sent it, to whom, and when. A button
- * that folds the message, where it can fold.
- */
-export function MessageHead({
-    sender,
-    senderEmail,
-    recipients,
-    date,
-    howy = false,
-    onFold,
-}: {
-    sender: string;
-    /** Beside the name, when there is one. */
-    senderEmail: string | null;
-    /** "to …", "cc …". */
-    recipients: string[];
-    date: string | null;
-    howy?: boolean;
-    onFold?: () => void;
-}) {
-    const formatDate = useFormatDate();
-
-    const content = (
-        <>
-            <MailAvatar name={sender} howy={howy} />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="truncate text-[15px] font-semibold">
-                    {sender}{' '}
-                    {senderEmail && (
-                        <span className="font-normal text-cc-subtle">
-                            {senderEmail}
-                        </span>
-                    )}
-                </span>
-                {recipients.length > 0 && (
-                    <span className="cc-caption truncate">
-                        {recipients.join(' · ')}
-                    </span>
-                )}
-            </span>
-            {date && (
-                <span className="cc-caption shrink-0">
-                    {formatDate(date, {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                    })}
-                </span>
-            )}
-        </>
-    );
-    const className =
-        'flex w-full items-center gap-3.5 px-7 pt-5 pb-3 text-left';
-
-    return onFold ? (
-        <button
-            type="button"
-            onClick={onFold}
-            aria-expanded
-            className={cn(className, 'cursor-pointer')}
-        >
-            {content}
-        </button>
-    ) : (
-        <div className={className}>{content}</div>
     );
 }
 

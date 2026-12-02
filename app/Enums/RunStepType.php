@@ -1,0 +1,78 @@
+<?php
+
+namespace App\Enums;
+
+/**
+ * One recorded step of a run: of reading a mail, of answering, of learning
+ * from a text or a document, or waiting for someone to confirm.
+ */
+enum RunStepType: string
+{
+    // Reading a mail.
+    case Attachments = 'attachments';
+    case Thread = 'thread';
+    case Classify = 'classify';
+
+    // Answering.
+    case Search = 'search';
+    case Answer = 'answer';
+    case Reply = 'reply';
+
+    // Learning from statements.
+    case Check = 'check';
+    case Propose = 'propose';
+
+    // Learning from a document.
+    case Extract = 'extract';
+
+    /** Held against what is known: the same text, or a new version of a document. */
+    case Place = 'place';
+
+    case Structure = 'structure';
+    case Contextualize = 'contextualize';
+    case Embed = 'embed';
+    case Enrich = 'enrich';
+    case Topics = 'topics';
+    case EmbedFacts = 'embed_facts';
+
+    /** Each new fact held against the facts already known. */
+    case Reconcile = 'reconcile';
+
+    // Waiting for a person.
+    case ConfirmPublish = 'confirm_publish';
+    case ConfirmStatements = 'confirm_statements';
+
+    /** The sender asked to change what was taken from their mail. */
+    case ConfirmSenderRequest = 'confirm_sender_request';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Attachments => __('Attachments looked at'),
+            self::Thread => __('Thread read along'),
+            self::Classify => __('Email understood'),
+            self::Search => __('Knowledge base searched'),
+            self::Answer => __('Answer worded'),
+            self::Reply => __('Reply'),
+            self::Check => __('Held against what is known'),
+            self::Propose => __('Facts proposed'),
+            self::Extract => __('Read text'),
+            self::Place => __('Compared with what is known'),
+            self::Structure => __('Sections and chunks'),
+            self::Contextualize => __('Context lines'),
+            self::Embed => __('Index (embeddings)'),
+            self::Enrich => __('Summaries and facts'),
+            self::Topics => __('Folders'),
+            self::EmbedFacts => __('Index facts'),
+            self::Reconcile => __('Facts checked against what is known'),
+            self::ConfirmPublish => __('Approval of the document'),
+            self::ConfirmStatements => __('Approval of the statements'),
+            self::ConfirmSenderRequest => __('Request of the sender'),
+        };
+    }
+
+    public function isConfirmation(): bool
+    {
+        return in_array($this, [self::ConfirmPublish, self::ConfirmStatements, self::ConfirmSenderRequest], true);
+    }
+}

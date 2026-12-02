@@ -21,6 +21,7 @@ use App\Services\Knowledge\Extraction\NullScannedPageReader;
 use App\Services\Knowledge\Extraction\ScannedPageReader;
 use App\Services\Knowledge\Search\HybridKnowledgeSearch;
 use App\Services\Knowledge\Search\KnowledgeSearch;
+use App\Services\Runs\CurrentRun;
 use App\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -41,6 +42,7 @@ class AppServiceProvider extends ServiceProvider
         // Scoped rather than singleton: the queue worker forgets scoped instances
         // between jobs, so a job can never inherit the previous job's account.
         $this->app->scoped(TenantContext::class);
+        $this->app->scoped(CurrentRun::class);
 
         $this->app->bind(KnowledgeSearch::class, HybridKnowledgeSearch::class);
         $this->app->bind(BatchRunner::class, OpenAiBatchRunner::class);

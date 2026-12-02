@@ -3,13 +3,13 @@
 namespace Tests\Feature\Knowledge;
 
 use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Enums\StepStatus;
 use App\Facades\Tenancy;
 use App\Models\Account;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
+use App\Models\RunStep;
 use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\ContextLineWriter;
 use App\Services\Knowledge\Search\KnowledgeSearch;
@@ -58,8 +58,8 @@ class PipelineResilienceTest extends TestCase
         $this->upload();
 
         Tenancy::for($this->account, function () {
-            $this->assertSame(ProcessingStatus::Ready, DocumentVersion::query()->sole()->status);
-            $this->assertSame(StepStatus::Failed, DocumentProcessingStep::query()->where('step', ProcessingStep::Contextualize)->sole()->status);
+            $this->assertSame(ProcessingStatus::Ready, DocumentVersion::query()->sole()->displayStatus());
+            $this->assertSame(StepStatus::Failed, RunStep::query()->where('step', RunStepType::Contextualize)->sole()->status);
             $this->assertTrue(KnowledgeChunk::query()->get()->every(fn (KnowledgeChunk $chunk) => $chunk->is_current && $chunk->embedding !== null));
         });
     }
@@ -73,15 +73,15 @@ class PipelineResilienceTest extends TestCase
         // Still reviewable, with what went wrong, and approved it is found by text.
         Tenancy::for($this->account, function () {
             $version = DocumentVersion::query()->sole();
-            $this->assertSame(ProcessingStatus::Review, $version->status);
-            $this->assertNotNull($version->error);
+            $this->assertSame(ProcessingStatus::Review, $version->displayStatus());
+            $this->assertNotNull($version->currentRun?->error);
         });
 
         $this->approvePending($this->account, $this->admin);
 
         Tenancy::for($this->account, function () {
             $version = DocumentVersion::query()->sole();
-            $this->assertSame(ProcessingStatus::Ready, $version->status);
+            $this->assertSame(ProcessingStatus::Ready, $version->displayStatus());
             $this->assertTrue(KnowledgeChunk::query()->get()->every(fn (KnowledgeChunk $chunk) => $chunk->is_current));
 
             $result = app(KnowledgeSearch::class)->search(new SearchQuery('ziekmelding WhatsApp'));

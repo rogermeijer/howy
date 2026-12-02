@@ -1,6 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { Check, Folder, FolderPlus } from 'lucide-react';
 import { useState } from 'react';
+import { WithHowy } from '@/components/brand/howy-name';
 import KnowledgeTopicController from '@/actions/App/Http/Controllers/Knowledge/KnowledgeTopicController';
 import { PageHeader } from '@/components/cc/page-header';
 import { TopicFormDialog } from '@/components/knowledge/topic-dialogs';
@@ -43,9 +44,13 @@ export default function TopicTreePage({ topics, maxDepth, canManage }: Props) {
                             </span>
                         </div>
                     }
-                    description={t(
-                        'Folders are proposed by AI from your documents; whatever you rename, move or create yourself stays as you made it.',
-                    )}
+                    description={
+                        <WithHowy
+                            text={t(
+                                'Folders are proposed by Howy from your documents; whatever you rename, move or create yourself stays as you made it.',
+                            )}
+                        />
+                    }
                     actions={
                         canManage && (
                             <>
@@ -154,7 +159,7 @@ export default function TopicTreePage({ topics, maxDepth, canManage }: Props) {
                                             </button>
                                         ) : (
                                             <span className="rounded-md bg-cc-accent-tint px-1.5 py-0.5 text-[11px] font-semibold text-cc-accent-deep">
-                                                {t('new (AI)')}
+                                                {t('new')}
                                             </span>
                                         )
                                     ) : (

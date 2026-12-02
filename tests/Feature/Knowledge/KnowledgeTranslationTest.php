@@ -12,8 +12,8 @@ use App\Models\KnowledgeFact;
 use App\Models\KnowledgeTopic;
 use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\KnowledgeTranslator;
+use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Knowledge\Translation\KnowledgeTranslation;
-use App\Services\Mail\Interpretation\MailFactWriter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Ai\Prompts\AgentPrompt;
@@ -75,7 +75,7 @@ class KnowledgeTranslationTest extends TestCase
             $sick = $english[1]->refresh();
             $this->assertSame('Als je ziek bent, meld je dat vóór negen uur bij je leidinggevende.', $sick->statement);
             $this->assertSame('verlof', $sick->subject);
-            $this->assertSame(MailFactWriter::hash($sick->statement), $sick->content_hash);
+            $this->assertSame(FactWriter::hash($sick->statement), $sick->content_hash);
             $this->assertSame('dutch', $sick->search_config);
             $this->assertNotNull($sick->embedding);
         });
@@ -127,7 +127,7 @@ class KnowledgeTranslationTest extends TestCase
                 'section_id' => $section->id,
                 'statement' => $statement,
                 'subject' => 'leave',
-                'content_hash' => MailFactWriter::hash($statement),
+                'content_hash' => FactWriter::hash($statement),
                 'search_config' => $searchConfig,
             ]);
         });

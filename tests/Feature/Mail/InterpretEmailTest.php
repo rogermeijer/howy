@@ -3,22 +3,24 @@
 namespace Tests\Feature\Mail;
 
 use App\Enums\EmailIntent;
+use App\Enums\EmailSkipReason;
 use App\Enums\EmailSource;
 use App\Enums\FactStatus;
 use App\Enums\InterpretationMode;
-use App\Enums\InterpretationOutcome;
-use App\Enums\InterpretationStatus;
 use App\Enums\ReplyStatus;
+use App\Enums\RunOutcome;
+use App\Enums\RunStatus;
 use App\Enums\SenderAccess;
 use App\Facades\Tenancy;
 use App\Jobs\Mail\InterpretEmail;
 use App\Models\Account;
 use App\Models\AiUsageRecord;
+use App\Models\Answer;
 use App\Models\Email;
 use App\Models\EmailFingerprint;
-use App\Models\EmailInterpretation;
 use App\Models\KnowledgeFact;
 use App\Models\Mailbox;
+use App\Models\Run;
 use App\Models\User;
 use App\Services\Gmail\GmailClient;
 use App\Services\Gmail\StoreGmailMessage;
@@ -39,6 +41,7 @@ use RuntimeException;
 use Tests\Concerns\FakesGmailSending;
 use Tests\Concerns\FakesKnowledgeAi;
 use Tests\Fixtures\GmailFixtures;
+use Tests\Support\Interpreted;
 use Tests\TestCase;
 
 class InterpretEmailTest extends TestCase
@@ -51,6 +54,9 @@ class InterpretEmailTest extends TestCase
     private Account $account;
 
     private Mailbox $mailbox;
+
+    /** @var array<int, SenderAccess> email id => what Howy may do with its sender, as it arrived */
+    private array $access = [];
 
     protected function setUp(): void
     {
@@ -75,7 +81,8 @@ class InterpretEmailTest extends TestCase
 
         Queue::assertPushed(InterpretEmail::class, fn (InterpretEmail $job) => $job->emailId === $email->id
             && $job->tenantAccountId === $this->account->id);
-        $this->assertSame(InterpretationStatus::Queued, Tenancy::for($this->account, fn () => $email->interpretation()->sole()->status));
+        // Waiting to be read: there is nothing to show of it yet.
+        $this->assertTrue(Tenancy::for($this->account, fn () => $email->fresh()?->awaitsReading()));
 
         // Stored again (a poll overlapping a push): not queued a second time.
         Tenancy::for($this->account, fn () => app(StoreGmailMessage::class)->store($mailbox, GmailFixtures::message('m1'), EmailSource::Poll));
@@ -94,7 +101,10 @@ class InterpretEmailTest extends TestCase
         });
 
         Queue::assertNotPushed(InterpretEmail::class);
-        $this->assertSame(0, Tenancy::for($this->account, fn () => EmailInterpretation::query()->count()));
+        Tenancy::for($this->account, function (): void {
+            $this->assertSame(0, Run::query()->count());
+            $this->assertSame([null, EmailSkipReason::OwnMail], Email::query()->orderBy('id')->get()->map(fn (Email $email): ?EmailSkipReason => $email->skip_reason)->all());
+        });
     }
 
     public function test_mail_the_mailbox_is_only_copied_on_is_interpreted_in_a_listening_role(): void
@@ -104,8 +114,7 @@ class InterpretEmailTest extends TestCase
         // Addressed to support@, so the mailbox under test is only copied.
         $email = Tenancy::for($this->account, fn () => app(StoreGmailMessage::class)->store($this->mailbox, GmailFixtures::message('cc'), EmailSource::Push));
 
-        Queue::assertPushed(InterpretEmail::class, fn (InterpretEmail $job) => $job->emailId === $email->id);
-        $this->assertSame(InterpretationMode::Copied, Tenancy::for($this->account, fn () => $email->interpretation()->sole()->mode));
+        Queue::assertPushed(InterpretEmail::class, fn (InterpretEmail $job) => $job->emailId === $email->id && $job->mode === InterpretationMode::Copied);
     }
 
     public function test_automated_mail_is_not_interpreted(): void
@@ -143,11 +152,12 @@ class InterpretEmailTest extends TestCase
         Queue::assertPushed(InterpretEmail::class, fn (InterpretEmail $job) => $job->emailId === $inside->id);
 
         foreach ([$outside, $ignored] as $email) {
-            $interpretation = Tenancy::for($this->account, fn () => $email->interpretation()->sole());
+            $interpretation = Tenancy::for($this->account, fn () => new Interpreted($email));
 
-            $this->assertSame(InterpretationStatus::Skipped, $interpretation->status);
-            $this->assertSame(SenderAccess::Ignore, $interpretation->sender_access);
-            $this->assertSame(__('The sender is outside the rules of this mailbox.'), $interpretation->error);
+            // Left alone before anything else: the reason, and no run.
+            $this->assertSame(EmailSkipReason::SenderNotAllowed, $interpretation->skip_reason);
+            $this->assertNull($interpretation->run);
+            $this->assertSame(__('The sender is outside the rules of this mailbox.'), $this->leftAlone($email));
         }
     }
 
@@ -166,8 +176,8 @@ class InterpretEmailTest extends TestCase
         });
 
         Queue::assertPushed(InterpretEmail::class, 2);
-        $this->assertSame(SenderAccess::Learn, Tenancy::for($this->account, fn () => $anna->interpretation()->sole()->sender_access));
-        $this->assertSame(SenderAccess::LearnAndAnswer, Tenancy::for($this->account, fn () => $piet->interpretation()->sole()->sender_access));
+        Queue::assertPushed(InterpretEmail::class, fn (InterpretEmail $job) => $job->emailId === $anna->id && $job->access === SenderAccess::Learn);
+        Queue::assertPushed(InterpretEmail::class, fn (InterpretEmail $job) => $job->emailId === $piet->id && $job->access === SenderAccess::LearnAndAnswer);
     }
 
     public function test_a_sender_howy_may_only_answer_is_left_alone_when_the_mailbox_is_only_copied(): void
@@ -180,10 +190,10 @@ class InterpretEmailTest extends TestCase
 
         Queue::assertNotPushed(InterpretEmail::class);
 
-        $interpretation = Tenancy::for($this->account, fn () => $email->interpretation()->sole());
-        $this->assertSame(InterpretationStatus::Skipped, $interpretation->status);
-        $this->assertSame(InterpretationMode::Copied, $interpretation->mode);
-        $this->assertSame(__('Howy only answers this sender, and was only copied on this mail.'), $interpretation->error);
+        $interpretation = Tenancy::for($this->account, fn () => new Interpreted($email));
+        $this->assertSame(EmailSkipReason::CopiedNotLearning, $interpretation->skip_reason);
+        $this->assertNull($interpretation->run);
+        $this->assertSame(__('Howy only answers this sender, and was only copied on this mail.'), $this->leftAlone($email));
     }
 
     public function test_a_mailbox_on_a_public_domain_reads_only_the_senders_listed(): void
@@ -203,7 +213,7 @@ class InterpretEmailTest extends TestCase
 
         Queue::assertPushed(InterpretEmail::class, 1);
         Queue::assertPushed(InterpretEmail::class, fn (InterpretEmail $job) => $job->emailId === $listed->id);
-        $this->assertSame(InterpretationStatus::Skipped, Tenancy::for($this->account, fn () => $stranger->interpretation()->sole()->status));
+        $this->assertSame(EmailSkipReason::SenderNotAllowed, Tenancy::for($this->account, fn () => (new Interpreted($stranger))->skip_reason));
     }
 
     public function test_a_question_is_answered_from_the_knowledge_base_in_its_thread(): void
@@ -220,9 +230,10 @@ class InterpretEmailTest extends TestCase
         $email = $this->email(['content_text' => "Hoeveel vakantiedagen heb ik?\n\nTom (tom@haarlem.nl)"]);
         $interpretation = $this->interpret($email);
 
-        $this->assertSame(InterpretationStatus::Done, $interpretation->status);
+        $this->assertTrue($interpretation->wasRead());
+        $this->assertSame(RunStatus::Done, $interpretation->run?->status);
         $this->assertSame(EmailIntent::Question, $interpretation->intent);
-        $this->assertSame(InterpretationOutcome::Answered, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Answered, $interpretation->outcome);
         $this->assertSame('Hoeveel vakantiedagen heb ik per jaar?', $interpretation->question);
         $this->assertSame('document', $interpretation->citations[0]['type'] ?? null);
         $this->assertSame($fact->document_id, $interpretation->citations[0]['id'] ?? null);
@@ -260,6 +271,28 @@ class InterpretEmailTest extends TestCase
         $this->assertTrue(Tenancy::for($this->account, fn () => AiUsageRecord::query()->where('step', 'mail_answer')->exists()));
     }
 
+    public function test_why_it_read_and_answered_so_is_kept(): void
+    {
+        $this->fakeKnowledgeAi();
+        $this->fact(self::LEAVE);
+        $this->fakeMailAi(
+            ['reasoning' => 'De afzender vraagt naar het recht op vakantiedagen.'],
+            fn (): array => ['reasoning' => 'Geen bron noemt deeltijders.', 'answered' => false, 'answer' => '', 'sources' => []],
+        );
+
+        $interpretation = $this->interpret($this->email(['content_text' => 'Hoeveel vakantiedagen heb ik?']));
+
+        Tenancy::for($this->account, function () use ($interpretation): void {
+            $this->assertSame('De afzender vraagt naar het recht op vakantiedagen.', $interpretation->run?->reading?->reasoning);
+
+            // Without an answer too: what was looked at and why it was not enough.
+            $answer = Answer::query()->sole();
+            $this->assertNull($answer->answer);
+            $this->assertSame('Geen bron noemt deeltijders.', $answer->reasoning);
+            $this->assertCount(1, $answer->considered ?? []);
+        });
+    }
+
     public function test_an_answer_tells_the_sender_what_the_knowledge_base_does_not_know_yet(): void
     {
         $this->fakeKnowledgeAi();
@@ -274,7 +307,7 @@ class InterpretEmailTest extends TestCase
 
         $interpretation = $this->interpret($this->email());
 
-        $this->assertSame(InterpretationOutcome::Answered, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Answered, $interpretation->outcome);
         $this->assertStringContainsString('Nog niet in de kennisbank: Of je ze mag meenemen', (string) $interpretation->reply_text);
     }
 
@@ -339,7 +372,7 @@ class InterpretEmailTest extends TestCase
 
         // The classifier is told the mail was written to the mailbox alone.
         EmailClassifier::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Written to: the knowledge mailbox alone'));
-        $this->assertSame(InterpretationOutcome::Answered, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Answered, $interpretation->outcome);
         $this->assertSame(ReplyStatus::Sent, $interpretation->reply_status);
     }
 
@@ -365,7 +398,7 @@ class InterpretEmailTest extends TestCase
 
         $interpretation = $this->interpret($this->email());
 
-        $this->assertSame(InterpretationOutcome::Unsure, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Unsure, $interpretation->outcome);
         $this->assertSame('Waarschijnlijk 25 dagen.', $interpretation->answer);
         $this->assertSame(ReplyStatus::None, $interpretation->reply_status);
         Http::assertNothingSent();
@@ -378,7 +411,7 @@ class InterpretEmailTest extends TestCase
 
         $interpretation = $this->interpret($this->email());
 
-        $this->assertSame(InterpretationOutcome::NotFound, $interpretation->outcome);
+        $this->assertSame(RunOutcome::NotFound, $interpretation->outcome);
         $this->assertSame(ReplyStatus::Sent, $interpretation->reply_status);
         $this->assertStringContainsString('Hier weet de kennisbank nog niets over.', (string) $interpretation->reply_text);
 
@@ -396,7 +429,7 @@ class InterpretEmailTest extends TestCase
         $email = $this->email(['subject' => 'Thuiswerkvergoeding']);
         $interpretation = $this->interpret($email);
 
-        $this->assertSame(InterpretationOutcome::Added, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Added, $interpretation->outcome);
         $this->assertSame(ReplyStatus::None, $interpretation->reply_status);
         $this->assertTrue($interpretation->needs_review);
         $this->assertSame('new', $interpretation->statements[0]['verdict'] ?? null);
@@ -418,7 +451,7 @@ class InterpretEmailTest extends TestCase
 
         $admin = User::factory()->withAccount($this->account)->create();
         $this->actingAs($admin)
-            ->post(route('emails.statements.approve', ['email' => $email, 'statement' => 0]))
+            ->post(route('emails.statements.approve', [$email, $interpretation->statementModels[0]]))
             ->assertRedirect();
 
         $this->assertSame($email->id, $search()->facts[0]->emailId ?? null);
@@ -449,7 +482,7 @@ class InterpretEmailTest extends TestCase
 
         $interpretation = $this->interpret($this->email());
 
-        $this->assertSame(InterpretationOutcome::Duplicate, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Duplicate, $interpretation->outcome);
         $this->assertSame($existing->id, $interpretation->statements[0]['existing_fact_id'] ?? null);
         $this->assertSame(1, Tenancy::for($this->account, fn () => KnowledgeFact::query()->count()));
         FactConflictChecker::assertNeverPrompted();
@@ -475,7 +508,7 @@ class InterpretEmailTest extends TestCase
 
         $interpretation = $this->interpret($this->email());
 
-        $this->assertSame(InterpretationOutcome::Conflict, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Conflict, $interpretation->outcome);
         $this->assertSame('conflict', $interpretation->statements[0]['verdict'] ?? null);
         $this->assertSame(self::LEAVE, $interpretation->statements[0]['existing_statement'] ?? null);
         $this->assertSame('new', $interpretation->statements[1]['verdict'] ?? null);
@@ -527,9 +560,9 @@ class InterpretEmailTest extends TestCase
         $interpretation = $this->interpret($this->arrived($this->email()));
 
         $this->assertSame(EmailIntent::Question, $interpretation->intent);
-        $this->assertSame(InterpretationOutcome::NoAction, $interpretation->outcome);
+        $this->assertSame(RunOutcome::NoAction, $interpretation->outcome);
         $this->assertSame(ReplyStatus::None, $interpretation->reply_status);
-        $this->assertSame(__('Not answered: Howy only learns from this sender.'), app(InterpretationPresenter::class)->full($interpretation)['note']);
+        $this->assertSame('sender_not_answered', $interpretation->run?->reading?->decisions[0]['reason'] ?? null);
         QuestionAnswerer::assertNeverPrompted();
         Http::assertNothingSent();
     }
@@ -544,9 +577,9 @@ class InterpretEmailTest extends TestCase
         $interpretation = $this->interpret($this->arrived($this->email()));
 
         $this->assertSame(SenderAccess::Answer, $interpretation->sender_access);
-        $this->assertSame(InterpretationOutcome::Answered, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Answered, $interpretation->outcome);
         $this->assertSame(ReplyStatus::Sent, $interpretation->reply_status);
-        $this->assertNull(app(InterpretationPresenter::class)->full($interpretation)['note']);
+        $this->assertSame('asked_to_howy', $interpretation->run?->reading?->decisions[0]['reason'] ?? null);
     }
 
     public function test_information_from_a_sender_howy_may_only_answer_is_not_learned(): void
@@ -560,9 +593,9 @@ class InterpretEmailTest extends TestCase
         $interpretation = $this->interpret($this->arrived($this->email(['content_text' => 'De thuiswerkvergoeding wordt 3 euro per dag.'])));
 
         $this->assertSame(EmailIntent::Information, $interpretation->intent);
-        $this->assertSame(InterpretationOutcome::NoAction, $interpretation->outcome);
-        $this->assertNull($interpretation->statements);
-        $this->assertSame(__('Not learned: Howy only answers this sender.'), app(InterpretationPresenter::class)->full($interpretation)['note']);
+        $this->assertSame(RunOutcome::NoAction, $interpretation->outcome);
+        $this->assertSame([], $interpretation->statements);
+        $this->assertSame('sender_not_learned_from', $interpretation->run?->reading?->decisions[1]['reason'] ?? null);
         $this->assertSame(0, Tenancy::for($this->account, fn () => KnowledgeFact::query()->count()));
         // Not marked as read: forwarded later by someone Howy learns from, it is still new.
         $this->assertSame(0, Tenancy::for($this->account, fn () => EmailFingerprint::query()->count()));
@@ -585,7 +618,7 @@ class InterpretEmailTest extends TestCase
 
         $interpretation = $this->interpret($this->arrived($this->email()));
 
-        $this->assertSame(InterpretationOutcome::Conflict, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Conflict, $interpretation->outcome);
         $this->assertSame(ReplyStatus::None, $interpretation->reply_status);
         $this->assertNull($interpretation->reply_text);
         Http::assertNothingSent();
@@ -603,7 +636,7 @@ class InterpretEmailTest extends TestCase
         $interpretation = $this->interpret($email, force: true);
 
         $this->assertSame(SenderAccess::LearnAndAnswer, $interpretation->sender_access);
-        $this->assertSame(InterpretationOutcome::Added, $interpretation->outcome);
+        $this->assertSame(RunOutcome::Added, $interpretation->outcome);
     }
 
     public function test_a_reply_goes_out_once_even_when_the_mail_is_interpreted_again(): void
@@ -627,8 +660,8 @@ class InterpretEmailTest extends TestCase
 
         $interpretation = $this->interpret($this->email());
 
-        $this->assertSame(InterpretationStatus::Skipped, $interpretation->status);
-        $this->assertNotNull($interpretation->error);
+        $this->assertSame(EmailSkipReason::NoAiProvider, $interpretation->skip_reason);
+        $this->assertNull($interpretation->run);
         Http::assertNothingSent();
     }
 
@@ -647,8 +680,8 @@ class InterpretEmailTest extends TestCase
             $this->assertSame('Provider down', $exception->getMessage());
         }
 
-        $interpretation = Tenancy::for($this->account, fn () => $email->interpretation()->sole());
-        $this->assertSame(InterpretationStatus::Failed, $interpretation->status);
+        $interpretation = Tenancy::for($this->account, fn () => new Interpreted($email));
+        $this->assertSame(RunStatus::Failed, $interpretation->run?->status);
         $this->assertSame('Provider down', $interpretation->error);
     }
 
@@ -660,7 +693,7 @@ class InterpretEmailTest extends TestCase
         $interpretation = $this->interpret($this->email());
 
         $this->assertSame(EmailIntent::Other, $interpretation->intent);
-        $this->assertSame(InterpretationOutcome::NoAction, $interpretation->outcome);
+        $this->assertSame(RunOutcome::NoAction, $interpretation->outcome);
         $this->assertSame(ReplyStatus::None, $interpretation->reply_status);
         Http::assertNothingSent();
     }
@@ -698,19 +731,16 @@ class InterpretEmailTest extends TestCase
     }
 
     /**
-     * The interpretation the mail's arrival leaves: in its role, with what the
-     * mailbox's rules let Howy do with the sender then.
+     * What the mail's arrival leaves: what the mailbox's rules let Howy do with
+     * the sender then, or why it is left alone.
      */
     private function arrived(Email $email): Email
     {
         Tenancy::for($this->account, function () use ($email): void {
             $eligibility = app(EmailEligibility::class);
 
-            EmailInterpretation::query()->create([
-                'email_id' => $email->id,
-                'mode' => $eligibility->role($email, $this->mailbox),
-                'sender_access' => $eligibility->access($email, $this->mailbox),
-            ]);
+            $this->access[$email->id] = $eligibility->access($email, $this->mailbox);
+            $email->forceFill(['skip_reason' => $eligibility->skipReason($email, $this->mailbox)])->save();
         });
 
         return $email;
@@ -734,11 +764,16 @@ class InterpretEmailTest extends TestCase
         });
     }
 
-    private function interpret(Email $email, bool $force = false): EmailInterpretation
+    private function interpret(Email $email, bool $force = false): Interpreted
     {
-        Tenancy::for($this->account, fn () => InterpretEmail::dispatchSync($email->id, $force));
+        Tenancy::for($this->account, fn () => InterpretEmail::dispatchSync($email->id, $force, access: $this->access[$email->id] ?? null));
 
-        return Tenancy::for($this->account, fn () => $email->interpretation()->sole());
+        return Tenancy::for($this->account, fn () => new Interpreted($email));
+    }
+
+    private function leftAlone(Email $email): ?string
+    {
+        return Tenancy::for($this->account, fn () => app(InterpretationPresenter::class)->leftAlone(Email::query()->findOrFail($email->id))['label'] ?? null);
     }
 
     private function fact(string $statement): KnowledgeFact

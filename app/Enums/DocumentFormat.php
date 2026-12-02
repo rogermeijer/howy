@@ -101,6 +101,27 @@ enum DocumentFormat: string
     }
 
     /**
+     * Whether what is in the file is this format, whatever its name says: a
+     * script called report.pdf is no PDF. Text can be anything but binary.
+     */
+    public function matches(string $path): bool
+    {
+        $head = (string) file_get_contents($path, length: 8192);
+
+        return match ($this) {
+            self::Pdf => str_contains(substr($head, 0, 1024), '%PDF-'),
+            self::Png => str_starts_with($head, "\x89PNG\r\n\x1A\n"),
+            self::Jpeg => str_starts_with($head, "\xFF\xD8\xFF"),
+            self::Gif => str_starts_with($head, 'GIF87a') || str_starts_with($head, 'GIF89a'),
+            self::Webp => str_starts_with($head, 'RIFF') && substr($head, 8, 4) === 'WEBP',
+            self::Docx, self::Pptx, self::Xlsx, self::Odt => str_starts_with($head, "PK\x03\x04"),
+            self::Rtf => str_starts_with(ltrim($head), '{\rtf'),
+            // UTF-16 text has NULs, and says so first.
+            default => ! str_contains($head, "\0") || str_starts_with($head, "\xFF\xFE") || str_starts_with($head, "\xFE\xFF"),
+        };
+    }
+
+    /**
      * Shown in the browser rather than downloaded.
      */
     public function opensInline(): bool

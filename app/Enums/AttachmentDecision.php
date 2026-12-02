@@ -27,4 +27,18 @@ enum AttachmentDecision: string
     case Forwarded = 'forwarded';
 
     case Failed = 'failed';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::New => __('Taken in'),
+            self::Known => __('Already in the knowledge base'),
+            self::Ignored => __('Not added'),
+            self::Unsupported => __('Cannot be read'),
+            self::TooLarge => __('Too large'),
+            self::Decorative => __('Image too small to read'),
+            self::Forwarded => __('Read as forwarded mail'),
+            self::Failed => __('Could not be fetched'),
+        };
+    }
 }

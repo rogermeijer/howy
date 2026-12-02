@@ -2,14 +2,14 @@
 
 namespace App\Jobs\Knowledge;
 
-use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\Ai\Batch\BatchRunner;
 use App\Services\Knowledge\Enrichment\SectionEnrichment;
-use App\Services\Knowledge\StepRecorder;
+use App\Services\Runs\LearnRunFinisher;
+use App\Services\Runs\RunRecorder;
 use Throwable;
 
 /**
@@ -19,26 +19,25 @@ use Throwable;
  */
 class EnrichDocumentVersion extends KnowledgeJob
 {
-    public function handle(AiGateway $ai, SectionEnrichment $enrichment, StepRecorder $steps, BatchRunner $batches): void
+    public function handle(AiGateway $ai, SectionEnrichment $enrichment, RunRecorder $steps, BatchRunner $batches, LearnRunFinisher $finisher): void
     {
         $version = DocumentVersion::query()->with('document')->findOrFail($this->versionId);
+        $run = $this->currentRun();
 
         if (! $ai->enabled()) {
-            $steps->skip($version, ProcessingStep::Enrich, 'No AI provider configured.');
-            $version->update(['status' => $version->isApproved() ? ProcessingStatus::Ready : ProcessingStatus::Review]);
+            $steps->skip($run, RunStepType::Enrich, 'No AI provider configured.');
+            $finisher->finish($run, $version);
 
             return;
         }
-
-        $version->update(['status' => ProcessingStatus::Enriching]);
 
         $carried = $enrichment->carryOver($version);
         $pending = $enrichment->pending($version);
         $meta = ['carried_summaries' => $carried['summaries'], 'carried_facts' => $carried['facts'], 'expired_facts' => $carried['expired'], 'requests' => $pending->count()];
 
         if ($pending->isEmpty()) {
-            $steps->finish($steps->start($version, ProcessingStep::Enrich, meta: $meta));
-            FinishEnrichment::dispatch($version->id);
+            $steps->finish($steps->start($run, RunStepType::Enrich, meta: $meta));
+            FinishEnrichment::dispatch($version->id, $run->id);
 
             return;
         }
@@ -47,12 +46,12 @@ class EnrichDocumentVersion extends KnowledgeJob
 
         if (config('knowledge.enrichment.mode') === 'batch') {
             // Collected by knowledge:poll-batches when the provider is done.
-            $steps->start($version, ProcessingStep::Enrich, $batches->submit($requests), $meta);
+            $steps->start($run, RunStepType::Enrich, $batches->submit($requests), $meta);
 
             return;
         }
 
-        $record = $steps->start($version, ProcessingStep::Enrich, meta: $meta);
+        $record = $steps->start($run, RunStepType::Enrich, meta: $meta);
         $facts = 0;
         $failed = 0;
 
@@ -74,11 +73,11 @@ class EnrichDocumentVersion extends KnowledgeJob
         );
 
         if ($failed === count($requests)) {
-            $version->update(['status' => $version->settledStatus(), 'error' => __('The summaries could not be made.')]);
+            $finisher->finish($run, $version, (string) __('The summaries could not be made.'));
 
             return;
         }
 
-        FinishEnrichment::dispatch($version->id);
+        FinishEnrichment::dispatch($version->id, $run->id);
     }
 }

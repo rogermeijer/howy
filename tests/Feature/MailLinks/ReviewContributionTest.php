@@ -2,18 +2,23 @@
 
 namespace Tests\Feature\MailLinks;
 
-use App\Enums\InterpretationOutcome;
 use App\Enums\MailLinkPurpose;
+use App\Enums\RunOutcome;
+use App\Enums\StatementReviewStatus;
+use App\Enums\StatementVerdict;
 use App\Facades\Tenancy;
 use App\Models\Account;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
 use App\Models\Mailbox;
+use App\Models\Statement;
 use App\Models\User;
 use App\Services\Knowledge\Review\ApprovalQueue;
+use App\Services\Mail\Interpretation\StatementReview;
 use App\Services\Mail\MailLinks;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\ReadsMail;
+use Tests\Support\Interpreted;
 use Tests\TestCase;
 
 /**
@@ -22,7 +27,7 @@ use Tests\TestCase;
  */
 class ReviewContributionTest extends TestCase
 {
-    use RefreshDatabase;
+    use ReadsMail, RefreshDatabase;
 
     private Account $account;
 
@@ -40,16 +45,11 @@ class ReviewContributionTest extends TestCase
                 'subject' => 'Afspraken thuiswerken',
             ]);
 
-            EmailInterpretation::factory()->create([
-                'email_id' => $email->id,
-                'outcome' => InterpretationOutcome::Added,
-                'needs_review' => true,
-                'statements' => [
-                    $this->statement('Thuiswerken mag drie dagen per week.', 'pending'),
-                    $this->statement('Het kantoor is open van 8 tot 18 uur.', 'approved'),
-                    $this->statement('Parkeren kan in garage Noord.', 'pending'),
-                    [...$this->statement('De lunch begint om half een.', null), 'verdict' => 'duplicate'],
-                ],
+            $this->mailRead($email, RunOutcome::Added, statements: [
+                ['statement' => 'Thuiswerken mag drie dagen per week.'],
+                ['statement' => 'Het kantoor is open van 8 tot 18 uur.', 'review' => StatementReviewStatus::Approved],
+                ['statement' => 'Parkeren kan in garage Noord.'],
+                ['statement' => 'De lunch begint om half een.', 'verdict' => StatementVerdict::Duplicate, 'review' => null],
             ]);
 
             return $email;
@@ -72,9 +72,9 @@ class ReviewContributionTest extends TestCase
     {
         $this->post(route('mail-links.review.store', $this->token()), [
             'requests' => [
-                0 => ['choice' => 'withdraw'],
-                1 => ['choice' => 'correct', 'correction' => 'Het kantoor sluit om 17 uur.'],
-                2 => ['choice' => 'keep'],
+                $this->id(0) => ['choice' => 'withdraw'],
+                $this->id(1) => ['choice' => 'correct', 'correction' => 'Het kantoor sluit om 17 uur.'],
+                $this->id(2) => ['choice' => 'keep'],
             ],
         ])->assertSessionHasNoErrors()->assertRedirect();
 
@@ -89,8 +89,8 @@ class ReviewContributionTest extends TestCase
         $this->assertSame('approved', $statements[1]['review']);
         $this->assertSame('pending', $statements[2]['review']);
         $this->assertSame(
-            [[0, 'withdraw', null, true], [1, 'correct', 'Het kantoor sluit om 17 uur.', false]],
-            array_map(fn (array $request): array => [$request['statement'], $request['choice'], $request['correction'], $request['handled_at'] !== null], $interpretation->sender_feedback ?? []),
+            [['withdraw', null, true], ['correct', 'Het kantoor sluit om 17 uur.', false], [null, null, false]],
+            array_map(fn (Statement $statement): array => [$statement->sender_choice, $statement->sender_correction, $statement->sender_handled_at !== null], array_slice($interpretation->statementModels, 0, 3)),
         );
         $this->assertTrue($interpretation->needs_review);
     }
@@ -99,34 +99,34 @@ class ReviewContributionTest extends TestCase
     {
         $admin = User::factory()->withAccount($this->account)->create();
         $this->post(route('mail-links.review.store', $this->token()), [
-            'requests' => [1 => ['choice' => 'correct', 'correction' => 'Het kantoor sluit om 17 uur.']],
+            'requests' => [$this->id(1) => ['choice' => 'correct', 'correction' => 'Het kantoor sluit om 17 uur.']],
         ]);
         Tenancy::for($this->account, function (): void {
-            $interpretation = $this->interpretation();
-            $statements = $interpretation->statements ?? [];
-            $statements[0]['review'] = 'approved';
-            $statements[2]['review'] = 'approved';
-            $interpretation->forceFill(['statements' => $statements])->save();
+            $admin = User::query()->firstOrFail();
+
+            foreach ([0, 2] as $position) {
+                app(StatementReview::class)->approve(Statement::query()->findOrFail($this->id($position)), $admin);
+            }
         });
 
         // Waiting for an admin: on the mail, in the approvals and in their count.
         $this->actingAs($admin)
             ->get(route('emails.show', $this->email))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('messages.0.interpretation.statements.1.senderRequest.choice', 'correct')
-                ->where('messages.0.interpretation.statements.1.senderRequest.correction', 'Het kantoor sluit om 17 uur.'));
+                ->where('messages.0.runs.1.details.statements.1.senderRequest.choice', 'correct')
+                ->where('messages.0.runs.1.details.statements.1.senderRequest.correction', 'Het kantoor sluit om 17 uur.'));
 
         $this->actingAs($admin)
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->has('mails', 1)
-                ->has('mails.0.statements', 1)
-                ->where('mails.0.statements.0.index', 1));
+                ->has('groups', 1)
+                ->has('groups.0.statements', 1)
+                ->where('groups.0.statements.0.id', $this->id(1)));
 
         $this->assertSame(1, Tenancy::for($this->account, fn () => app(ApprovalQueue::class)->count()));
 
         $this->actingAs($admin)
-            ->post(route('emails.statements.handled', [$this->email, 1]))
+            ->post(route('emails.statements.handled', [$this->email, $this->id(1)]))
             ->assertRedirect();
 
         $this->assertFalse($this->interpretation()->needs_review);
@@ -135,16 +135,16 @@ class ReviewContributionTest extends TestCase
 
     public function test_a_correction_says_what_is_right(): void
     {
-        $this->post(route('mail-links.review.store', $this->token()), ['requests' => [2 => ['choice' => 'correct', 'correction' => '']]])
-            ->assertSessionHasErrors('requests.2.correction');
+        $this->post(route('mail-links.review.store', $this->token()), ['requests' => [$this->id(2) => ['choice' => 'correct', 'correction' => '']]])
+            ->assertSessionHasErrors('requests.'.$this->id(2).'.correction');
 
-        $this->post(route('mail-links.review.store', $this->token()), ['requests' => [2 => ['choice' => 'correct', 'correction' => 'Garage Zuid.']]])
+        $this->post(route('mail-links.review.store', $this->token()), ['requests' => [$this->id(2) => ['choice' => 'correct', 'correction' => 'Garage Zuid.']]])
             ->assertSessionHasNoErrors();
 
         // Waiting still, so out at once; the correction stays for an admin.
         $interpretation = $this->interpretation();
         $this->assertSame('rejected', ($interpretation->statements ?? [])[2]['review']);
-        $this->assertNull(($interpretation->sender_feedback ?? [])[0]['handled_at']);
+        $this->assertTrue($interpretation->statementModels[2]->hasOpenRequest());
     }
 
     public function test_an_expired_link_offers_a_new_one_and_changes_nothing(): void
@@ -155,7 +155,7 @@ class ReviewContributionTest extends TestCase
         $this->get(route('mail-links.review.show', $token))
             ->assertInertia(fn (Assert $page) => $page->component('mail-links/expired'));
 
-        $this->post(route('mail-links.review.store', $token), ['requests' => [0 => ['choice' => 'withdraw']]]);
+        $this->post(route('mail-links.review.store', $token), ['requests' => [$this->id(0) => ['choice' => 'withdraw']]]);
         $this->assertSame('pending', ($this->interpretation()->statements ?? [])[0]['review']);
     }
 
@@ -163,14 +163,14 @@ class ReviewContributionTest extends TestCase
     {
         $theirs = Tenancy::for(Account::factory()->create(), function (): Email {
             $email = Email::factory()->create(['mailbox_id' => Mailbox::factory()->create(['email_address' => 'howy@elders.nl'])->id]);
-            EmailInterpretation::factory()->create(['email_id' => $email->id, 'statements' => [$this->statement('Iets.', 'pending')]]);
+            $this->mailRead($email, RunOutcome::Added, statements: [['statement' => 'Iets.']]);
 
             return $email;
         });
         $token = app(MailLinks::class)->token(MailLinkPurpose::Review, $theirs->id, 'anna@noordkade.nl', 'nl', $this->account->id);
 
         $this->get(route('mail-links.review.show', $token))->assertNotFound();
-        $this->post(route('mail-links.review.store', $token), ['requests' => [0 => ['choice' => 'withdraw']]])->assertNotFound();
+        $this->post(route('mail-links.review.store', $token), ['requests' => [$this->id(0) => ['choice' => 'withdraw']]])->assertNotFound();
     }
 
     private function token(): string
@@ -178,20 +178,16 @@ class ReviewContributionTest extends TestCase
         return Tenancy::for($this->account, fn () => app(MailLinks::class)->token(MailLinkPurpose::Review, $this->email->id, 'anna@noordkade.nl', 'nl'));
     }
 
-    private function interpretation(): EmailInterpretation
+    private function interpretation(): Interpreted
     {
-        return Tenancy::for($this->account, fn () => EmailInterpretation::query()->where('email_id', $this->email->id)->sole());
+        return Tenancy::for($this->account, fn () => new Interpreted($this->email));
     }
 
     /**
-     * @return array<string, mixed>
+     * The id of one of the mail's statements, by its place in it.
      */
-    private function statement(string $text, ?string $review): array
+    private function id(int $position): int
     {
-        return [
-            'statement' => $text, 'subject' => 'kantoor', 'valid_from' => null, 'verdict' => 'new',
-            'fact_id' => null, 'existing_fact_id' => null, 'existing_statement' => null, 'explanation' => null,
-            'flag' => null, 'review' => $review, 'reviewed_by' => null, 'reviewed_at' => null,
-        ];
+        return $this->interpretation()->statementModels[$position]->id;
     }
 }

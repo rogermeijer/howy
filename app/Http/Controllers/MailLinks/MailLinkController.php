@@ -9,9 +9,9 @@ use App\Http\Controllers\Controller;
 use App\Mail\Content\MailRenderer;
 use App\Mail\Flow\FlowMails;
 use App\Mail\Flow\FlowRecipient;
+use App\Models\Answer;
 use App\Models\Colleague;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
 use App\Models\Mailbox;
 use App\Services\Mail\HowyMailer;
 use App\Services\Mail\MailLink;
@@ -77,7 +77,7 @@ class MailLinkController extends Controller
     public static function mailboxFor(MailLink $link): ?Mailbox
     {
         return match ($link->purpose) {
-            MailLinkPurpose::Rate => EmailInterpretation::query()->with('email.mailbox')->find($link->recordId)?->email?->mailbox,
+            MailLinkPurpose::Rate => Answer::query()->with('run.email.mailbox')->find($link->recordId)?->run->email?->mailbox,
             MailLinkPurpose::Review => Email::query()->with('mailbox')->find($link->recordId)?->mailbox,
             MailLinkPurpose::Unsubscribe => null,
         };

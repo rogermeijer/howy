@@ -102,7 +102,7 @@ class InboxMailboxBannerTest extends TestCase
             ->where('threads.data.1.messagesCount', 1));
     }
 
-    public function test_an_email_opens_within_its_whole_conversation_newest_first(): void
+    public function test_an_email_opens_within_its_whole_conversation_oldest_first(): void
     {
         $account = Account::factory()->create();
         $admin = User::factory()->withAccount($account)->create();
@@ -136,11 +136,11 @@ class InboxMailboxBannerTest extends TestCase
             ->where('subject', 'Planning')
             ->where('participants', ['Tom Bakker', 'Sanne de Vries'])
             ->has('messages', 2)
-            ->where('messages.0.id', $reply->id)
-            ->where('messages.0.contentHtml', '<p>Prima, tot vrijdag.</p>')
-            ->where('messages.0.excerpt', 'Prima, tot vrijdag.')
-            ->where('messages.0.quotes.0.messageId', $first->id)
-            ->where('messages.0.quotes.1.messageId', null)
-            ->where('messages.1.id', $first->id));
+            ->where('messages.0.id', $first->id)
+            ->where('messages.1.id', $reply->id)
+            ->where('messages.1.contentHtml', '<p>Prima, tot vrijdag.</p>')
+            ->where('messages.1.excerpt', 'Prima, tot vrijdag.')
+            ->where('messages.1.quotes.0.messageId', $first->id)
+            ->where('messages.1.quotes.1.messageId', null));
     }
 }

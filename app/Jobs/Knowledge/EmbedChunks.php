@@ -2,13 +2,13 @@
 
 namespace App\Jobs\Knowledge;
 
-use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
+use App\Models\RunStep;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\ChunkText;
-use App\Services\Knowledge\StepRecorder;
+use App\Services\Runs\RunRecorder;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -20,10 +20,10 @@ use Throwable;
  */
 class EmbedChunks extends KnowledgeJob
 {
-    public function handle(AiGateway $ai, StepRecorder $steps): void
+    public function handle(AiGateway $ai, RunRecorder $steps): void
     {
         $version = DocumentVersion::query()->with('document')->findOrFail($this->versionId);
-        $version->update(['status' => ProcessingStatus::Embedding]);
+        $run = $this->currentRun();
 
         $model = (string) config('knowledge.embeddings.model');
 
@@ -53,7 +53,7 @@ class EmbedChunks extends KnowledgeJob
 
         if ($ai->enabled()) {
             try {
-                $steps->run($version, ProcessingStep::Embed, $embed);
+                $steps->run($run, RunStepType::Embed, $embed);
             } catch (Throwable $e) {
                 if (! $this->isLastAttempt()) {
                     throw $e;
@@ -64,20 +64,21 @@ class EmbedChunks extends KnowledgeJob
                 $error = (string) __('Indexing for meaning failed; the document is searchable by text.');
             }
         } else {
-            $steps->skip($version, ProcessingStep::Embed, 'No AI provider configured; searchable by text only.');
+            $steps->skip($run, RunStepType::Embed, 'No AI provider configured; searchable by text only.');
         }
 
-        DB::transaction(function () use ($version, $error): void {
+        DB::transaction(function () use ($run, $version, $error): void {
             if ($version->isApproved()) {
                 $version->makeCurrent();
             }
 
-            $version->update([
-                'status' => $version->isApproved() ? ProcessingStatus::Searchable : ProcessingStatus::Embedding,
-                'processed_at' => now(),
-                'error' => $error,
-            ]);
+            $version->update(['processed_at' => now()]);
             $version->document->touch();
+            $run->update(['error' => $error]);
+
+            // From here on it is usable, whatever comes of the steps after it.
+            $step = RunStep::query()->where('run_id', $run->id)->where('step', RunStepType::Embed)->sole();
+            $step->update(['meta' => [...($step->meta ?? []), 'settled' => true]]);
         });
     }
 }

@@ -26,7 +26,8 @@ class ExtractEmailContent extends Command
 
         Account::query()->each(function (Account $account) use ($extractor, &$count): void {
             Tenancy::for($account, function () use ($extractor, &$count): void {
-                Email::query()->chunkById(200, function ($emails) use ($extractor, &$count): void {
+                // What Howy sent has its words from the mail log (SentMails).
+                Email::query()->whereNull('sent_mail_id')->chunkById(200, function ($emails) use ($extractor, &$count): void {
                     foreach ($emails as $email) {
                         $email->forceFill($extractor->extract($email->body_html, $email->body_text))->save();
                         $count++;

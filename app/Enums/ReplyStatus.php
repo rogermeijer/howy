@@ -2,8 +2,10 @@
 
 namespace App\Enums;
 
+use App\Models\OutboundMail;
+
 /**
- * Whether the reply to an interpreted mail went out.
+ * Where the reply to a mail is, as its entry in the mail log tells.
  */
 enum ReplyStatus: string
 {
@@ -19,6 +21,17 @@ enum ReplyStatus: string
     case Blocked = 'blocked';
 
     case Failed = 'failed';
+
+    public static function of(?OutboundMail $mail): self
+    {
+        return match ($mail?->status) {
+            null => self::None,
+            OutboundMailStatus::Sent => self::Sent,
+            OutboundMailStatus::Pending => self::Waiting,
+            OutboundMailStatus::Failed => self::Failed,
+            OutboundMailStatus::Skipped => $mail->skip_reason === OutboundSkipReason::NoMailbox ? self::Failed : self::Blocked,
+        };
+    }
 
     public function label(): string
     {

@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 
 /**
@@ -32,6 +33,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $mailbox_id
  * @property int|null $colleague_id
  * @property int|null $email_id
+ * @property int|null $run_id
  * @property OutboundMailKind $kind
  * @property OutboundMailStatus $status
  * @property OutboundSkipReason|null $skip_reason
@@ -53,11 +55,12 @@ use Illuminate\Support\Carbon;
  * @property-read Mailbox|null $mailbox
  * @property-read Colleague|null $colleague
  * @property-read Email|null $email
+ * @property-read Email|null $sentEmail
  * @property-read Collection<int, Email> $replies
  * @property-read int|null $replies_count
  */
 #[Fillable([
-    'mailbox_id', 'colleague_id', 'email_id', 'kind', 'status', 'skip_reason', 'recipient', 'cc',
+    'mailbox_id', 'colleague_id', 'email_id', 'run_id', 'kind', 'status', 'skip_reason', 'recipient', 'cc',
     'subject', 'text', 'html', 'headers', 'provider_thread_id',
 ])]
 class OutboundMail extends Model
@@ -102,6 +105,16 @@ class OutboundMail extends Model
     public function email(): BelongsTo
     {
         return $this->belongsTo(Email::class);
+    }
+
+    /**
+     * The mail as an email of its mailbox, once it was sent.
+     *
+     * @return HasOne<Email, $this>
+     */
+    public function sentEmail(): HasOne
+    {
+        return $this->hasOne(Email::class, 'sent_mail_id');
     }
 
     /**

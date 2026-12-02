@@ -6,9 +6,9 @@ use App\Enums\DocumentFormat;
 use App\Exceptions\DocumentExtractionException;
 use App\Models\DocumentVersion;
 use Illuminate\Contracts\Process\ProcessResult;
-use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use ZipArchive;
 
 /**
  * Reads a document version into blocks with the CLI tools: poppler for PDF,
@@ -21,6 +21,7 @@ class DocumentExtractor
     public function __construct(
         private readonly PdfXmlParser $pdf,
         private readonly PandocJsonParser $pandoc,
+        private readonly ExternalTool $tool,
     ) {}
 
     public function extract(DocumentVersion $version): ExtractedDocument
@@ -58,7 +59,11 @@ class DocumentExtractor
 
     private function extractWithPandoc(string $file, string $reader): ExtractedDocument
     {
-        $json = $this->run([$this->binary('pandoc'), "--from={$reader}", '--to=json', $file]);
+        $this->refuseBomb($file);
+
+        // Sandboxed: without it, an iframe in a HTML file makes pandoc fetch
+        // whatever address the sender wrote there, inside our network too.
+        $json = $this->run([$this->binary('pandoc'), '--sandbox', "--from={$reader}", '--to=json', $file]);
 
         $blocks = $this->pandoc->parse($json->output());
 
@@ -67,6 +72,35 @@ class DocumentExtractor
         }
 
         return new ExtractedDocument($blocks, null, [], 'pandoc');
+    }
+
+    /**
+     * Office files are zips: a small one can unpack to more than the server
+     * has. What it says it holds is enough to turn it away.
+     */
+    private function refuseBomb(string $file): void
+    {
+        if (! class_exists(ZipArchive::class)) {
+            return;
+        }
+
+        $zip = new ZipArchive;
+
+        if ($zip->open($file, ZipArchive::RDONLY) !== true) {
+            return;
+        }
+
+        $size = 0;
+
+        for ($index = 0; $index < $zip->numFiles; $index++) {
+            $size += (int) ($zip->statIndex($index)['size'] ?? 0);
+        }
+
+        $zip->close();
+
+        if ($size > (int) config('knowledge.extraction.max_unpacked_megabytes') * 1024 * 1024) {
+            throw DocumentExtractionException::unreadable(__('It unpacks to more than can be read.'));
+        }
     }
 
     /**
@@ -99,7 +133,7 @@ class DocumentExtractor
      */
     private function run(array $command, bool $encryptedHint = false): ProcessResult
     {
-        $result = Process::timeout((int) config('knowledge.extraction.timeout_seconds'))->run($command);
+        $result = $this->tool->run($command, (int) config('knowledge.extraction.timeout_seconds'));
 
         if ($result->failed()) {
             $error = trim($result->errorOutput()) ?: trim($result->output());

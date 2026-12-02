@@ -3,7 +3,6 @@
 namespace App\Services\Mail;
 
 use App\Enums\FingerprintKind;
-use App\Enums\InterpretationStatus;
 use App\Models\Email;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
@@ -93,7 +92,7 @@ class MailNovelty
             $original = Email::query()
                 ->where('message_id_header', $messageId)
                 ->whereKeyNot($email->id)
-                ->whereHas('interpretation', fn ($query) => $query->where('status', InterpretationStatus::Done))
+                ->wasRead()
                 ->value('id');
 
             if ($original !== null) {
@@ -125,7 +124,7 @@ class MailNovelty
 
         $stored = $this->quotedEmail($quote, $email, $thread);
 
-        return $stored?->interpretation?->status === InterpretationStatus::Done ? [$stored->id] : null;
+        return $stored !== null && Email::query()->whereKey($stored->id)->wasRead()->exists() ? [$stored->id] : null;
     }
 
     /**
@@ -162,7 +161,6 @@ class MailNovelty
     private function thread(Email $email): Collection
     {
         return Email::query()
-            ->with('interpretation')
             ->where('mailbox_id', $email->mailbox_id)
             ->where('provider_thread_id', $email->provider_thread_id)
             ->whereKeyNot($email->id)

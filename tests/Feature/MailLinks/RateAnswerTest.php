@@ -3,15 +3,15 @@
 namespace Tests\Feature\MailLinks;
 
 use App\Enums\AnswerRating;
-use App\Enums\InterpretationOutcome;
 use App\Enums\MailboxStatus;
 use App\Enums\MailLinkPurpose;
 use App\Enums\OutboundMailKind;
+use App\Enums\RunOutcome;
 use App\Facades\Tenancy;
 use App\Jobs\Adoption\DeliverOutboundMail;
 use App\Models\Account;
+use App\Models\Answer;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
 use App\Models\Mailbox;
 use App\Models\OutboundMail;
 use App\Models\User;
@@ -20,6 +20,7 @@ use App\Services\Mail\MailLinks;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\ReadsMail;
 use Tests\TestCase;
 
 /**
@@ -27,13 +28,13 @@ use Tests\TestCase;
  */
 class RateAnswerTest extends TestCase
 {
-    use RefreshDatabase;
+    use ReadsMail, RefreshDatabase;
 
     private Account $account;
 
     private Mailbox $mailbox;
 
-    private EmailInterpretation $answer;
+    private Answer $answer;
 
     protected function setUp(): void
     {
@@ -44,12 +45,12 @@ class RateAnswerTest extends TestCase
             $mailbox = Mailbox::factory()->create(['email_address' => 'howy@noordkade.nl']);
             $email = Email::factory()->create(['mailbox_id' => $mailbox->id, 'from_email' => 'tom@haarlem.nl', 'subject' => 'Vakantiedagen']);
 
-            return [$mailbox, EmailInterpretation::factory()->create([
-                'email_id' => $email->id,
-                'outcome' => InterpretationOutcome::Answered,
+            $read = $this->mailRead($email, RunOutcome::Answered, answer: [
                 'question' => 'Hoeveel vakantiedagen heb ik?',
                 'answer' => 'Je hebt recht op 25 vakantiedagen per jaar.',
-            ])];
+            ]);
+
+            return [$mailbox, Answer::query()->findOrFail($read->answer_id)];
         });
     }
 
@@ -102,10 +103,10 @@ class RateAnswerTest extends TestCase
         $user = User::factory()->withAccount($this->account)->create();
 
         $this->actingAs($user)
-            ->get(route('emails.show', $this->answer->email_id))
+            ->get(route('emails.show', Tenancy::for($this->account, fn () => $this->answer->run->email_id)))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('messages.0.interpretation.rating', 'valuable')
-                ->where('messages.0.interpretation.ratingNote', 'Precies wat ik zocht.'));
+                ->where('messages.0.feedback.0.rating', 'valuable')
+                ->where('messages.0.feedback.0.note', 'Precies wat ik zocht.'));
 
         $this->actingAs($user)
             ->get(route('inbox'))
@@ -161,10 +162,10 @@ class RateAnswerTest extends TestCase
 
     public function test_a_link_rates_only_its_own_accounts_answers(): void
     {
-        $theirs = Tenancy::for(Account::factory()->create(), function (): EmailInterpretation {
+        $theirs = Tenancy::for(Account::factory()->create(), function (): Answer {
             $email = Email::factory()->create(['mailbox_id' => Mailbox::factory()->create(['email_address' => 'howy@elders.nl'])->id]);
 
-            return EmailInterpretation::factory()->create(['email_id' => $email->id, 'answer' => 'Ja.']);
+            return Answer::query()->findOrFail($this->mailRead($email, RunOutcome::Answered, answer: ['answer' => 'Ja.'])->answer_id);
         });
         $token = app(MailLinks::class)->token(MailLinkPurpose::Rate, $theirs->id, 'tom@haarlem.nl', 'nl', $this->account->id);
 

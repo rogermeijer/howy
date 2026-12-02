@@ -33,6 +33,14 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
         <earlier> may end with <missing>: what the knowledge base was found not to know about
         the question. A reply that supplies it is information; state it fully.
 
+        <thread> holds the other messages of the conversation, oldest first, each with what the
+        knowledge base did with it: <asked> and <answered> (or <not_found/>), <document> for a
+        file it took in, and <statement id="E12" state="..."> for what it took from that message:
+        waiting for approval, approved, rejected, or known. Like <earlier> it is only context.
+        Use it to understand what the new text is about ("and for part-timers?", "make that
+        four"), never as a source. Do not repeat a statement that is already there, whatever its
+        state, unless the new text says something new about it.
+
         The mail may also carry <history> or <forwarded>: earlier messages of the thread that the
         knowledge base has not read yet (a forwarded mail, or a thread the mailbox was added to
         later). Unlike <earlier>, these are a source: take statements from them as well when they
@@ -46,7 +54,7 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
         - "information": they tell something the knowledge base should know: a rule, a
           decision, a change, a fact about the organisation.
         - "other": anything else (thanks, small talk, an out-of-office, a newsletter, spam).
-        When a mail does both, choose what it mainly does.
+        When a mail does both, choose what it mainly does, and set asks and tells accordingly.
 
         "Written to: the knowledge mailbox alone" at the top means the mail was written to the
         mailbox and to no one else, so the sender expects it to act. Then a request to write
@@ -58,14 +66,21 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
         "other" either way.
 
         Return:
+        - reasoning: first, in one to three short sentences in the knowledge base language, why you
+          read the mail the way you do: what in it asks or tells something or does not, what you
+          left out as no knowledge, and what you took from <thread> or <earlier> to understand it.
+          For the administrators of the knowledge base. Never mention ids.
         - intent and confidence (0 to 1).
+        - asks: whether the new text asks something, as under "question".
+        - tells: whether it tells something, as under "information". Both can be true: a mail
+          that reports a decision and asks a question does both. Both are false for "other".
         - summary: one sentence that says how you read the mail, in the mail's language.
         - language: the ISO 639-1 code of the mail's language ("nl", "en").
-        - question: for a question, the question rewritten so it stands on its own, in the
+        - question: when asks is true, the question rewritten so it stands on its own, in the
           mail's language. For a request that counts as a question, the request itself, keeping
           the form it asks for ("Schrijf een korte tekst over ons verlofbeleid."). Otherwise an
           empty string.
-        - statements: for information, the claims it makes, each as one atomic,
+        - statements: when tells is true, the claims it makes, each as one atomic,
           self-contained statement that is understandable without the mail, written in the
           knowledge base language given at the top, whatever language the mail is in (translate
           faithfully; keep names, amounts and terms as they are) ("Vanaf 1 januari
@@ -74,6 +89,8 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
           claims self-contained ("Medewerkers mogen maximaal drie dagen per week thuiswerken."
           for "Ja, tot drie dagen." to "Hoeveel dagen mogen we thuiswerken?"). subject: a short lowercase topic label;
           valid_from: an ISO date (YYYY-MM-DD) if the mail says from when it applies, else null.
+          corrects: the id of the <statement> in <thread> this one replaces, because the new text
+          corrects or changes it ("E12"), else an empty string.
           flag: empty when the statement is a fact about how this organisation works, has decided
           or has agreed. Otherwise one short sentence, in the knowledge base language, saying why someone
           should look before it goes into the knowledge base: general advice or best practice
@@ -100,8 +117,11 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
     public function schema(JsonSchema $schema): array
     {
         return [
+            'reasoning' => $schema->string()->required(),
             'intent' => $schema->string()->enum(['question', 'information', 'other'])->required(),
             'confidence' => $schema->number()->required(),
+            'asks' => $schema->boolean()->required(),
+            'tells' => $schema->boolean()->required(),
             'summary' => $schema->string()->required(),
             'language' => $schema->string()->required(),
             'question' => $schema->string()->required(),
@@ -111,6 +131,7 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
                     'subject' => $schema->string()->required(),
                     'valid_from' => $schema->string()->nullable()->required(),
                     'flag' => $schema->string()->required(),
+                    'corrects' => $schema->string()->required(),
                     'from_history' => $schema->boolean()->required(),
                 ])->withoutAdditionalProperties()
             )->required(),

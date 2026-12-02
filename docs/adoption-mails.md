@@ -201,30 +201,29 @@ the mail came from, three times an hour at most, and not while that mailbox need
   session. The page unsubscribes, or brings someone back. This link never expires. Answers still go out.
 - **Rating an answer (05).** Under every answer: Yes, Not quite, Outdated. Each opens the page with that choice
   made and room for a note; nothing is saved until it is sent, because link scanners in mail (Outlook's Safe
-  Links) open every link. Kept on the interpretation (`rating`, `rating_note`, `rated_at`), shown under the
+  Links) open every link. Kept on the answer (`rating`, `rating_note`, `rated_at`), shown under the
   answer on the mail page and as a tag in the inbox.
 - **Adjusting what was saved (04).** The button in Saved! opens what Howy took from the mail. Per statement the
   sender keeps it, takes it back, or says it is not right with a correction (`SenderFeedback`). One still
   waiting for approval is rejected at once, as by the sender. One already in the knowledge base, and any
-  correction, waits for an admin (`sender_feedback`, `needs_review`): it shows on the mail and in the approvals,
-  counts in their badge, and is marked done there.
+  correction, waits for an admin (kept on the `Statement`, with a `confirm_sender_request` step on its run): it shows
+  on the mail and in the approvals, counts in their badge, and is marked done there.
 
 ## Sending and the mail log
 
 `App\Services\Mail\HowyMailer` is the one place Howy sends from a mailbox: the flow mails
 (`toColleague()`, from the colleague's home mailbox, a message of its own) and the replies in a thread
-(`reply()`, which `ThreadReplier` uses for answers, not-found and conflict replies). Every mail is first logged
+(`logReply()`, which `ThreadReplier` uses for answers, not-found and conflict replies; each says which run it was for). Every mail is first logged
 as an `OutboundMail` (`outbound_mails`), with everything needed to send it later, and then:
 
 | Status    | When                                                                                                                                                |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sent`    | Gmail took it. A flow mail sets the colleague's step (`welcomed_at`, `explained_at`, …).                                                            |
 | `pending` | Not sent yet: about to go, or held while the mailbox needs reconnecting or Howy is paused. `adoption:send` (hourly) sends it once nothing holds it. |
-| `skipped` | It may not go: unsubscribed, Howy mails off, ignored by the rules, not allowed to write to, no mailbox.                                             |
+| `skipped` | It may not go: unsubscribed, Howy mails off, ignored by the rules, not allowed to write to, no mailbox, no recipient.                               |
 | `failed`  | Gmail refused it; the error is kept.                                                                                                                |
 
-A waiting flow mail goes only in working time; a waiting reply goes at once, and its interpretation moves from
-`reply_status` `waiting` to `sent`. Whether a flow mail may go is checked again when it goes, so someone who
+A waiting flow mail goes only in working time; a waiting reply goes at once. Whether a flow mail may go is checked again when it goes, so someone who
 unsubscribed meanwhile does not get it.
 
 **References.** A mail's `Message-ID` is `<howy.{id}.{nonce}.{signature}@{mailbox domain}>` (`MailReferences`).

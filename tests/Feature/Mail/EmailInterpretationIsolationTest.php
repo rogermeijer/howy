@@ -3,22 +3,31 @@
 namespace Tests\Feature\Mail;
 
 use App\Enums\EmailIntent;
-use App\Enums\InterpretationOutcome;
-use App\Enums\InterpretationStatus;
-use App\Enums\ReplyStatus;
+use App\Enums\OutboundMailKind;
+use App\Enums\OutboundMailStatus;
+use App\Enums\OutboundSkipReason;
+use App\Enums\RunOutcome;
+use App\Enums\StatementVerdict;
 use App\Facades\Tenancy;
 use App\Models\Account;
+use App\Models\Answer;
 use App\Models\Email;
-use App\Models\EmailInterpretation;
+use App\Models\EmailReading;
+use App\Models\KnowledgeFact;
 use App\Models\Mailbox;
+use App\Models\OutboundMail;
+use App\Models\Run;
+use App\Models\RunStep;
+use App\Models\Statement;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\ReadsMail;
 use Tests\TestCase;
 
 class EmailInterpretationIsolationTest extends TestCase
 {
-    use RefreshDatabase;
+    use ReadsMail, RefreshDatabase;
 
     public function test_the_inbox_and_the_thread_show_how_a_mail_was_read(): void
     {
@@ -27,25 +36,25 @@ class EmailInterpretationIsolationTest extends TestCase
 
         $email = Tenancy::for($account, function () {
             $email = Email::factory()->create(['mailbox_id' => Mailbox::factory()->create()->id]);
-            EmailInterpretation::factory()->create([
+            $gone = KnowledgeFact::factory()->create();
+            $this->mailRead($email, RunOutcome::Conflict, EmailIntent::Information, summary: 'Nieuwe verlofregel.', statements: [[
+                'statement' => 'Medewerkers hebben recht op 30 vakantiedagen.',
+                'subject' => 'verlof',
+                'verdict' => StatementVerdict::Conflict,
+                'existing_fact_id' => $gone->id,
+                'existing_statement' => 'Medewerkers hebben recht op 25 vakantiedagen.',
+                'explanation' => '25 tegen 30.',
+            ]]);
+            $gone->delete();
+
+            OutboundMail::factory()->create([
+                'mailbox_id' => $email->mailbox_id,
                 'email_id' => $email->id,
-                'status' => InterpretationStatus::Done,
-                'intent' => EmailIntent::Information,
-                'intent_confidence' => 0.8,
-                'outcome' => InterpretationOutcome::Conflict,
-                'summary' => 'Nieuwe verlofregel.',
-                'statements' => [[
-                    'statement' => 'Medewerkers hebben recht op 30 vakantiedagen.',
-                    'subject' => 'verlof',
-                    'valid_from' => null,
-                    'verdict' => 'conflict',
-                    'fact_id' => null,
-                    'existing_fact_id' => 999,
-                    'existing_statement' => 'Medewerkers hebben recht op 25 vakantiedagen.',
-                    'explanation' => '25 tegen 30.',
-                ]],
-                'reply_status' => ReplyStatus::Blocked,
-                'reply_text' => 'Dank voor de informatie.',
+                'run_id' => $email->learnRun?->id,
+                'kind' => OutboundMailKind::Conflict,
+                'status' => OutboundMailStatus::Skipped,
+                'skip_reason' => OutboundSkipReason::NotAllowed,
+                'text' => 'Dank voor de informatie.',
             ]);
 
             return $email;
@@ -54,19 +63,19 @@ class EmailInterpretationIsolationTest extends TestCase
         $this->actingAs($user)
             ->get(route('inbox'))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('threads.data.0.interpretation.status', 'done')
+                ->where('threads.data.0.interpretation.status', 'action_required')
                 ->where('threads.data.0.interpretation.outcome', 'conflict'));
 
         $this->actingAs($user)
             ->get(route('emails.show', $email))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('messages.0.interpretation.intent', 'information')
-                ->where('messages.0.interpretation.summary', 'Nieuwe verlofregel.')
-                ->where('messages.0.interpretation.statements.0.verdict', 'conflict')
+                ->where('messages.0.runs.0.details.reading.intent', 'information')
+                ->where('messages.0.runs.0.details.reading.summary', 'Nieuwe verlofregel.')
+                ->where('messages.0.runs.1.details.statements.0.verdict', 'conflict')
                 // The fact it was compared with is gone: no source, no error.
-                ->where('messages.0.interpretation.statements.0.existingSource', null)
-                ->where('messages.0.interpretation.replyStatus', 'blocked')
-                ->where('messages.0.interpretation.replyText', 'Dank voor de informatie.'));
+                ->where('messages.0.runs.1.details.statements.0.existingSource', null)
+                ->where('messages.0.runs.1.details.reply.status', 'blocked')
+                ->where('messages.0.runs.1.details.reply.text', 'Dank voor de informatie.'));
     }
 
     public function test_another_accounts_interpretations_stay_invisible(): void
@@ -77,13 +86,18 @@ class EmailInterpretationIsolationTest extends TestCase
 
         $email = Tenancy::for($theirs, function () {
             $email = Email::factory()->create(['mailbox_id' => Mailbox::factory()->create()->id]);
-            EmailInterpretation::factory()->create(['email_id' => $email->id, 'summary' => 'Van een ander account.']);
+            $this->mailRead($email, summary: 'Van een ander account.', answer: [], statements: [['statement' => 'Iets van hen.']]);
 
             return $email;
         });
 
-        $this->assertSame(0, Tenancy::for($ours, fn () => EmailInterpretation::query()->count()));
-        $this->assertNull(Tenancy::for($ours, fn () => EmailInterpretation::query()->where('email_id', $email->id)->first()));
+        Tenancy::for($ours, function () use ($email): void {
+            foreach ([Run::class, RunStep::class, EmailReading::class, Answer::class, Statement::class] as $model) {
+                $this->assertSame(0, $model::query()->count(), $model);
+            }
+
+            $this->assertNull(Run::query()->where('email_id', $email->id)->first());
+        });
 
         $this->actingAs($user)->get(route('emails.show', $email))->assertNotFound();
         $this->actingAs($user)
@@ -91,12 +105,12 @@ class EmailInterpretationIsolationTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->has('threads.data', 0));
     }
 
-    public function test_an_interpretation_takes_its_account_from_the_context(): void
+    public function test_a_run_takes_its_account_from_the_context(): void
     {
         $account = Account::factory()->create();
 
-        $interpretation = Tenancy::for($account, fn () => EmailInterpretation::factory()->create());
+        $run = Tenancy::for($account, fn () => Run::factory()->create());
 
-        $this->assertSame($account->id, $interpretation->account_id);
+        $this->assertSame($account->id, $run->account_id);
     }
 }

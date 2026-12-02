@@ -15,4 +15,7 @@ enum EmailSource: string
 
     /** Imported by hand from the import dialog: stored, never interpreted. */
     case Import = 'import';
+
+    /** Sent by Howy from the mailbox: kept as it went out. */
+    case Sent = 'sent';
 }

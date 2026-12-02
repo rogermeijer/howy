@@ -22,6 +22,9 @@ enum OutboundSkipReason: string
     /** There is no mailbox to send it from. */
     case NoMailbox = 'no_mailbox';
 
+    /** Nobody to send it to: the mail it answers names no sender. */
+    case NoRecipient = 'no_recipient';
+
     public function label(): string
     {
         return match ($this) {
@@ -30,6 +33,7 @@ enum OutboundSkipReason: string
             self::Ignored => __('The rules of the mailbox ignore them'),
             self::NotAllowed => __('The rules of the mailbox do not let Howy write to them'),
             self::NoMailbox => __('There is no mailbox to send it from'),
+            self::NoRecipient => __('There is nobody to send it to'),
         };
     }
 }

@@ -2,9 +2,12 @@
 
 namespace Tests\Feature\Mail;
 
+use App\Enums\StatementVerdict;
 use App\Facades\Tenancy;
 use App\Models\Account;
+use App\Models\Statement;
 use App\Services\Mail\Interpretation\ReplyComposer;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -46,10 +49,10 @@ class ReplyComposerTest extends TestCase
 
     public function test_a_conflict_sets_each_statement_against_the_knowledge_base(): void
     {
-        $reply = $this->composer()->conflict([
-            ['statement' => 'Je krijgt 30 dagen.', 'subject' => null, 'valid_from' => null, 'verdict' => 'conflict', 'fact_id' => null, 'existing_fact_id' => 7, 'existing_statement' => 'Je krijgt 25 dagen.', 'explanation' => '25 tegen 30.'],
-            ['statement' => 'Het kantoor is dicht op 5 december.', 'subject' => null, 'valid_from' => null, 'verdict' => 'new', 'fact_id' => 8, 'existing_fact_id' => null, 'existing_statement' => null, 'explanation' => null],
-        ], [7 => ['type' => 'document', 'id' => 1, 'title' => 'Personeelshandboek', 'section_id' => null, 'heading_path' => 'Verlof', 'page' => null]], 'nl');
+        $reply = $this->composer()->conflict(new Collection([
+            new Statement(['statement' => 'Je krijgt 30 dagen.', 'verdict' => StatementVerdict::Conflict, 'existing_fact_id' => 7, 'existing_statement' => 'Je krijgt 25 dagen.', 'explanation' => '25 tegen 30.']),
+            new Statement(['statement' => 'Het kantoor is dicht op 5 december.', 'verdict' => StatementVerdict::New]),
+        ]), [7 => ['type' => 'document', 'id' => 1, 'title' => 'Personeelshandboek', 'section_id' => null, 'heading_path' => 'Verlof', 'page' => null]], 'nl');
 
         foreach (['Ter goedkeuring', 'Eén punt spreekt de kennisbank tegen', 'Het andere punt uit je mail staat nu in de kennisbank.', 'Jij schreef', 'Je krijgt 30 dagen.', 'De kennisbank zegt', 'Je krijgt 25 dagen.', 'Personeelshandboek, § Verlof', '25 tegen 30.', 'Wat nu', 'Toegevoegd:', 'Het kantoor is dicht op 5 december.'] as $expected) {
             $this->assertStringContainsString($expected, $reply->html);

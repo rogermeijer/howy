@@ -1,4 +1,5 @@
 import { Form, useForm } from '@inertiajs/react';
+import { WithHowy } from '@/components/brand/howy-name';
 import KnowledgeTopicController from '@/actions/App/Http/Controllers/Knowledge/KnowledgeTopicController';
 import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
@@ -80,13 +81,17 @@ export function TopicFormDialog({
                     {topic ? t('Rename folder') : t('New folder')}
                 </DialogTitle>
                 <DialogDescription className="cc-caption">
-                    {topic
-                        ? t(
-                              'A renamed folder counts as yours: AI will not change it again.',
-                          )
-                        : t('Folders go at most :depth levels deep.', {
-                              depth: maxDepth,
-                          })}
+                    {topic ? (
+                        <WithHowy
+                            text={t(
+                                'A renamed folder counts as yours: Howy will not change it again.',
+                            )}
+                        />
+                    ) : (
+                        t('Folders go at most :depth levels deep.', {
+                            depth: maxDepth,
+                        })
+                    )}
                 </DialogDescription>
                 <form onSubmit={submit} className="flex flex-col gap-5">
                     <div className="grid gap-2">

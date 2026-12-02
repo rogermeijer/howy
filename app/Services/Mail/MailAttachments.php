@@ -6,9 +6,12 @@ use App\Enums\AttachmentDecision;
 use App\Enums\DocumentFormat;
 use App\Enums\DocumentType;
 use App\Enums\Locale;
+use App\Enums\RunTrigger;
 use App\Facades\Tenancy;
 use App\Models\DocumentVersion;
 use App\Models\Email;
+use App\Models\EmailAttachment;
+use App\Models\Run;
 use App\Services\Gmail\GmailClient;
 use App\Services\Knowledge\DocumentIntake;
 use App\Services\Knowledge\IntakeSource;
@@ -29,8 +32,9 @@ use Throwable;
  * which decides what is knowledge; those go through the document intake and
  * wait for approval like an upload.
  *
- * The decision is written onto the mail's attachment list, so a mail read
- * again does not decide twice.
+ * The decision is kept per attachment (EmailAttachment), apart from the mail,
+ * so a mail read again does not decide twice. One that could not be downloaded
+ * is tried again.
  *
  * @phpstan-import-type Attachment from Email
  */
@@ -47,18 +51,20 @@ class MailAttachments
             return new PreparedAttachments;
         }
 
-        $attachments = $email->attachments ?? [];
+        $decided = $this->decisions($email);
         $files = [];
 
-        foreach ($attachments as $index => $attachment) {
-            if (($attachment['decision'] ?? null) !== null) {
+        foreach ($email->attachments ?? [] as $index => $attachment) {
+            $decision = $decided[$index] ?? null;
+
+            if ($decision?->decision !== null && $decision->decision !== AttachmentDecision::Failed) {
                 continue;
             }
 
             $screened = $this->screen($attachment);
 
             if ($screened !== null) {
-                $attachments[$index]['decision'] = $screened->value;
+                $this->record($email, $index, $attachment, ['decision' => $screened]);
 
                 continue;
             }
@@ -67,29 +73,57 @@ class MailAttachments
                 $file = $this->download($email, $attachment);
             } catch (Throwable $e) {
                 report($e);
-                $attachments[$index] = [...$attachment, 'decision' => AttachmentDecision::Failed->value, 'reason' => Str::limit($e->getMessage(), 200)];
+                $this->record($email, $index, $attachment, ['decision' => AttachmentDecision::Failed, 'reason' => Str::limit($e->getMessage(), 200)]);
 
                 continue;
             }
 
-            $sha256 = (string) hash_file('sha256', $file);
-            $attachments[$index]['sha256'] = $sha256;
-            $known = DocumentVersion::query()->where('sha256', $sha256)->first();
-
-            if ($known !== null) {
-                $this->intake->addSource($known, IntakeSource::mail($email), $attachment['filename']);
-                $attachments[$index] = [...$attachments[$index], 'decision' => AttachmentDecision::Known->value, 'document_version_id' => $known->id];
+            // It is not what its name says: nothing to read, and not kept.
+            if (DocumentFormat::detect($attachment['filename'], $attachment['mime_type'])?->matches($file) !== true) {
+                $this->record($email, $index, $attachment, ['decision' => AttachmentDecision::Unsupported]);
                 @unlink($file);
 
                 continue;
             }
 
+            $sha256 = (string) hash_file('sha256', $file);
+            $known = DocumentVersion::query()->where('sha256', $sha256)->first();
+
+            if ($known !== null) {
+                $this->intake->addSource($known, IntakeSource::mail($email), $attachment['filename']);
+                $this->record($email, $index, $attachment, ['sha256' => $sha256, 'decision' => AttachmentDecision::Known, 'reason' => null, 'document_version_id' => $known->id]);
+                @unlink($file);
+
+                continue;
+            }
+
+            $this->record($email, $index, $attachment, ['sha256' => $sha256, 'decision' => null, 'reason' => null]);
             $files[$index] = $file;
         }
 
-        $this->save($email, $attachments);
-
         return new PreparedAttachments($files);
+    }
+
+    /**
+     * What was decided about each attachment, by its place in the mail's list.
+     *
+     * @return array<int, EmailAttachment>
+     */
+    public function decisions(Email $email): array
+    {
+        $rows = $email->attachmentDecisions()->with('documentVersion.document')->get();
+        $found = [];
+
+        foreach ($email->attachments ?? [] as $index => $attachment) {
+            $part = $attachment['part_id'] ?? null;
+            $row = ($part !== null ? $rows->firstWhere('part_id', $part) : null) ?? $rows->firstWhere('position', $index);
+
+            if ($row !== null) {
+                $found[$index] = $row;
+            }
+        }
+
+        return $found;
     }
 
     /**
@@ -99,14 +133,10 @@ class MailAttachments
     public function prompt(Email $email, PreparedAttachments $prepared): ?string
     {
         $lines = [];
-        $known = DocumentVersion::query()
-            ->with('document')
-            ->whereKey(array_filter(array_column($email->attachments ?? [], 'document_version_id')))
-            ->get()
-            ->keyBy('id');
+        $decisions = $this->decisions($email);
 
         foreach ($email->attachments ?? [] as $index => $attachment) {
-            $version = $known->get((int) ($attachment['document_version_id'] ?? 0));
+            $version = ($decisions[$index] ?? null)?->documentVersion;
             $format = DocumentFormat::detect($attachment['filename'], $attachment['mime_type']);
 
             if (! $prepared->has($index) && $version === null) {
@@ -124,99 +154,108 @@ class MailAttachments
 
     /**
      * Act on the classifier's verdicts: knowledge goes in as a new document,
-     * the rest is left out with its reason. An attachment without a verdict
-     * stays undecided, for an administrator to add by hand.
+     * learned from in a run of its own, the rest is left out with its reason.
+     * An attachment without a verdict stays undecided, for an administrator to
+     * add by hand.
      *
      * @param  array<mixed>  $verdicts
      */
-    public function apply(Email $email, PreparedAttachments $prepared, array $verdicts, ?string $summary, ?string $language): void
+    public function apply(Email $email, PreparedAttachments $prepared, array $verdicts, ?string $summary, ?string $language, Run $run): void
     {
         // In one transaction, so the pipeline of what goes in starts only
         // once the mail says what its attachments became.
-        DB::transaction(fn () => $this->decide($email, $prepared, $verdicts, $summary, $language));
+        DB::transaction(fn () => $this->decide($email, $prepared, $verdicts, $summary, $language, $run));
     }
 
     /**
      * @param  array<mixed>  $verdicts
      */
-    private function decide(Email $email, PreparedAttachments $prepared, array $verdicts, ?string $summary, ?string $language): void
+    private function decide(Email $email, PreparedAttachments $prepared, array $verdicts, ?string $summary, ?string $language, Run $run): void
     {
-        $attachments = $email->attachments ?? [];
-
         foreach ($verdicts as $verdict) {
             $index = is_array($verdict) ? (int) substr((string) ($verdict['id'] ?? ''), 1) - 1 : -1;
             $path = $prepared->path($index);
+            $attachment = ($email->attachments ?? [])[$index] ?? null;
 
-            if ($path === null || ! isset($attachments[$index])) {
+            if ($path === null || $attachment === null) {
                 continue;
             }
 
             $reason = trim((string) ($verdict['reason'] ?? '')) ?: null;
 
             if (($verdict['use'] ?? null) !== 'knowledge') {
-                $attachments[$index] = [...$attachments[$index], 'decision' => AttachmentDecision::Ignored->value, 'reason' => $reason];
+                $this->record($email, $index, $attachment, ['decision' => AttachmentDecision::Ignored, 'reason' => $reason, 'run_id' => $run->id]);
 
                 continue;
             }
 
             $context = implode(' ', array_filter([$summary, $reason]));
-            $attachments[$index] = $this->takeIn($email, $attachments[$index], $path, $context !== '' ? $context : null, $language);
+            $this->takeIn($email, $index, $attachment, $path, $context !== '' ? $context : null, $language, $run, $reason);
         }
-
-        $this->save($email, $attachments);
     }
 
     /**
      * An administrator adds an attachment by hand: one that was left out, or
-     * came with mail Howy did not read.
+     * came with mail Howy did not read. Its run hangs under the mail's, when
+     * the mail was read.
      */
     public function addByHand(Email $email, int $index): ?DocumentVersion
     {
-        $attachments = $email->attachments ?? [];
-        $attachment = $attachments[$index] ?? null;
+        $attachment = ($email->attachments ?? [])[$index] ?? null;
 
-        if ($attachment === null) {
-            return null;
-        }
+        $format = $attachment === null ? null : DocumentFormat::detect($attachment['filename'], $attachment['mime_type']);
 
-        if (DocumentFormat::detect($attachment['filename'], $attachment['mime_type']) === null) {
+        if ($attachment === null || $format === null) {
             return null;
         }
 
         $file = $this->download($email, $attachment);
+        $read = $email->readRun;
 
         try {
-            DB::transaction(function () use ($email, &$attachments, $index, $attachment, $file): void {
-                $attachments[$index] = $this->takeIn($email, $attachment, $file, null, $email->interpretation?->language);
-                $this->save($email, $attachments);
-            });
+            if (! $format->matches($file)) {
+                $this->record($email, $index, $attachment, ['decision' => AttachmentDecision::Unsupported]);
+
+                return null;
+            }
+
+            return DB::transaction(fn (): DocumentVersion => $this->takeIn($email, $index, $attachment, $file, null, $read?->reading?->language, $read));
         } finally {
             @unlink($file);
         }
-
-        $id = $attachments[$index]['document_version_id'] ?? null;
-
-        return $id === null ? null : DocumentVersion::query()->find($id);
     }
 
     /**
      * @param  Attachment  $attachment
-     * @return Attachment
      */
-    private function takeIn(Email $email, array $attachment, string $path, ?string $context, ?string $language): array
+    private function takeIn(Email $email, int $index, array $attachment, string $path, ?string $context, ?string $language, ?Run $run, ?string $reason = null): DocumentVersion
     {
-        $version = $this->intake->newDocument($path, $attachment['filename'], IntakeSource::mail($email, $context), [
+        $version = $this->intake->newDocument($path, $attachment['filename'], IntakeSource::mail($email, $context, RunTrigger::Attachment, $run), [
             'type' => DocumentType::Other,
             'is_core' => false,
             'language' => Locale::tryFrom((string) $language) ?? Tenancy::account()->locale,
         ]);
 
-        return [
-            ...$attachment,
+        $this->record($email, $index, $attachment, [
             'sha256' => $version->sha256,
-            'decision' => ($version->wasRecentlyCreated ? AttachmentDecision::New : AttachmentDecision::Known)->value,
+            'decision' => $version->wasRecentlyCreated ? AttachmentDecision::New : AttachmentDecision::Known,
+            'reason' => $reason,
             'document_version_id' => $version->id,
-        ];
+            'run_id' => $run?->id,
+        ]);
+
+        return $version;
+    }
+
+    /**
+     * @param  Attachment  $attachment
+     * @param  array<string, mixed>  $values
+     */
+    private function record(Email $email, int $index, array $attachment, array $values): void
+    {
+        $row = $this->decisions($email)[$index] ?? new EmailAttachment(['email_id' => $email->id]);
+
+        $row->fill(['position' => $index, 'part_id' => $attachment['part_id'] ?? null, ...$values])->save();
     }
 
     /**
@@ -241,9 +280,11 @@ class MailAttachments
     }
 
     /**
+     * The file itself, from the mailbox it came in on.
+     *
      * @param  Attachment  $attachment
      */
-    private function download(Email $email, array $attachment): string
+    public function contents(Email $email, array $attachment): string
     {
         $mailbox = $email->mailbox;
 
@@ -251,22 +292,23 @@ class MailAttachments
             throw new \RuntimeException((string) __('The mailbox is no longer connected.'));
         }
 
-        $bytes = GmailClient::for($mailbox)->attachment($email->provider_message_id, $attachment['attachment_id']);
+        return GmailClient::for($mailbox)->attachment($email->provider_message_id, $attachment['attachment_id']);
+    }
+
+    /**
+     * @param  Attachment  $attachment
+     */
+    private function download(Email $email, array $attachment): string
+    {
+        $bytes = $this->contents($email, $attachment);
 
         $base = (string) tempnam(sys_get_temp_dir(), 'cc-attachment-');
-        $file = $base.'.'.Str::lower(pathinfo($attachment['filename'], PATHINFO_EXTENSION));
+        // Our extension for it, never the one the sender wrote.
+        $file = $base.'.'.(DocumentFormat::detect($attachment['filename'], $attachment['mime_type'])?->extension() ?? 'bin');
         file_put_contents($file, $bytes);
         @unlink($base);
 
         return $file;
-    }
-
-    /**
-     * @param  list<Attachment>  $attachments
-     */
-    private function save(Email $email, array $attachments): void
-    {
-        $email->forceFill(['attachments' => $attachments])->save();
     }
 
     private function mask(string $text): string

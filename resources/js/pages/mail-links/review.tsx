@@ -12,7 +12,7 @@ import review from '@/routes/mail-links/review';
 type Choice = 'keep' | 'withdraw' | 'correct';
 
 type Statement = {
-    index: number;
+    id: number;
     statement: string;
     review: 'pending' | 'approved' | 'rejected' | null;
     bySender: boolean;
@@ -48,7 +48,7 @@ export default function Review({
     const [choices, setChoices] = useState<Record<number, Choice>>(() =>
         Object.fromEntries(
             open.map((statement) => [
-                statement.index,
+                statement.id,
                 statement.request?.choice ?? 'keep',
             ]),
         ),
@@ -95,7 +95,7 @@ export default function Review({
                         <ul className="flex flex-col gap-3">
                             {statements.map((statement) => (
                                 <li
-                                    key={statement.index}
+                                    key={statement.id}
                                     className="flex flex-col gap-3 rounded-xl border-[1.5px] border-cc-border bg-cc-panel px-4 py-3.5"
                                 >
                                     <p className="text-[15px] leading-[1.55]">
@@ -121,8 +121,8 @@ export default function Review({
                                         <>
                                             <input
                                                 type="hidden"
-                                                name={`requests[${statement.index}][choice]`}
-                                                value={choices[statement.index]}
+                                                name={`requests[${statement.id}][choice]`}
+                                                value={choices[statement.id]}
                                             />
                                             <div
                                                 role="radiogroup"
@@ -136,20 +136,20 @@ export default function Review({
                                                         role="radio"
                                                         aria-checked={
                                                             choices[
-                                                                statement.index
+                                                                statement.id
                                                             ] === option.value
                                                         }
                                                         onClick={() =>
                                                             setChoices({
                                                                 ...choices,
-                                                                [statement.index]:
+                                                                [statement.id]:
                                                                     option.value,
                                                             })
                                                         }
                                                         className={cn(
                                                             'h-9 rounded-full border-[1.5px] px-4 text-[13px] font-semibold transition-colors',
                                                             choices[
-                                                                statement.index
+                                                                statement.id
                                                             ] === option.value
                                                                 ? 'border-cc-ink bg-cc-ink text-cc-bg'
                                                                 : 'border-cc-border-strong bg-cc-panel text-cc-ink hover:border-cc-ink',
@@ -159,11 +159,11 @@ export default function Review({
                                                     </button>
                                                 ))}
                                             </div>
-                                            {choices[statement.index] ===
+                                            {choices[statement.id] ===
                                                 'correct' && (
                                                 <div className="grid gap-1.5">
                                                     <Textarea
-                                                        name={`requests[${statement.index}][correction]`}
+                                                        name={`requests[${statement.id}][correction]`}
                                                         defaultValue={
                                                             statement.request
                                                                 ?.correction ??
@@ -180,7 +180,7 @@ export default function Review({
                                                     <InputError
                                                         message={
                                                             errors[
-                                                                `requests.${statement.index}.correction`
+                                                                `requests.${statement.id}.correction`
                                                             ]
                                                         }
                                                     />

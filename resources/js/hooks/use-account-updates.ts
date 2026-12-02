@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import type { Auth } from '@/types';
 
 /** Mirrors App\Enums\AccountTopic. */
-export type AccountTopic = 'mail' | 'sent-mails' | 'approvals';
+export type AccountTopic = 'mail' | 'sent-mails' | 'approvals' | 'runs';
 
 /**
  * Reload some of the page's props whenever the account says that topic

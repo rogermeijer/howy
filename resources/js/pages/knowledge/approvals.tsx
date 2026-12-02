@@ -1,13 +1,12 @@
-import { Head, Link, router } from '@inertiajs/react';
-import { Check, FileText, Mail, Upload, X } from 'lucide-react';
-import { useState } from 'react';
-import EmailStatementController from '@/actions/App/Http/Controllers/EmailStatementController';
+import { Head, Link } from '@inertiajs/react';
+import { FileText, Mail, Upload } from 'lucide-react';
 import { WithHowy } from '@/components/brand/howy-name';
 import { PageHeader } from '@/components/cc/page-header';
 import { Tag } from '@/components/cc/tag';
 import { EmailSourceChip } from '@/components/knowledge/source-chip';
 import { SenderRequestNote } from '@/components/mail/sender-request';
 import { StatementCard } from '@/components/mail/statement-card';
+import { StatementDecision } from '@/components/mail/statement-decision';
 import { Button } from '@/components/ui/button';
 import { useFormatDate } from '@/hooks/use-format-date';
 import { useAccountUpdates } from '@/hooks/use-account-updates';
@@ -15,27 +14,23 @@ import { useTranslations } from '@/hooks/use-translations';
 import { knowledge } from '@/routes';
 import emailRoutes from '@/routes/emails';
 import documentRoutes from '@/routes/knowledge/documents';
-import type {
-    ApprovalDocument,
-    ApprovalMail,
-    InterpretedStatement,
-} from '@/types';
+import type { ApprovalDocument, ApprovalGroup } from '@/types';
 
 type Props = {
-    documents: ApprovalDocument[];
-    mails: ApprovalMail[];
+    groups: ApprovalGroup[];
 };
 
 /**
- * Everything that waits before it reaches the knowledge base, in one place:
- * processed documents, uploaded or mailed, each judged on its own page; and
- * what mail would add or change, decided here, statement by statement.
+ * Everything that waits before it reaches the knowledge base, in one place,
+ * with what one mail brought together: processed documents, each judged on
+ * its own page, and what mail would add or change, decided here, statement by
+ * statement.
  */
-export default function Approvals({ documents, mails }: Props) {
+export default function Approvals({ groups }: Props) {
     const t = useTranslations();
 
     // What comes to wait, or is dealt with elsewhere, shows as it happens.
-    useAccountUpdates('approvals', ['documents', 'mails']);
+    useAccountUpdates('approvals', ['groups']);
 
     return (
         <>
@@ -67,41 +62,36 @@ export default function Approvals({ documents, mails }: Props) {
                     }
                 />
 
-                {documents.length === 0 && mails.length === 0 && (
+                {groups.length === 0 && (
                     <div className="cc-panel cc-caption px-6 py-10 text-center">
                         {t('Nothing waits for your approval.')}
                     </div>
                 )}
 
-                {documents.length > 0 && (
-                    <section className="flex flex-col gap-3">
-                        <h2 className="cc-label">
-                            {t('Documents (:count)', {
-                                count: documents.length,
-                            })}
-                        </h2>
-                        <div className="cc-panel overflow-hidden">
-                            {documents.map((document) => (
-                                <DocumentRow
-                                    key={document.versionId}
-                                    document={document}
+                {groups.length > 0 && (
+                    <div className="flex flex-col gap-4">
+                        {groups.map((group) =>
+                            group.mail ? (
+                                <MailCard
+                                    key={group.id}
+                                    mail={group.mail}
+                                    group={group}
                                 />
-                            ))}
-                        </div>
-                    </section>
-                )}
-
-                {mails.length > 0 && (
-                    <section className="flex flex-col gap-3">
-                        <h2 className="cc-label">
-                            {t('From mail (:count)', { count: mails.length })}
-                        </h2>
-                        <div className="flex flex-col gap-4">
-                            {mails.map((mail) => (
-                                <MailCard key={mail.emailId} mail={mail} />
-                            ))}
-                        </div>
-                    </section>
+                            ) : (
+                                <div
+                                    key={group.id}
+                                    className="cc-panel overflow-hidden"
+                                >
+                                    {group.documents.map((document) => (
+                                        <DocumentRow
+                                            key={document.versionId}
+                                            document={document}
+                                        />
+                                    ))}
+                                </div>
+                            ),
+                        )}
+                    </div>
                 )}
             </div>
         </>
@@ -201,7 +191,14 @@ function DocumentRow({ document }: { document: ApprovalDocument }) {
     );
 }
 
-function MailCard({ mail }: { mail: ApprovalMail }) {
+/** What one mail brought: its documents, then its statements. */
+function MailCard({
+    mail,
+    group,
+}: {
+    mail: NonNullable<ApprovalGroup['mail']>;
+    group: ApprovalGroup;
+}) {
     const t = useTranslations();
     const formatDate = useFormatDate();
 
@@ -239,88 +236,30 @@ function MailCard({ mail }: { mail: ApprovalMail }) {
                 </p>
             )}
 
-            <ul className="flex flex-col gap-3">
-                {mail.statements.map((statement) => (
-                    <StatementCard
-                        key={statement.index}
-                        statement={statement}
-                        light
-                    >
-                        <SenderRequestNote statement={statement} />
-                        <Decision
-                            emailId={mail.emailId}
-                            statement={statement}
+            {group.documents.length > 0 && (
+                <div className="overflow-hidden rounded-xl border border-cc-border">
+                    {group.documents.map((document) => (
+                        <DocumentRow
+                            key={document.versionId}
+                            document={document}
                         />
-                    </StatementCard>
-                ))}
-            </ul>
+                    ))}
+                </div>
+            )}
+
+            {group.statements.length > 0 && (
+                <ul className="flex flex-col gap-3">
+                    {group.statements.map((statement) => (
+                        <StatementCard key={statement.id} statement={statement}>
+                            <SenderRequestNote statement={statement} />
+                            <StatementDecision
+                                emailId={mail.emailId}
+                                statement={statement}
+                            />
+                        </StatementCard>
+                    ))}
+                </ul>
+            )}
         </article>
-    );
-}
-
-function Decision({
-    emailId,
-    statement,
-}: {
-    emailId: number;
-    statement: InterpretedStatement;
-}) {
-    const t = useTranslations();
-    const [busy, setBusy] = useState(false);
-
-    const decide = (action: 'approve' | 'reject' | 'handled') =>
-        router.post(
-            EmailStatementController[action].url({
-                email: emailId,
-                statement: statement.index,
-            }),
-            {},
-            {
-                preserveScroll: true,
-                onStart: () => setBusy(true),
-                onFinish: () => setBusy(false),
-            },
-        );
-
-    // In the knowledge base already: the sender's request is for an admin to
-    // deal with by hand, and then to mark done.
-    if (statement.review !== 'pending') {
-        return (
-            <div className="flex flex-wrap gap-2 pt-1">
-                <Button
-                    variant="outline"
-                    className="h-10"
-                    disabled={busy}
-                    onClick={() => decide('handled')}
-                >
-                    <Check />
-                    {t('Mark as done')}
-                </Button>
-            </div>
-        );
-    }
-
-    return (
-        <div className="flex flex-wrap gap-2 pt-1">
-            <Button
-                className="h-10"
-                disabled={busy}
-                onClick={() => decide('approve')}
-            >
-                <Check />
-                {statement.verdict === 'conflict'
-                    ? t('Approve change')
-                    : t('Add to knowledge base')}
-            </Button>
-            <Button
-                variant="outline"
-                className="h-10"
-                disabled={busy}
-                onClick={() => decide('reject')}
-            >
-                <X />
-                {t('Reject')}
-            </Button>
-        </div>
     );
 }

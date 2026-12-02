@@ -2,10 +2,12 @@
 
 namespace Tests\Feature\Knowledge;
 
+use App\Enums\ProcessingStatus;
 use App\Facades\Tenancy;
 use App\Models\Account;
 use App\Models\Document;
 use App\Models\DocumentSection;
+use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeTopic;
@@ -88,6 +90,8 @@ class KnowledgeSnapshotTest extends TestCase
 
             $document = Document::query()->with('currentVersion')->sole();
             $this->assertNotNull($document->currentVersion);
+            $this->assertSame(ProcessingStatus::Ready, $document->status());
+            $this->assertGreaterThan(5, $document->currentVersion->currentRun?->steps->count());
             Storage::disk('knowledge')->assertExists($document->currentVersion->path);
             Storage::disk('knowledge')->assertExists((string) $document->currentVersion->extracted_path);
 
@@ -98,6 +102,41 @@ class KnowledgeSnapshotTest extends TestCase
 
         // The source account is untouched.
         Tenancy::for($source, fn () => $this->assertSame($before, $this->fingerprint()));
+    }
+
+    public function test_a_snapshot_from_before_runs_still_imports(): void
+    {
+        Storage::fake('knowledge');
+        $account = Account::factory()->create();
+        $directory = $this->directory;
+        File::ensureDirectoryExists("{$directory}/files");
+
+        $row = fn (int $id, string $status, ?string $approved): array => [
+            'id' => $id, 'document_id' => 1, 'version_number' => $id, 'original_filename' => 'a.pdf', 'mime_type' => 'application/pdf', 'size_bytes' => 1,
+            'sha256' => str_repeat((string) $id, 64), 'status' => $status, 'error' => $status === 'rejected' ? 'Waarom.' : null, 'approved_at' => $approved,
+            'created_at' => '2026-11-01 10:00:00', 'updated_at' => '2026-11-01 10:00:00', 'processed_at' => '2026-11-01 10:00:00', 'file' => "{$id}.pdf", 'extracted' => null, 'uploaded_by' => null,
+        ];
+
+        foreach ([1, 2, 3] as $id) {
+            file_put_contents("{$directory}/files/{$id}.pdf", 'x');
+        }
+
+        file_put_contents("{$directory}/oud.json.gz", (string) gzencode((string) json_encode([
+            'format' => 1,
+            'documents' => [['id' => 1, 'title' => 'Handboek', 'type' => 'handbook', 'is_core' => true, 'language' => 'nl', 'current_version_id' => 1, 'uploaded_by' => null]],
+            'versions' => [$row(1, 'ready', '2026-11-01 10:00:00'), $row(2, 'rejected', null), $row(3, 'review', null)],
+            'steps' => [['id' => 1, 'document_version_id' => 1, 'step' => 'extract', 'status' => 'succeeded', 'attempts' => 1, 'meta' => '{}']],
+        ])));
+
+        Tenancy::for($account, function () use ($directory): void {
+            app(KnowledgeSnapshot::class)->import("{$directory}/oud.json.gz", 'knowledge');
+
+            $versions = DocumentVersion::query()->orderBy('version_number')->get();
+            $this->assertSame([ProcessingStatus::Ready, ProcessingStatus::Rejected, ProcessingStatus::Review], $versions->map(fn (DocumentVersion $version) => $version->displayStatus())->all());
+            $this->assertSame('Waarom.', $versions[1]->rejection_reason);
+            $this->assertTrue($versions[2]->awaitsApproval());
+            $this->assertSame(1, $versions[0]->currentRun?->steps->count());
+        });
     }
 
     /**

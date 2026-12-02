@@ -3,14 +3,14 @@
 namespace Tests\Feature\Knowledge;
 
 use App\Enums\ProcessingStatus;
-use App\Enums\ProcessingStep;
+use App\Enums\RunStepType;
 use App\Enums\StepStatus;
 use App\Facades\Tenancy;
 use App\Models\Account;
 use App\Models\AiUsageRecord;
-use App\Models\DocumentProcessingStep;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
+use App\Models\RunStep;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -90,28 +90,28 @@ class EnrichmentBatchTest extends TestCase
         $this->assertFalse($this->submitted[0]['body']['store']);
 
         Tenancy::for($account, function () {
-            $this->assertSame(ProcessingStatus::Enriching, DocumentVersion::query()->sole()->status);
-            $step = DocumentProcessingStep::query()->where('step', ProcessingStep::Enrich)->sole();
+            $this->assertSame(ProcessingStatus::Enriching, DocumentVersion::query()->sole()->displayStatus());
+            $step = RunStep::query()->where('step', RunStepType::Enrich)->sole();
             $this->assertSame(StepStatus::Running, $step->status);
             $this->assertSame('batch_1', $step->provider_batch_id);
         });
 
         // Not done yet: nothing changes.
         $this->artisan('knowledge:poll-batches')->assertSuccessful();
-        Tenancy::for($account, fn () => $this->assertSame(ProcessingStatus::Enriching, DocumentVersion::query()->sole()->status));
+        Tenancy::for($account, fn () => $this->assertSame(ProcessingStatus::Enriching, DocumentVersion::query()->sole()->displayStatus()));
 
         $this->batchStatus = 'completed';
         $this->artisan('knowledge:poll-batches')->assertSuccessful();
 
         Tenancy::for($account, function () {
             // Fully processed; it waits for an administrator before it counts.
-            $this->assertSame(ProcessingStatus::Review, DocumentVersion::query()->sole()->status);
+            $this->assertSame(ProcessingStatus::Review, DocumentVersion::query()->sole()->displayStatus());
 
             $section = DocumentSection::query()->where('heading', '3 Ziekmelding')->sole();
             $this->assertSame('Batchsamenvatting.', $section->summary?->text);
             $this->assertSame('2026-01-01', $section->facts()->sole()->valid_from?->toDateString());
 
-            $this->assertSame(StepStatus::Succeeded, DocumentProcessingStep::query()->where('step', ProcessingStep::Enrich)->sole()->status);
+            $this->assertSame(StepStatus::Succeeded, RunStep::query()->where('step', RunStepType::Enrich)->sole()->status);
 
             // Batch usage is recorded at half price.
             $batch = AiUsageRecord::query()->where('is_batch', true)->get();

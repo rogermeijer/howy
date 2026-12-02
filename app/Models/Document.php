@@ -71,7 +71,7 @@ class Document extends Model
     {
         return $this->hasOne(DocumentVersion::class)->ofMany(
             ['version_number' => 'max'],
-            fn (Builder $query) => $query->where('status', '!=', ProcessingStatus::Rejected),
+            fn (Builder $query) => $query->whereNull('rejected_at'),
         );
     }
 
@@ -108,7 +108,7 @@ class Document extends Model
      */
     public function scopeListed(Builder $query): Builder
     {
-        return $query->whereHas('versions', fn (Builder $versions) => $versions->where('status', '!=', ProcessingStatus::Rejected));
+        return $query->whereHas('versions', fn (Builder $versions) => $versions->whereNull('rejected_at'));
     }
 
     /**
@@ -116,7 +116,7 @@ class Document extends Model
      */
     public function status(): ProcessingStatus
     {
-        return $this->latestVersion->status ?? ProcessingStatus::Queued;
+        return $this->latestVersion?->displayStatus() ?? ProcessingStatus::Queued;
     }
 
     /**

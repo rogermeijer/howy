@@ -2,12 +2,12 @@
 
 namespace App\Http\Controllers\Knowledge;
 
-use App\Enums\ProcessingStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Knowledge\StoreDocumentVersionRequest;
 use App\Models\Document;
 use App\Models\DocumentVersion;
 use App\Services\Knowledge\DocumentUploader;
+use App\Support\FileName;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
@@ -37,11 +37,11 @@ class DocumentVersionController extends Controller
     public function file(Document $document, DocumentVersion $version): StreamedResponse
     {
         // A rejected version keeps its row, not its file.
-        abort_if($version->status === ProcessingStatus::Rejected, 404);
+        abort_if($version->isRejected(), 404);
 
         return Storage::disk($version->disk)->response(
             $version->path,
-            $version->original_filename,
+            FileName::clean($version->original_filename),
             ['Content-Type' => $version->mime_type, 'X-Content-Type-Options' => 'nosniff'],
             $version->format()->opensInline() ? 'inline' : 'attachment',
         );

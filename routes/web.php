@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AccountSwitcherController;
+use App\Http\Controllers\ActivityController;
 use App\Http\Controllers\Auth\RegistrationCodeController;
 use App\Http\Controllers\BetaAccessRequestController;
 use App\Http\Controllers\Colleagues\ColleagueController;
@@ -85,22 +86,32 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
     Route::get('inbox', [InboxController::class, 'index'])->name('inbox');
 
     Route::get('emails/{email}', [EmailController::class, 'show'])->name('emails.show');
+    Route::get('emails/{email}/attachments/{attachment}', [EmailAttachmentController::class, 'show'])
+        ->whereNumber('attachment')
+        ->name('emails.attachments.show');
 
     // What a mail would add to the knowledge base: its admins decide, as they
     // curate it, from the knowledge base's approvals (knowledge.approvals).
     Route::middleware('account.admin')->group(function () {
         Route::post('emails/{email}/statements/{statement}/approve', [EmailStatementController::class, 'approve'])
-            ->whereNumber('statement')
+            ->scopeBindings()
             ->name('emails.statements.approve');
         Route::post('emails/{email}/statements/{statement}/reject', [EmailStatementController::class, 'reject'])
-            ->whereNumber('statement')
+            ->scopeBindings()
             ->name('emails.statements.reject');
         Route::post('emails/{email}/statements/{statement}/handled', [EmailStatementController::class, 'handled'])
-            ->whereNumber('statement')
+            ->scopeBindings()
             ->name('emails.statements.handled');
         Route::post('emails/{email}/attachments/{attachment}', [EmailAttachmentController::class, 'store'])
             ->whereNumber('attachment')
             ->name('emails.attachments.store');
+    });
+
+    // What Howy does and did: every run, whatever set it off. Admins only.
+    Route::middleware('account.admin')->prefix('activity')->name('activity.')->group(function () {
+        Route::get('/', [ActivityController::class, 'index'])->name('index');
+        Route::get('{run}', [ActivityController::class, 'show'])->whereNumber('run')->name('show');
+        Route::post('{run}/rerun', [ActivityController::class, 'rerun'])->whereNumber('run')->name('rerun');
     });
 
     // The people who mail Howy: what it may do with their mail, where their
