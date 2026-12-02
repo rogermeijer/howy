@@ -21,6 +21,8 @@ use Illuminate\Support\Facades\DB;
  */
 class EntityCatalog
 {
+    public function __construct(private readonly EntityLinks $links) {}
+
     /**
      * @param  list<string>  $aliases
      */
@@ -52,8 +54,9 @@ class EntityCatalog
                 'name' => trim($name),
                 'normalized_name' => EntityNames::normalize($name),
                 'description' => $description,
-                // What it is called and what it is are part of its overview.
+                // What it is called and what it is are part of both.
                 'embedding' => null,
+                'summary_stale' => true,
             ]);
 
             $entity->identifiers()->where('kind', EntityIdentifierKind::Name)->update([
@@ -138,8 +141,8 @@ class EntityCatalog
                 EntityMention::query()->where($column, $source->id)->update([$column => $target->id]);
             }
 
-            $target->update(['summary_stale' => true]);
             $source->delete();
+            $this->links->changed($target);
         });
     }
 

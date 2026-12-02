@@ -7,7 +7,7 @@ use App\Models\EntityIdentifier;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Tenancy\Concerns\InteractsWithTenancy;
 use App\Tenancy\Contracts\TenantAware;
-use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
@@ -15,7 +15,7 @@ use Illuminate\Foundation\Queue\Queueable;
  * Embeds what the account keeps track of and has no embedding yet, or not any
  * more: its name, kind, description and other names. Unique per account.
  */
-class EmbedEntities implements ShouldBeUnique, ShouldQueue, TenantAware
+class EmbedEntities implements ShouldBeUniqueUntilProcessing, ShouldQueue, TenantAware
 {
     use InteractsWithTenancy, Queueable;
 

@@ -3,6 +3,7 @@
 namespace App\Services\Knowledge\Entities;
 
 use App\Enums\EntityOrigin;
+use App\Jobs\Knowledge\RefreshEntitySummaries;
 use App\Models\DocumentVersion;
 use App\Models\Email;
 use App\Models\Entity;
@@ -31,7 +32,7 @@ class EntityLinks
             $link->update(['origin' => EntityOrigin::Manual, 'created_by_user_id' => $by?->id]);
         }
 
-        $entity->update(['summary_stale' => true]);
+        $this->changed($entity);
 
         return $link;
     }
@@ -53,7 +54,17 @@ class EntityLinks
         }
 
         $link->delete();
-        $entity->update(['summary_stale' => true]);
+        $this->changed($entity);
+    }
+
+    /**
+     * Something about it changed: its overview is rewritten.
+     */
+    public function changed(Entity ...$entities): void
+    {
+        Entity::query()->whereKey(array_map(fn (Entity $entity): int => $entity->id, $entities))->update(['summary_stale' => true]);
+
+        RefreshEntitySummaries::dispatch();
     }
 
     /**

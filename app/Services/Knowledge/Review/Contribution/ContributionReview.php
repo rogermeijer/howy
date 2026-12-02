@@ -3,6 +3,7 @@
 namespace App\Services\Knowledge\Review\Contribution;
 
 use App\Enums\FactStatus;
+use App\Jobs\Knowledge\RefreshEntitySummaries;
 use App\Jobs\Knowledge\RefreshKnowledgeProfile;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
@@ -113,6 +114,8 @@ class ContributionReview
         if ($email !== null) {
             RefreshKnowledgeProfile::dispatch();
         }
+
+        RefreshEntitySummaries::dispatch();
 
         return $added;
     }

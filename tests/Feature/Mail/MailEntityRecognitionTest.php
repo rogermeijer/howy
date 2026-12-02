@@ -138,7 +138,8 @@ class MailEntityRecognitionTest extends TestCase
             $this->assertSame([$this->acme->id], $email->entityLinks()->pluck('entity_id')->all());
             $this->assertSame(0, EntityMentionTarget::query()->count());
             $this->assertNotNull(EntityMention::query()->sole()->settled_at);
-            $this->assertTrue($this->acme->refresh()->summary_stale);
+            // Its overview is written from it.
+            $this->assertSame('Overzicht.', $this->acme->refresh()->summary);
         });
     }
 

@@ -256,6 +256,7 @@ class RunDetails
             'context' => __('Writing context lines'),
             'summary', 'facts' => __('Summaries and facts'),
             'topics', 'topic_summary' => __('Folders'),
+            'entity_link', 'entity_match', 'entity_summary', 'entity_backfill' => __('What it is about'),
             'extraction_fallback' => __('Reading scanned pages'),
             'image_read' => __('Reading the image'),
             'document_fit' => __('Judging whether it belongs here'),

@@ -8,6 +8,7 @@ use App\Http\Requests\Knowledge\StoreEntityRelationRequest;
 use App\Models\Entity;
 use App\Models\EntityRelation;
 use App\Models\EntityRelationType;
+use App\Services\Knowledge\Entities\EntityLinks;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Validation\ValidationException;
 
@@ -16,6 +17,8 @@ use Illuminate\Validation\ValidationException;
  */
 class EntityRelationController extends Controller
 {
+    public function __construct(private readonly EntityLinks $links) {}
+
     public function store(StoreEntityRelationRequest $request, Entity $entity): RedirectResponse
     {
         $type = EntityRelationType::query()->findOrFail($request->integer('entity_relation_type_id'));
@@ -35,7 +38,7 @@ class EntityRelationController extends Controller
             ['origin' => EntityOrigin::Manual],
         );
 
-        Entity::query()->whereKey([$from->id, $to->id])->update(['summary_stale' => true]);
+        $this->links->changed($from, $to);
 
         return back();
     }
@@ -46,8 +49,8 @@ class EntityRelationController extends Controller
             abort(404);
         }
 
-        Entity::query()->whereKey([$relation->from_entity_id, $relation->to_entity_id])->update(['summary_stale' => true]);
         $relation->delete();
+        $this->links->changed($relation->from, $relation->to);
 
         return back();
     }

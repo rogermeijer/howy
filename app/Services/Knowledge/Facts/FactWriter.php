@@ -3,6 +3,7 @@
 namespace App\Services\Knowledge\Facts;
 
 use App\Enums\FactStatus;
+use App\Models\Entity;
 use App\Models\EntityLink;
 use App\Models\EntityMentionTarget;
 use App\Models\KnowledgeFact;
@@ -47,6 +48,7 @@ class FactWriter
 
             foreach ($statement->entityLinks as $link) {
                 EntityLink::create(['knowledge_fact_id' => $fact->id, ...$link->only(['entity_id', 'origin', 'confidence', 'created_by_user_id'])]);
+                Entity::query()->whereKey($link->entity_id)->update(['summary_stale' => true]);
             }
 
             foreach ($statement->mentionTargets as $target) {

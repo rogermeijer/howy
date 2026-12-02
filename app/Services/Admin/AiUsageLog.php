@@ -7,6 +7,7 @@ use App\Models\Account;
 use App\Models\AiUsageRecord;
 use App\Models\DocumentVersion;
 use App\Models\Email;
+use App\Models\Entity;
 use App\Models\KnowledgeTopic;
 use Closure;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -279,6 +280,7 @@ class AiUsageLog
             Email::class => fn ($query) => $query->select(['id', 'account_id', 'subject', 'provider_thread_id']),
             DocumentVersion::class => fn ($query) => $query->select(['id', 'account_id', 'document_id', 'version_number'])->with('document:id,title'),
             KnowledgeTopic::class => fn ($query) => $query->select(['id', 'account_id', 'name']),
+            Entity::class => fn ($query) => $query->select(['id', 'account_id', 'name']),
         ]);
     }
 
@@ -318,6 +320,7 @@ class AiUsageLog
             $subject instanceof Email => $subject->subject,
             $subject instanceof DocumentVersion => trim(($subject->document->title ?? '').' v'.$subject->version_number),
             $subject instanceof KnowledgeTopic => $subject->name,
+            $subject instanceof Entity => $subject->name,
             default => null,
         };
     }

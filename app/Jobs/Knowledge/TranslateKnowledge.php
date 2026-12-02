@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Knowledge;
 
+use App\Models\Entity;
 use App\Services\Knowledge\Translation\KnowledgeTranslation;
 use App\Tenancy\Concerns\InteractsWithTenancy;
 use App\Tenancy\Contracts\TenantAware;
@@ -33,5 +34,9 @@ class TranslateKnowledge implements ShouldQueue, TenantAware
     public function handle(KnowledgeTranslation $translation): void
     {
         $translation->run($this->folders);
+
+        // Written anew, in the language it has now.
+        Entity::query()->whereNotNull('summary')->update(['summary_stale' => true]);
+        RefreshEntitySummaries::dispatch();
     }
 }
