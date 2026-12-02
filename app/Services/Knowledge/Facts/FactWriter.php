@@ -4,6 +4,7 @@ namespace App\Services\Knowledge\Facts;
 
 use App\Enums\FactStatus;
 use App\Models\EntityLink;
+use App\Models\EntityMentionTarget;
 use App\Models\KnowledgeFact;
 use App\Models\Statement;
 use App\Services\Knowledge\Ai\AiGateway;
@@ -46,6 +47,10 @@ class FactWriter
 
             foreach ($statement->entityLinks as $link) {
                 EntityLink::create(['knowledge_fact_id' => $fact->id, ...$link->only(['entity_id', 'origin', 'confidence', 'created_by_user_id'])]);
+            }
+
+            foreach ($statement->mentionTargets as $target) {
+                EntityMentionTarget::create(['entity_mention_id' => $target->entity_mention_id, 'knowledge_fact_id' => $fact->id]);
             }
 
             return $fact;

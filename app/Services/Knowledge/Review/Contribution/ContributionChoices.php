@@ -3,10 +3,16 @@
 namespace App\Services\Knowledge\Review\Contribution;
 
 use App\Enums\AccountTopic;
+use App\Enums\MentionAnswer;
 use App\Events\AccountChanged;
 use App\Models\DocumentVersion;
+use App\Models\Entity;
+use App\Models\EntityMention;
+use App\Models\EntityType;
 use App\Models\KnowledgeFact;
 use App\Models\Run;
+use App\Models\User;
+use App\Services\Knowledge\Entities\EntityQuestions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -23,6 +29,7 @@ class ContributionChoices
     public function __construct(
         private readonly Contributions $contributions,
         private readonly ContributionPresenter $presenter,
+        private readonly EntityQuestions $questions,
     ) {}
 
     /**
@@ -50,6 +57,31 @@ class ContributionChoices
         });
 
         AccountChanged::dispatch($root->account_id, AccountTopic::Approvals);
+    }
+
+    /**
+     * What a name in it is, as it was seen.
+     *
+     * @param  array<string, string>  $seen
+     */
+    public function answer(Run $root, EntityMention $mention, array $seen, User $by, ?MentionAnswer $answer, ?Entity $entity, ?EntityType $type, ?string $name, bool $remember): void
+    {
+        DB::transaction(function () use ($root, $mention, $seen, $by, $answer, $entity, $type, $name, $remember): void {
+            $contribution = $this->contributions->of($root);
+            $claims = ContributionClaims::of($contribution);
+
+            $now = $this->presenter->seen($this->presenter->parts($contribution, $claims));
+            ksort($now);
+            ksort($seen);
+
+            if ($now !== $seen) {
+                throw ValidationException::withMessages(['seen' => __('Something changed since you opened this page. Look it over first.')]);
+            }
+
+            $group = $claims->questions->byMention($mention) ?? $this->refuse();
+
+            $this->questions->answer($group, $answer, $by, $entity, $type, $name, $remember);
+        });
     }
 
     private function choose(Contribution $contribution, ContributionClaims $claims, string $key, ?string $choice): void

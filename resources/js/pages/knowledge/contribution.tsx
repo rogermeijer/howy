@@ -9,6 +9,8 @@ import { ConflictCard } from '@/components/knowledge/check/conflict-card';
 import { DocumentPart } from '@/components/knowledge/check/document-part';
 import { KnownSource } from '@/components/knowledge/check/known-source';
 import { Pick } from '@/components/knowledge/check/pick';
+import type { QuestionAnswer } from '@/components/knowledge/check/question-card';
+import { QuestionCard } from '@/components/knowledge/check/question-card';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -64,8 +66,9 @@ export default function ContributionPage({ contribution, canManage }: Props) {
     const locked = busy || changed.length > 0;
 
     const send = (
-        visit: 'choose' | 'approve' | 'reject',
+        visit: 'choose' | 'answer' | 'approve' | 'reject',
         data: Record<string, unknown>,
+        mentionId = 0,
     ) => {
         const options = {
             preserveScroll: true,
@@ -78,9 +81,15 @@ export default function ContributionPage({ contribution, canManage }: Props) {
                 setAsking(null);
             },
         };
-        const url = ContributionController[visit].url(contribution.runId);
+        const url =
+            visit === 'answer'
+                ? ContributionController.answer.url([
+                      contribution.runId,
+                      mentionId,
+                  ])
+                : ContributionController[visit].url(contribution.runId);
 
-        if (visit === 'choose') {
+        if (visit === 'choose' || visit === 'answer') {
             router.patch(url, { seen, ...data } as never, options);
         } else {
             router.post(url, { seen, ...data } as never, options);
@@ -94,6 +103,9 @@ export default function ContributionPage({ contribution, canManage }: Props) {
                 choice,
             })),
         });
+
+    const answer = (mentionId: number, given: QuestionAnswer) =>
+        send('answer', given, mentionId);
 
     const misfits = contribution.documents.filter(
         (document) => document.misfit?.verdict === 'misfit' && !document.forced,
@@ -139,6 +151,32 @@ export default function ContributionPage({ contribution, canManage }: Props) {
                         requests={contribution.requests}
                         canManage={canManage}
                     />
+                )}
+
+                {contribution.waits && contribution.questions.length > 0 && (
+                    <Part
+                        title={t('What is this about?')}
+                        caption={
+                            counts.openQuestions > 0
+                                ? t(
+                                      'This decides what contradicts what, and who finds it later. Where Howy has no idea, choose.',
+                                  )
+                                : t(
+                                      'This decides what contradicts what, and who finds it later.',
+                                  )
+                        }
+                    >
+                        {contribution.questions.map((question) => (
+                            <QuestionCard
+                                key={question.id}
+                                question={question}
+                                types={contribution.entityTypes}
+                                canManage={decides}
+                                busy={locked}
+                                onAnswer={(given) => answer(question.id, given)}
+                            />
+                        ))}
+                    </Part>
                 )}
 
                 {misfits.length > 0 && (
@@ -339,7 +377,9 @@ export default function ContributionPage({ contribution, canManage }: Props) {
                     <Bar
                         contribution={contribution}
                         canManage={canManage}
-                        blocked={locked || counts.open > 0}
+                        blocked={
+                            locked || counts.open > 0 || contribution.judging
+                        }
                         changed={changed.length > 0}
                         onApprove={() =>
                             counts.documentsOut > 0
@@ -416,6 +456,10 @@ function changedParts(
         .map((key) => {
             if (key === 'text') {
                 return t('What the email says');
+            }
+
+            if (key === 'questions') {
+                return t('What it is about');
             }
 
             if (key === 'conflicts') {
@@ -845,7 +889,17 @@ function Bar({
     const t = useTranslations();
     const { counts } = contribution;
 
+    const conflicts = counts.open - counts.openQuestions;
+    const created = contribution.questions
+        .filter((question) => question.answer === 'new')
+        .map((question) => question.chosenName ?? question.newName ?? '');
+
     const summary = [
+        created.length > 0
+            ? t(':names is added to what is kept track of', {
+                  names: created.join(', '),
+              })
+            : null,
         counts.in === 1
             ? t('1 fact is added')
             : t(':count facts are added', { count: counts.in }),
@@ -873,16 +927,18 @@ function Bar({
                 <span className="text-[16px] leading-[1.4] font-bold">
                     {changed
                         ? t('Look over what changed first')
-                        : counts.open === 1
-                          ? t('Choose what holds for the conflict first.')
-                          : counts.open > 1
-                            ? t(
-                                  'Choose what holds for :count conflicts first.',
-                                  {
-                                      count: counts.open,
-                                  },
-                              )
-                            : summary.join(', ')}
+                        : contribution.judging
+                          ? t('Howy judges again what you changed')
+                          : counts.openQuestions > 0
+                            ? t('Choose what it is about first.')
+                            : conflicts === 1
+                              ? t('Choose what holds for the conflict first.')
+                              : conflicts > 1
+                                ? t(
+                                      'Choose what holds for :count conflicts first.',
+                                      { count: conflicts },
+                                  )
+                                : summary.join(', ')}
                 </span>
                 <span
                     className={cn('cc-caption', canManage && 'hidden sm:block')}

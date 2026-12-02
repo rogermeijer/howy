@@ -4,13 +4,20 @@ namespace App\Services\Knowledge\Review\Contribution;
 
 use App\Enums\AttachmentDecision;
 use App\Enums\DocumentFormat;
+use App\Enums\EntityIdentifierKind;
 use App\Enums\FactStatus;
+use App\Enums\MentionAnswer;
 use App\Enums\ProcessingStatus;
 use App\Enums\RunStepType;
 use App\Enums\StatementVerdict;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\EmailAttachment;
+use App\Models\Entity;
+use App\Models\EntityIdentifier;
+use App\Models\EntityMention;
+use App\Models\EntityMentionTarget;
+use App\Models\EntityType;
 use App\Models\KnowledgeFact;
 use App\Models\Run;
 use App\Models\RunStep;
@@ -60,6 +67,8 @@ class ContributionPresenter
             ],
             'brought' => $this->brought($contribution),
             ...$parts,
+            'entityTypes' => EntityType::query()->where('is_enabled', true)->orderBy('sort_order')->orderBy('name')->get()->map(fn (EntityType $type): array => ['id' => $type->id, 'name' => $type->name])->values()->all(),
+            'judging' => $claims->questions->judging(),
             'requests' => $this->requests($contribution),
             'counts' => $this->counts($claims, $parts),
             // What is on the page, so what is approved is what was seen.
@@ -71,13 +80,14 @@ class ContributionPresenter
     /**
      * What is decided on, part by part.
      *
-     * @return array{conflicts: list<array<string, mixed>>, text: array<string, mixed>|null, documents: list<array<string, mixed>>}
+     * @return array{questions: list<array<string, mixed>>, conflicts: list<array<string, mixed>>, text: array<string, mixed>|null, documents: list<array<string, mixed>>}
      */
     public function parts(Contribution $contribution, ContributionClaims $claims): array
     {
         $text = $claims->in('text');
 
         return [
+            'questions' => $this->questions($contribution, $claims),
             'conflicts' => array_values($claims->conflicts()->map(fn (Collection $group): array => $this->conflict($group, $contribution))->all()),
             'text' => $text->isEmpty() && $contribution->waitingTexts()->isEmpty() ? null : [
                 'facts' => $this->rows($text, $contribution),
@@ -93,12 +103,12 @@ class ContributionPresenter
     /**
      * A fingerprint per part.
      *
-     * @param  array{conflicts: list<array<string, mixed>>, text: array<string, mixed>|null, documents: list<array<string, mixed>>}  $parts
+     * @param  array{questions: list<array<string, mixed>>, conflicts: list<array<string, mixed>>, text: array<string, mixed>|null, documents: list<array<string, mixed>>}  $parts
      * @return array<string, string>
      */
     public function seen(array $parts): array
     {
-        $seen = ['conflicts' => $this->fingerprint($parts['conflicts'])];
+        $seen = ['conflicts' => $this->fingerprint($parts['conflicts']), 'questions' => $this->fingerprint($parts['questions'])];
 
         if ($parts['text'] !== null) {
             $seen['text'] = $this->fingerprint($parts['text']);
@@ -135,7 +145,7 @@ class ContributionPresenter
             'statements' => $claims->in('text')->count(),
             'facts' => $claims->claims->count(),
             'conflicts' => $claims->conflicts()->count(),
-            'open' => $this->openConflicts($claims),
+            'open' => $this->openConflicts($claims) + $claims->questions->open($claims->claims)->count(),
             'processing' => $contribution->texts->concat($contribution->documents)->filter(fn (Run $run): bool => $run->status->isActive() && $run->worked_at === null)->count(),
             'requests' => count($this->requests($contribution)),
         ];
@@ -144,6 +154,83 @@ class ContributionPresenter
     public function openConflicts(ContributionClaims $claims): int
     {
         return $claims->conflicts()->filter(fn (Collection $group): bool => $group->contains(fn (Claim $claim): bool => $claim->goesIn() === null))->count();
+    }
+
+    /**
+     * Names in it, and what Howy makes of them.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function questions(Contribution $contribution, ContributionClaims $claims): array
+    {
+        $open = $claims->questions->open($claims->claims);
+
+        return array_values($claims->questions->questions->map(function (Collection $group, string|int $name) use ($contribution, $open): array {
+            /** @var EntityMention $lead */
+            $lead = $group->first(fn (EntityMention $mention): bool => $mention->resolution !== null) ?? $group->first(fn (EntityMention $mention): bool => $mention->suggestion !== null) ?? $group->first();
+            $targets = $group->flatMap(fn (EntityMention $mention): Collection => $mention->targets->toBase());
+            $candidates = Entity::query()->with('type')->whereKey($group->flatMap(fn (EntityMention $mention): array => $mention->candidate_ids ?? [])->unique()->values())->get();
+            $documents = $targets->pluck('document_version_id')->filter();
+
+            return [
+                'id' => $lead->id,
+                'mention' => $lead->mention,
+                'context' => $lead->context,
+                'reason' => $lead->reason,
+                'typeId' => $lead->entity_type_id,
+                // Another organisation, or a document's: what is it to us?
+                'organisation' => $lead->suggestion === MentionAnswer::Outside || ($lead->suggestion === null && $lead->entity_type_id === null) || ($documents->isNotEmpty() && $lead->suggestion === MentionAnswer::New),
+                'suggestion' => $lead->suggestion?->value,
+                'certain' => $lead->certain,
+                'suggested' => $lead->suggestedEntity === null ? null : $this->entity($lead->suggestedEntity),
+                'newName' => $lead->new_name,
+                'candidates' => array_values($candidates->map($this->entity(...))->all()),
+                'choice' => $lead->resolution?->value,
+                'answer' => $lead->answer?->value,
+                'entity' => $lead->entity === null ? null : $this->entity($lead->entity),
+                'chosenName' => $lead->chosen_name,
+                'chosenTypeId' => $lead->chosen_type_id,
+                'remember' => $lead->remember,
+                'isName' => $this->isNameOf($lead, (string) $name),
+                'open' => $open->has($name),
+                'judging' => $group->contains(fn (EntityMention $mention): bool => $mention->judging_at !== null),
+                'statements' => $targets->pluck('statement_id')->filter()->unique()->count(),
+                'facts' => $targets->pluck('knowledge_fact_id')->filter()->unique()->count() - $this->proposedByText($targets, $contribution),
+                'documents' => array_values($contribution->waitingDocuments()->filter(fn (Run $run): bool => $documents->contains($run->document_version_id))->map(fn (Run $run): string => (string) $run->documentVersion?->document->title)->all()),
+            ];
+        })->all());
+    }
+
+    /**
+     * Facts of the mail's own statements are counted as those.
+     *
+     * @param  Collection<int, EntityMentionTarget>  $targets
+     */
+    private function proposedByText(Collection $targets, Contribution $contribution): int
+    {
+        $own = $contribution->waitingTexts()->flatMap(fn (Run $run): Collection => $run->statements->pluck('fact_id')->toBase())->filter();
+
+        return $targets->pluck('knowledge_fact_id')->filter()->unique()->intersect($own)->count();
+    }
+
+    /**
+     * @return array{id: int, name: string, type: string}
+     */
+    private function entity(Entity $entity): array
+    {
+        return ['id' => $entity->id, 'name' => $entity->name, 'type' => $entity->type->name];
+    }
+
+    /**
+     * It is written as it is called: there is nothing to remember.
+     */
+    private function isNameOf(EntityMention $mention, string $normalized): bool
+    {
+        return $mention->entity !== null && EntityIdentifier::query()
+            ->where('entity_id', $mention->entity_id)
+            ->whereIn('kind', [EntityIdentifierKind::Name, EntityIdentifierKind::Alias])
+            ->where('normalized_value', $normalized)
+            ->exists();
     }
 
     /**
@@ -238,6 +325,12 @@ class ContributionPresenter
 
         return [
             ...$this->versions->present($version),
+            // Whose it is, is asked as a name: that says whether it belongs.
+            ...($claims->questions->ofDocument($version)->isNotEmpty() ? ['misfit' => null] : []),
+            'about' => array_values($claims->questions->ofDocument($version)
+                ->filter(fn (EntityMention $mention): bool => $mention->scopeId() !== null)
+                ->map(fn (EntityMention $mention): array => ['id' => (int) $mention->scopeId(), 'name' => $mention->name()])
+                ->all()),
             'leftOut' => $decision['decision'] === Claim::OMIT,
             'forced' => $decision['forced'],
             'suggestion' => $decision['suggestion'],
@@ -457,8 +550,8 @@ class ContributionPresenter
     }
 
     /**
-     * @param  array{conflicts: list<array<string, mixed>>, text: array<string, mixed>|null, documents: list<array<string, mixed>>}  $parts
-     * @return array{in: int, replaced: int, out: int, open: int, expire: int, documentsOut: int}
+     * @param  array{questions: list<array<string, mixed>>, conflicts: list<array<string, mixed>>, text: array<string, mixed>|null, documents: list<array<string, mixed>>}  $parts
+     * @return array{in: int, replaced: int, out: int, open: int, openQuestions: int, expire: int, documentsOut: int}
      */
     private function counts(ContributionClaims $claims, array $parts): array
     {
@@ -469,7 +562,8 @@ class ContributionPresenter
             'in' => $claims->claims->filter(fn (Claim $claim): bool => $claim->goesIn() === true)->count(),
             'replaced' => $claims->conflicts()->filter(fn (Collection $group): bool => $group->contains(fn (Claim $claim): bool => $claim->replaces()))->count(),
             'out' => $claims->claims->filter(fn (Claim $claim): bool => $claim->goesIn() === false)->count(),
-            'open' => $this->openConflicts($claims),
+            'open' => $this->openConflicts($claims) + $claims->questions->open($claims->claims)->count(),
+            'openQuestions' => $claims->questions->open($claims->claims)->count(),
             'expire' => array_sum(array_map(fn (array $document): int => count($document['expiring']), $in)),
             // An older version that gives way to a newer one is not a choice.
             'documentsOut' => count($parts['documents']) - count($in) - $forced,

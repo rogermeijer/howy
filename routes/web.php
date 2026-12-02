@@ -153,6 +153,7 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
             // Everything that waits for approval, documents and mail alike.
             Route::get('approvals', [ApprovalController::class, 'index'])->name('approvals');
             Route::patch('approvals/{run}/choices', [ContributionController::class, 'choose'])->whereNumber('run')->name('contributions.choose');
+            Route::patch('approvals/{run}/mentions/{mention}', [ContributionController::class, 'answer'])->whereNumber('run')->name('contributions.answer');
             Route::post('approvals/{run}/approve', [ContributionController::class, 'approve'])->whereNumber('run')->name('contributions.approve');
             Route::post('approvals/{run}/reject', [ContributionController::class, 'reject'])->whereNumber('run')->name('contributions.reject');
 

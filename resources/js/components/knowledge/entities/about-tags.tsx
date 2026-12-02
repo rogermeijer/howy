@@ -29,18 +29,31 @@ export function AboutTags({
 
     return (
         <span className="inline-flex flex-wrap gap-1.5">
-            {about.map((entity) => (
-                <Link
-                    key={entity.id}
-                    href={entityRoutes.show(entity.id)}
-                    className={cn(
-                        shape,
-                        'border-cc-border-strong bg-cc-panel text-cc-ink hover:border-cc-ink',
-                    )}
-                >
-                    {entity.name}
-                </Link>
-            ))}
+            {about.map((entity) =>
+                // One that is yet to be added has no page.
+                entity.id < 0 ? (
+                    <span
+                        key={entity.id}
+                        className={cn(
+                            shape,
+                            'border-dashed border-cc-border-strong bg-cc-panel text-cc-ink',
+                        )}
+                    >
+                        {entity.name}
+                    </span>
+                ) : (
+                    <Link
+                        key={entity.id}
+                        href={entityRoutes.show(entity.id)}
+                        className={cn(
+                            shape,
+                            'border-cc-border-strong bg-cc-panel text-cc-ink hover:border-cc-ink',
+                        )}
+                    >
+                        {entity.name}
+                    </Link>
+                ),
+            )}
         </span>
     );
 }

@@ -58,6 +58,7 @@ use Illuminate\Support\Carbon;
  * @property-read Statement|null $replacedBy
  * @property-read Statement|null $corrects
  * @property-read Collection<int, EntityLink> $entityLinks
+ * @property-read Collection<int, EntityMentionTarget> $mentionTargets
  */
 #[Fillable([
     'run_id', 'position', 'statement', 'content_hash', 'subject', 'valid_from', 'flag', 'from_history', 'verdict',
@@ -164,6 +165,16 @@ class Statement extends Model
     public function entityLinks(): HasMany
     {
         return $this->hasMany(EntityLink::class);
+    }
+
+    /**
+     * What it is about as long as it waits.
+     *
+     * @return HasMany<EntityMentionTarget, $this>
+     */
+    public function mentionTargets(): HasMany
+    {
+        return $this->hasMany(EntityMentionTarget::class);
     }
 
     /**

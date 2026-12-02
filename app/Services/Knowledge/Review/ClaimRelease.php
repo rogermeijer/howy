@@ -37,7 +37,7 @@ class ClaimRelease
             return;
         }
 
-        foreach (KnowledgeFact::query()->with(['relatedFact', 'entityLinks'])->whereKey($factIds)->get() as $fact) {
+        foreach (KnowledgeFact::query()->with(['relatedFact', ...EntityScope::LOADS])->whereKey($factIds)->get() as $fact) {
             // Still said somewhere else, word for word, of the same: known from there.
             $twin = KnowledgeFact::query()
                 ->inScope(EntityScope::ids($fact))

@@ -6,15 +6,19 @@ use App\Enums\FactStatus;
 use App\Jobs\Knowledge\RefreshKnowledgeProfile;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
+use App\Models\EntityMention;
+use App\Models\EntityMentionTarget;
 use App\Models\KnowledgeFact;
 use App\Models\Run;
 use App\Models\Statement;
 use App\Models\User;
+use App\Services\Knowledge\Entities\EntityQuestions;
 use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Facts\FactSources;
 use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Knowledge\Review\DocumentReview;
 use App\Services\Mail\Interpretation\StatementReview;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -32,6 +36,7 @@ class ContributionReview
         private readonly DocumentReview $documents,
         private readonly FactSources $sources,
         private readonly FactWriter $facts,
+        private readonly EntityQuestions $questions,
     ) {}
 
     /**
@@ -48,6 +53,14 @@ class ContributionReview
             [$contribution, $claims] = $this->open($root, $seen);
             $email = $contribution->email;
 
+            if ($claims->questions->judging()) {
+                throw ValidationException::withMessages(['open' => __('Howy is still judging again what you changed. Try again in a moment.')]);
+            }
+
+            if ($claims->questions->open($claims->claims)->isNotEmpty()) {
+                throw ValidationException::withMessages(['open' => __('Choose for every name what it is.')]);
+            }
+
             if ($claims->open()->isNotEmpty()) {
                 throw ValidationException::withMessages(['open' => __('Choose for every conflict what holds.')]);
             }
@@ -60,6 +73,9 @@ class ContributionReview
             if ($leaving->isNotEmpty() && ! $confirmed) {
                 throw ValidationException::withMessages(['confirmed' => __('Confirm that the document is left out. It is removed then.')]);
             }
+
+            // What it is about first: what is approved is approved about that.
+            $this->settleQuestions($contribution, $claims, $reviewer);
 
             $added = $claims->claims->filter(fn (Claim $claim): bool => $claim->goesIn() === true)->count();
             $out = $this->leftOut($contribution, $claims);
@@ -99,6 +115,31 @@ class ContributionReview
         }
 
         return $added;
+    }
+
+    /**
+     * Create what is new and link what is about it, for what goes in: nothing
+     * is created for something that is left out.
+     */
+    private function settleQuestions(Contribution $contribution, ContributionClaims $claims, User $reviewer): void
+    {
+        $going = $claims->claims
+            ->filter(fn (Claim $claim): bool => $claim->goesIn() === true)
+            ->flatMap(fn (Claim $claim): Collection => $claim->source->mentionTargets->pluck('entity_mention_id')->toBase())
+            ->unique();
+
+        $versions = $contribution->waitingDocuments()
+            ->filter(fn (Run $run): bool => $run->documentVersion !== null && $claims->goesIn($run->documentVersion))
+            ->pluck('document_version_id');
+
+        foreach ($claims->questions->questions as $group) {
+            $counts = $group->contains(fn (EntityMention $mention): bool => $going->contains($mention->id)
+                || $mention->targets->contains(fn (EntityMentionTarget $target): bool => $versions->contains($target->document_version_id)));
+
+            if ($counts) {
+                $this->questions->settle($group, $reviewer);
+            }
+        }
     }
 
     /**
@@ -248,7 +289,7 @@ class ContributionReview
             ->whereIn('document_version_id', $contribution->waitingDocuments()->pluck('document_version_id'))
             ->where('status', FactStatus::Proposed)
             ->where('content_hash', $statement->content_hash)
-            ->with('entityLinks')
+            ->with(EntityScope::LOADS)
             ->get()
             ->filter(fn (KnowledgeFact $fact): bool => EntityScope::same($fact, $statement))
             ->each(fn (KnowledgeFact $fact) => $fact->update(['review_verdict' => 'duplicate', 'related_fact_id' => $statement->fact_id, 'review_choice' => null]));

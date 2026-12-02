@@ -88,6 +88,8 @@ return [
             // What the knowledge base is about, and whether a document belongs in it.
             'knowledge_profile' => env('KNOWLEDGE_MODEL_PROFILE', 'gpt-6-luna'),
             'document_fit' => env('KNOWLEDGE_MODEL_DOCUMENT_FIT', 'gpt-6-luna'),
+            // What a document and its facts are about.
+            'entity_link' => env('KNOWLEDGE_MODEL_ENTITY_LINK', 'gpt-6-luna'),
             // What was written in another language, into the knowledge base's.
             'translate' => env('KNOWLEDGE_MODEL_TRANSLATE', 'gpt-6-luna'),
         ],
@@ -193,6 +195,17 @@ return [
         'legal_suffixes' => ['bv', 'b v', 'nv', 'n v', 'vof', 'v o f', 'cv', 'gmbh', 'ag', 'ltd', 'limited', 'llc', 'inc', 'plc', 'sa', 'sarl', 'bvba', 'holding'],
         // Suggested while searching for one to link to.
         'lookup_limit' => 20,
+        // What the model is told of: the likeliest of each kind, with a few facts.
+        'candidates_per_type' => 15,
+        'candidate_facts' => 3,
+        'candidate_min_similarity' => 0.4,
+        'ngram_max_words' => 4,
+        // A proposed one whose name is this like an existing one is that one, as a guess.
+        'similar_entity' => 0.85,
+        // Facts of a document per call that says what they are about.
+        'link_group_size' => 60,
+        // What a source mail tells of what its document is.
+        'mail_context_chars' => 2000,
     ],
 
     'topics' => [

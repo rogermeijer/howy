@@ -9,6 +9,7 @@ use App\Models\Answer;
 use App\Models\Entity;
 use App\Models\EntityIdentifier;
 use App\Models\EntityLink;
+use App\Models\EntityMention;
 use App\Models\EntityRelation;
 use App\Models\EntityType;
 use App\Models\User;
@@ -130,6 +131,11 @@ class EntityCatalog
             // What was asked about it was asked about this one.
             foreach (Answer::query()->whereJsonContains('entity_ids', $source->id)->get() as $answer) {
                 $answer->update(['entity_ids' => array_values(array_unique(array_map(fn (int $id): int => $id === $source->id ? $target->id : $id, $answer->entity_ids ?? [])))]);
+            }
+
+            // And so was what people said of names.
+            foreach (['suggested_entity_id', 'chosen_entity_id', 'entity_id'] as $column) {
+                EntityMention::query()->where($column, $source->id)->update([$column => $target->id]);
             }
 
             $target->update(['summary_stale' => true]);

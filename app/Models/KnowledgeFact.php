@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Concerns\BelongsToAccount;
 use App\Enums\FactStatus;
+use App\Enums\MentionAnswer;
 use App\Services\Knowledge\Facts\FactSources;
 use Database\Factories\KnowledgeFactFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -65,6 +66,7 @@ use Illuminate\Support\Carbon;
  * @property-read Collection<int, KnowledgeTopicLink> $topicLinks
  * @property-read Collection<int, KnowledgeFactSource> $sources
  * @property-read Collection<int, EntityLink> $entityLinks
+ * @property-read Collection<int, EntityMentionTarget> $mentionTargets
  */
 #[Fillable([
     'source_type', 'source_id', 'document_id', 'document_version_id', 'section_id', 'chunk_id',
@@ -185,8 +187,19 @@ class KnowledgeFact extends Model
     }
 
     /**
-     * Facts that are about one of these entities, or, without any, about the
-     * whole organisation.
+     * What it is about as long as it waits.
+     *
+     * @return HasMany<EntityMentionTarget, $this>
+     */
+    public function mentionTargets(): HasMany
+    {
+        return $this->hasMany(EntityMentionTarget::class);
+    }
+
+    /**
+     * Facts that are about one of these, or, without any, about the whole
+     * organisation. One that waits is about what its mentions count as too
+     * (EntityScope): a negative id is a mention nobody placed yet.
      *
      * @param  Builder<KnowledgeFact>  $query
      * @param  list<int>  $entityIds
@@ -194,9 +207,20 @@ class KnowledgeFact extends Model
     #[Scope]
     protected function inScope(Builder $query, array $entityIds): void
     {
-        $entityIds === []
-            ? $query->whereDoesntHave('entityLinks')
-            : $query->whereHas('entityLinks', fn (Builder $links) => $links->whereIn('entity_id', $entityIds));
+        $mentioned = fn (Builder $mention) => $mention->whereNull('answer')->orWhereIn('answer', [MentionAnswer::Existing, MentionAnswer::New]);
+
+        if ($entityIds === []) {
+            $query->whereDoesntHave('entityLinks')->whereDoesntHave('mentionTargets.mention', $mentioned);
+
+            return;
+        }
+
+        $mentions = array_values(array_map(abs(...), array_filter($entityIds, fn (int $id): bool => $id < 0)));
+
+        $query->where(fn (Builder $query) => $query
+            ->whereHas('entityLinks', fn (Builder $links) => $links->whereIn('entity_id', $entityIds))
+            ->orWhereHas('mentionTargets.mention', fn (Builder $mention) => $mention->whereIn('entity_id', $entityIds))
+            ->when($mentions !== [], fn (Builder $query) => $query->orWhereHas('mentionTargets', fn (Builder $targets) => $targets->whereIn('entity_mention_id', $mentions))));
     }
 
     /**

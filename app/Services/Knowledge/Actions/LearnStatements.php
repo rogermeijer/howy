@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Knowledge\KnowledgeLanguage;
+use App\Services\Knowledge\Review\ClaimRelease;
 use App\Services\Knowledge\Review\FactReconciler;
 use App\Services\Knowledge\Search\FactHit;
 use App\Services\Knowledge\Search\KnowledgeSearch;
@@ -45,6 +46,7 @@ class LearnStatements
         private readonly FactWriter $facts,
         private readonly RunLedger $ledger,
         private readonly RunRecorder $steps,
+        private readonly ClaimRelease $claims,
     ) {}
 
     /**
@@ -58,7 +60,7 @@ class LearnStatements
             return $run->outcome;
         }
 
-        $statements = $run->statements()->with(['corrects', 'entityLinks.entity'])->get();
+        $statements = $run->statements()->with(['corrects', ...EntityScope::LOADS])->get();
         $judged = [];
 
         $this->steps->run($run, RunStepType::Check, function () use ($statements, $source, $locale, &$judged): array {
@@ -98,6 +100,60 @@ class LearnStatements
         $this->facts->embed($source, $written);
 
         return $outcome;
+    }
+
+    /**
+     * A name in them turned out to mean something else: held against what is
+     * known of that, and proposed as it comes out now. What nobody can decide
+     * on any more is left alone, and a choice made about it goes.
+     *
+     * @param  Collection<int, Statement>  $statements
+     */
+    public function judgeAgain(Run $run, Collection $statements): void
+    {
+        $email = $run->email;
+
+        if ($email === null) {
+            return;
+        }
+
+        $statements->load(['corrects', ...EntityScope::LOADS]);
+        $judged = $this->judge($statements, $email, KnowledgeLanguage::locale()->value);
+        $written = [];
+
+        DB::transaction(function () use ($run, $email, $statements, $judged, &$written): void {
+            foreach ($statements as $statement) {
+                $judgement = $judged[$statement->id];
+                $proposed = $statement->fact?->status === FactStatus::Proposed ? $statement->fact : null;
+
+                $statement->update([
+                    'verdict' => $judgement['verdict'],
+                    'existing_fact_id' => $judgement['existing']?->id,
+                    'existing_statement' => $judgement['existing']?->statement,
+                    'explanation' => filled($judgement['explanation']) ? $judgement['explanation'] : null,
+                    'holds' => $judgement['holds'] ?? null,
+                    'choice' => null,
+                    'review' => $judgement['verdict'] === StatementVerdict::Duplicate ? null : StatementReviewStatus::Pending,
+                ]);
+
+                if ($judgement['verdict']->adds()) {
+                    if ($proposed === null) {
+                        $fact = $this->facts->write($email, [$statement], FactStatus::Proposed, $email->received_at?->toDateString())[0];
+                        $statement->update(['fact_id' => $fact->id]);
+                        $written[] = $fact;
+                    }
+                } elseif ($proposed !== null) {
+                    // What was only known from it, or held against it, stands on its own.
+                    $this->claims->release([$proposed->id]);
+                    $statement->update(['fact_id' => null]);
+                    $proposed->delete();
+                }
+            }
+
+            $this->settleConfirmation($run);
+        });
+
+        $this->facts->embed($email, $written);
     }
 
     /**
@@ -261,7 +317,7 @@ class LearnStatements
             return [];
         }
 
-        $facts = KnowledgeFact::query()->with('entityLinks.entity')->whereKey($ids)->where('status', '!=', FactStatus::Expired)->get()->keyBy('id');
+        $facts = KnowledgeFact::query()->with(EntityScope::LOADS)->whereKey($ids)->where('status', '!=', FactStatus::Expired)->get()->keyBy('id');
 
         return array_values(array_filter(array_map(fn (int $id): ?KnowledgeFact => $facts->get($id), $ids)));
     }

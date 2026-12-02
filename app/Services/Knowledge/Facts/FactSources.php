@@ -9,6 +9,7 @@ use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\Email;
 use App\Models\EntityLink;
+use App\Models\EntityMentionTarget;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeFactSource;
 use App\Models\KnowledgeTopicLink;
@@ -93,6 +94,10 @@ class FactSources
                 ['entity_id' => $link->entity_id, 'knowledge_fact_id' => $to->id],
                 $link->only(['origin', 'confidence', 'created_by_user_id']),
             );
+        }
+
+        foreach ($from->mentionTargets()->get() as $target) {
+            EntityMentionTarget::query()->firstOrCreate(['entity_mention_id' => $target->entity_mention_id, 'knowledge_fact_id' => $to->id]);
         }
     }
 

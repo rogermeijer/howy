@@ -6,8 +6,10 @@ use App\Enums\AttachmentDecision;
 use App\Enums\DecisionReason;
 use App\Enums\EmailIntent;
 use App\Enums\EmailSkipReason;
+use App\Enums\EntityOrigin;
 use App\Enums\FingerprintUse;
 use App\Enums\InterpretationMode;
+use App\Enums\MentionAnswer;
 use App\Enums\RunKind;
 use App\Enums\RunOutcome;
 use App\Enums\RunStatus;
@@ -22,12 +24,19 @@ use App\Models\DocumentVersion;
 use App\Models\Email;
 use App\Models\EmailAttachment;
 use App\Models\EmailReading;
+use App\Models\Entity;
 use App\Models\Run;
 use App\Models\Statement;
 use App\Models\User;
 use App\Services\Knowledge\Actions\LearnStatements;
 use App\Services\Knowledge\Ai\Agents\EmailClassifier;
 use App\Services\Knowledge\Ai\AiGateway;
+use App\Services\Knowledge\Entities\EntityCandidates;
+use App\Services\Knowledge\Entities\EntityLinks;
+use App\Services\Knowledge\Entities\EntityMentions;
+use App\Services\Knowledge\Entities\EntityPrompt;
+use App\Services\Knowledge\Entities\MentionDraft;
+use App\Services\Knowledge\Entities\MentionReading;
 use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Knowledge\KnowledgeLanguage;
 use App\Services\Knowledge\Profile\KnowledgeProfileWriter;
@@ -90,6 +99,10 @@ class EmailInterpreter
         private readonly RunLedger $ledger,
         private readonly RunRecorder $steps,
         private readonly CurrentRun $currentRun,
+        private readonly EntityCandidates $candidates,
+        private readonly MentionReading $mentionReading,
+        private readonly EntityMentions $mentions,
+        private readonly EntityLinks $links,
     ) {}
 
     /**
@@ -198,11 +211,13 @@ class EmailInterpreter
         }
 
         $reading = [];
+        $history = $this->historyPrompt($email, $inline, $filed);
+        $entities = $this->entities($run, $email, $novelty, (string) $history);
 
-        $this->steps->run($run, RunStepType::Classify, function () use ($email, $novelty, $prepared, $inline, $filed, $thread, &$reading): array {
+        $this->steps->run($run, RunStepType::Classify, function () use ($email, $novelty, $prepared, $history, $thread, $entities, &$reading): array {
             $reading = $this->ai->structured(
-                new EmailClassifier,
-                $this->prompt($email, $novelty, $prepared, $this->historyPrompt($email, $inline, $filed), $thread),
+                new EmailClassifier($entities !== null),
+                $this->prompt($email, $novelty, $prepared, $history, $thread, $entities),
                 'mail_classify',
                 $email,
             );
@@ -213,9 +228,10 @@ class EmailInterpreter
         $intent = EmailIntent::tryFrom((string) ($reading['intent'] ?? '')) ?? EmailIntent::Other;
         $language = Str::limit(strtolower(trim((string) ($reading['language'] ?? ''))), 10, '');
         $statements = $learns ? $this->statements($reading, $thread) : [];
+        $drafts = $entities === null ? [] : $this->mentionReading->resolve((array) ($reading['mentions'] ?? []), $entities);
         $decisions = $this->decisions($intent, $reading, $mode, $access, $filed, $statements);
 
-        $jobs = DB::transaction(function () use ($run, $email, $mode, $access, $intent, $language, $reading, $statements, $decisions, $thread, $filed, $prepared, $learns): array {
+        $jobs = DB::transaction(function () use ($run, $email, $mode, $access, $intent, $language, $reading, $statements, $decisions, $thread, $filed, $prepared, $learns, $drafts, $entities): array {
             $summary = trim((string) ($reading['summary'] ?? '')) ?: null;
 
             EmailReading::query()->updateOrCreate(['run_id' => $run->id], [
@@ -233,9 +249,13 @@ class EmailInterpreter
             ]);
 
             $jobs = array_values(array_filter([
-                $this->answers($decisions) ? $this->startAnswer($run, $email, $reading, $language) : null,
-                $statements !== [] ? $this->startLearning($run, $email, $statements) : null,
+                $this->answers($decisions) ? $this->startAnswer($run, $email, $reading, $language, $drafts) : null,
+                $statements !== [] ? $this->startLearning($run, $email, $statements, $drafts) : null,
             ]));
+
+            if ($entities !== null) {
+                $this->linkThread($email, $reading, $drafts);
+            }
 
             $this->dropPrevious($run, $email, $statements !== []);
 
@@ -340,9 +360,13 @@ class EmailInterpreter
     }
 
     /**
+     * Only what is sure narrows an answer down; a guess looks at everything
+     * and says what each part is about.
+     *
      * @param  array<string, mixed>  $reading
+     * @param  array<string, MentionDraft|null>  $drafts
      */
-    private function startAnswer(Run $run, Email $email, array $reading, string $language): AnswerFromMail
+    private function startAnswer(Run $run, Email $email, array $reading, string $language, array $drafts): AnswerFromMail
     {
         $answering = $this->ledger->start(RunKind::Answer, $run->trigger, $email, parent: $run);
 
@@ -350,6 +374,7 @@ class EmailInterpreter
             'run_id' => $answering->id,
             'question' => trim((string) ($reading['question'] ?? '')) ?: trim((string) $email->subject),
             'language' => $this->composer->locale($language, Tenancy::account()->locale),
+            'entity_ids' => $this->sure((array) ($reading['question_about'] ?? []), $drafts) ?: null,
         ]);
 
         return new AnswerFromMail($answering->id);
@@ -357,16 +382,87 @@ class EmailInterpreter
 
     /**
      * @param  list<array<string, mixed>>  $statements
+     * @param  array<string, MentionDraft|null>  $drafts
      */
-    private function startLearning(Run $run, Email $email, array $statements): LearnFromMail
+    private function startLearning(Run $run, Email $email, array $statements, array $drafts): LearnFromMail
     {
         $learning = $this->ledger->start(RunKind::Learn, $run->trigger, $email, parent: $run);
+        $mentions = [];
 
         foreach ($statements as $position => $statement) {
-            Statement::create(['run_id' => $learning->id, 'position' => $position, ...$statement]);
+            $about = $statement['about'];
+            unset($statement['about']);
+            $written = Statement::create(['run_id' => $learning->id, 'position' => $position, ...$statement]);
+
+            // Only what a statement is about is written down: a name in
+            // passing asks nobody anything.
+            foreach ($about as $id) {
+                $draft = $drafts[$id] ?? null;
+
+                if ($draft !== null) {
+                    $mentions[$id] ??= $this->mentions->record($run, $draft);
+                    $this->mentions->about($mentions[$id], $written);
+                }
+            }
         }
 
         return new LearnFromMail($learning->id);
+    }
+
+    /**
+     * What the mail as a whole is about, as far as that is sure. What an
+     * earlier reading found makes way; what a person said stays.
+     *
+     * @param  array<string, mixed>  $reading
+     * @param  array<string, MentionDraft|null>  $drafts
+     */
+    private function linkThread(Email $email, array $reading, array $drafts): void
+    {
+        $email->entityLinks()->whereIn('origin', [EntityOrigin::Ai, EntityOrigin::Identifier])->delete();
+
+        $found = array_fill_keys($this->sure((array) ($reading['thread_about'] ?? []), $drafts), EntityOrigin::Ai);
+
+        foreach ($this->candidates->certainFor($email) as $id) {
+            $found[$id] = EntityOrigin::Identifier;
+        }
+
+        foreach (Entity::query()->whereKey(array_keys($found))->get() as $entity) {
+            $this->links->link($entity, $email, $found[$entity->id]);
+        }
+    }
+
+    /**
+     * @param  array<mixed>  $ids  of mentions
+     * @param  array<string, MentionDraft|null>  $drafts
+     * @return list<int> the entities they certainly are
+     */
+    private function sure(array $ids, array $drafts): array
+    {
+        $entities = array_map(function (mixed $id) use ($drafts): ?int {
+            $draft = is_string($id) ? ($drafts[$id] ?? null) : null;
+
+            return $draft?->certain === true && $draft->suggestion === MentionAnswer::Existing ? $draft->entityId : null;
+        }, $ids);
+
+        return array_values(array_unique(array_filter($entities)));
+    }
+
+    /**
+     * What the mail may be about, for the model to judge; null when the
+     * account keeps track of nothing.
+     */
+    private function entities(Run $run, Email $email, MailReading $novelty, string $history): ?EntityPrompt
+    {
+        $text = trim($email->subject."\n".($email->content_text ?? $email->body_text ?? $email->snippet)."\n".$history
+            ."\n".implode("\n", array_map(fn (array $attachment): string => (string) $attachment['filename'], $email->attachments ?? [])));
+
+        $prompt = EntityPrompt::for(fn (): array => $this->candidates->forMail($email, $text), $text);
+
+        if ($prompt !== null) {
+            $this->steps->run($run, RunStepType::Entities, fn (): array => ['candidates' => count($prompt->candidates)]);
+        }
+
+        return $prompt;
     }
 
     /**
@@ -509,6 +605,7 @@ class EmailInterpreter
                 'from_history' => (bool) ($statement['from_history'] ?? false),
                 'valid_from' => is_string($validFrom) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $validFrom) === 1 && strtotime($validFrom) !== false ? $validFrom : null,
                 'corrects_id' => $corrects?->id,
+                'about' => array_values(array_unique(array_filter((array) ($statement['about'] ?? []), 'is_string'))),
             ];
         }
 
@@ -520,12 +617,13 @@ class EmailInterpreter
      * before it. No envelope beyond whether it was written to the mailbox
      * alone, and addresses in the text are masked, as AiGateway promises.
      */
-    private function prompt(Email $email, MailReading $novelty, PreparedAttachments $prepared, ?string $history, ThreadReading $thread): string
+    private function prompt(Email $email, MailReading $novelty, PreparedAttachments $prepared, ?string $history, ThreadReading $thread, ?EntityPrompt $entities): string
     {
         // What it says that was read before is left out, marked […].
         $text = $novelty->remaining > 0 ? $novelty->text : ($email->content_text ?? $email->body_text ?? $email->snippet ?? '');
         $prompt = 'Knowledge base language: '.KnowledgeLanguage::locale()->label().' ('.KnowledgeLanguage::locale()->value.")\n"
             .($this->eligibility->writtenToAlone($email, $email->mailbox) ? "Written to: the knowledge mailbox alone\n" : '')
+            .($entities !== null && ($email->sent_at ?? $email->received_at) !== null ? 'Date: '.($email->sent_at ?? $email->received_at)->toDateString()."\n" : '')
             ."\n<subject>\n".trim((string) $email->subject)."\n</subject>\n\n<mail>\n".Str::limit(trim($this->mask($text)), self::MAX_PROMPT_CHARS)."\n</mail>";
 
         $about = $this->profiles->text();
@@ -534,6 +632,7 @@ class EmailInterpreter
         return implode("\n\n", array_filter([
             $prompt,
             $about === null ? null : "<knowledge_base>\n".$this->mask($about)."\n</knowledge_base>",
+            $entities?->blocks(),
             $attachments,
             $history,
             $thread->thread === null ? null : "<thread>\n".$this->mask($thread->thread)."\n</thread>",

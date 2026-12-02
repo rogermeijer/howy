@@ -2,10 +2,15 @@
 
 namespace App\Http\Controllers\Knowledge;
 
+use App\Enums\MentionAnswer;
 use App\Facades\Tenancy;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Knowledge\AnswerMentionRequest;
 use App\Http\Requests\Knowledge\ContributionChoicesRequest;
 use App\Http\Requests\Knowledge\DecideContributionRequest;
+use App\Models\Entity;
+use App\Models\EntityMention;
+use App\Models\EntityType;
 use App\Models\Run;
 use App\Services\Knowledge\Review\Contribution\ContributionChoices;
 use App\Services\Knowledge\Review\Contribution\ContributionClaims;
@@ -51,6 +56,29 @@ class ContributionController extends Controller
     public function choose(ContributionChoicesRequest $request, Run $run, ContributionChoices $choices): RedirectResponse
     {
         $choices->save($this->contributions->rootOf($run), $request->validated('choices'), $request->validated('seen'));
+
+        return back();
+    }
+
+    /**
+     * What a name in it is: a client it knows, a new one, or nothing to keep
+     * track of.
+     */
+    public function answer(AnswerMentionRequest $request, Run $run, EntityMention $mention, ContributionChoices $choices): RedirectResponse
+    {
+        $answer = $request->validated('answer');
+
+        $choices->answer(
+            $this->contributions->rootOf($run),
+            $mention,
+            $request->validated('seen'),
+            $request->user(),
+            $answer === null ? null : MentionAnswer::from($answer),
+            Entity::query()->find($request->integer('entity_id')),
+            EntityType::query()->find($request->integer('type_id')),
+            $request->validated('name'),
+            $request->boolean('remember'),
+        );
 
         return back();
     }

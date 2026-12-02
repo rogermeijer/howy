@@ -11,6 +11,10 @@ enum RunStepType: string
     // Reading a mail.
     case Attachments = 'attachments';
     case Thread = 'thread';
+
+    /** Which client, project and so on it may be about. */
+    case Entities = 'entities';
+
     case Classify = 'classify';
 
     // Answering.
@@ -53,6 +57,7 @@ enum RunStepType: string
         return match ($this) {
             self::Attachments => __('Attachments looked at'),
             self::Thread => __('Thread read along'),
+            self::Entities => __('What it is about'),
             self::Classify => __('Email understood'),
             self::Search => __('Knowledge base searched'),
             self::Answer => __('Answer worded'),

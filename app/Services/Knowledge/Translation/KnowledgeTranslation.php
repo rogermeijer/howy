@@ -262,7 +262,7 @@ class KnowledgeTranslation
 
         foreach ($hashes as $hash) {
             $same = KnowledgeFact::query()
-                ->with('entityLinks')
+                ->with(EntityScope::LOADS)
                 ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
                 ->where('content_hash', $hash)
                 ->orderBy('id')

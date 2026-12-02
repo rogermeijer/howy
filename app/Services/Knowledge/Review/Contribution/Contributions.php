@@ -10,6 +10,7 @@ use App\Enums\SourceKind;
 use App\Models\DocumentSource;
 use App\Models\Email;
 use App\Models\Run;
+use App\Services\Knowledge\Entities\EntityScope;
 use Illuminate\Support\Collection;
 
 /**
@@ -68,7 +69,7 @@ class Contributions
 
         return Run::query()
             ->current()
-            ->with(['steps.resolvedBy', 'email', 'statements.reviewer', 'statements.corrects', 'statements.fact', 'statements.existingFact.entityLinks', 'statements.entityLinks.entity'])
+            ->with(['steps.resolvedBy', 'email', 'statements.reviewer', 'statements.corrects', 'statements.fact', ...array_map(fn (string $load): string => 'statements.'.$load, EntityScope::LOADS), ...array_map(fn (string $load): string => 'statements.existingFact.'.$load, EntityScope::LOADS)])
             ->where('kind', RunKind::Learn)
             ->where('email_id', $root->email_id)
             ->where('status', '!=', RunStatus::Cancelled)

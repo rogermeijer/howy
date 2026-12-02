@@ -9,6 +9,7 @@ use App\Jobs\Mail\InterpretEmail;
 use App\Jobs\Mail\LearnFromMail;
 use App\Models\Answer;
 use App\Models\EntityLink;
+use App\Models\EntityMentionTarget;
 use App\Models\Run;
 use App\Models\Statement;
 use App\Models\User;
@@ -73,13 +74,17 @@ class RunAgain
         $again = DB::transaction(function () use ($run, $by): Run {
             $again = $this->again($run, $by);
 
-            foreach ($run->statements()->with('entityLinks')->get() as $statement) {
+            foreach ($run->statements()->with(['entityLinks', 'mentionTargets'])->get() as $statement) {
                 $copy = Statement::create(['run_id' => $again->id, ...$statement->only([
                     'position', 'statement', 'content_hash', 'subject', 'valid_from', 'flag', 'from_history', 'corrects_id', 'choice',
                 ])]);
 
                 foreach ($statement->entityLinks as $link) {
                     EntityLink::create(['statement_id' => $copy->id, ...$link->only(['entity_id', 'origin', 'confidence', 'created_by_user_id'])]);
+                }
+
+                foreach ($statement->mentionTargets as $target) {
+                    EntityMentionTarget::create(['entity_mention_id' => $target->entity_mention_id, 'statement_id' => $copy->id]);
                 }
             }
 

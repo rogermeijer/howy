@@ -144,7 +144,7 @@ class DocumentReview
     private function confirmKnown(DocumentVersion $version): void
     {
         $duplicates = KnowledgeFact::query()
-            ->with(['entityLinks', 'relatedFact.entityLinks'])
+            ->with([...EntityScope::LOADS, ...array_map(fn (string $load): string => 'relatedFact.'.$load, EntityScope::LOADS)])
             ->where('document_version_id', $version->id)
             ->where('status', FactStatus::Proposed)
             ->where('review_verdict', 'duplicate')
@@ -232,7 +232,7 @@ class DocumentReview
     private function settleConflicts(DocumentVersion $version): void
     {
         $conflicts = KnowledgeFact::query()
-            ->with(['entityLinks', 'relatedFact.entityLinks'])
+            ->with([...EntityScope::LOADS, ...array_map(fn (string $load): string => 'relatedFact.'.$load, EntityScope::LOADS)])
             ->where('document_version_id', $version->id)
             ->where('status', FactStatus::Proposed)
             ->whereIn('review_verdict', ['conflict', 'exception'])

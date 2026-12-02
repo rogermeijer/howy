@@ -65,6 +65,7 @@ use Illuminate\Support\Carbon;
  * @property-read Collection<int, DocumentSource> $sources
  * @property-read KnowledgeSummary|null $summary
  * @property-read Collection<int, EntityLink> $entityLinks
+ * @property-read Collection<int, EntityMentionTarget> $mentionTargets
  */
 #[Fillable([
     'document_id', 'version_number', 'original_filename', 'mime_type', 'size_bytes',
@@ -326,6 +327,16 @@ class DocumentVersion extends Model
     public function entityLinks(): HasMany
     {
         return $this->hasMany(EntityLink::class);
+    }
+
+    /**
+     * What it is about as long as it waits.
+     *
+     * @return HasMany<EntityMentionTarget, $this>
+     */
+    public function mentionTargets(): HasMany
+    {
+        return $this->hasMany(EntityMentionTarget::class);
     }
 
     /**

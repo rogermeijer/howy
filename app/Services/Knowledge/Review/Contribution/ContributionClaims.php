@@ -36,6 +36,7 @@ class ContributionClaims
     private function __construct(
         private readonly Contribution $contribution,
         private readonly SectionEnrichment $enrichment,
+        public readonly ContributionQuestions $questions,
     ) {
         $this->claims = collect();
         $this->repeats = collect();
@@ -43,7 +44,7 @@ class ContributionClaims
 
     public static function of(Contribution $contribution): self
     {
-        $claims = new self($contribution, app(SectionEnrichment::class));
+        $claims = new self($contribution, app(SectionEnrichment::class), ContributionQuestions::of($contribution));
         $claims->decideDocuments();
         $claims->collect();
         $claims->relate();
@@ -118,7 +119,10 @@ class ContributionClaims
         foreach ($this->contribution->waitingDocuments() as $run) {
             /** @var DocumentVersion $version */
             $version = $run->documentVersion;
-            $misfit = $version->knowledgeFit() === KnowledgeFit::Misfit;
+            // Whose it is decides whether it belongs: what is about a client
+            // does, whatever it was held against.
+            $outside = $this->questions->outside($version);
+            $misfit = $outside !== null || ($version->knowledgeFit() === KnowledgeFit::Misfit && ! $this->questions->tied($version));
             $newer = $newest[$version->document_id] ?? null;
             $choice = in_array($version->review_choice, [Claim::ADD, Claim::OMIT], true) ? $version->review_choice : null;
             $forced = $newer !== null;
@@ -129,6 +133,7 @@ class ContributionClaims
                 'decision' => $forced ? Claim::OMIT : ($choice ?? ($misfit ? Claim::OMIT : Claim::ADD)),
                 'reason' => match (true) {
                     $forced => (string) __('Version :version of it came along. Only the newest one can go in.', ['version' => $newer]),
+                    $outside !== null => $outside->reason ?? ($version->fit['reason'] ?? null),
                     $misfit => $version->fit['reason'] ?? null,
                     default => null,
                 },
@@ -147,7 +152,7 @@ class ContributionClaims
     {
         // Taken in on purpose, a document that does not belong is not left out
         // again by its sections.
-        $unfitting = $version->knowledgeFit() === KnowledgeFit::Misfit ? [] : ($version->fit['hashes'] ?? []);
+        $unfitting = $version->knowledgeFit() === KnowledgeFit::Misfit || $this->questions->tied($version) ? [] : ($version->fit['hashes'] ?? []);
         $before = $version->previous()?->leftOutHashes() ?? [];
         $choices = $version->left_out ?? [];
         $this->sections[$version->id] = [];
@@ -304,7 +309,7 @@ class ContributionClaims
     private function fromStatement(Statement $statement): Claim
     {
         $claim = new Claim($statement, 'text');
-        $claim->reason = $statement->flag;
+        $claim->reason = $statement->flag ?? $this->outside($statement);
 
         if (in_array($statement->verdict, [StatementVerdict::Conflict, StatementVerdict::Exception], true)) {
             $this->hold($claim, $statement->existingFact, $statement->verdict === StatementVerdict::Exception, $statement->explanation, $statement->holds);
@@ -322,6 +327,7 @@ class ContributionClaims
     private function fromFact(KnowledgeFact $fact): Claim
     {
         $claim = new Claim($fact, (int) $fact->document_version_id);
+        $claim->reason = $this->outside($fact);
 
         if (in_array($fact->review_verdict, ['conflict', 'exception'], true)) {
             $this->hold($claim, $fact->relatedFact, $fact->review_verdict === 'exception', $fact->review_explanation, $fact->review_holds);
@@ -360,6 +366,13 @@ class ContributionClaims
         }
     }
 
+    private function outside(Statement|KnowledgeFact $claim): ?string
+    {
+        $mention = $this->questions->claimOutside($claim);
+
+        return $mention === null ? null : (string) __('It is about :name, which does not belong here.', ['name' => $mention->mention]);
+    }
+
     /**
      * Proposed facts of the documents that wait; what a changed section says
      * word for word as before carries on and is not decided on.
@@ -376,7 +389,7 @@ class ContributionClaims
             $repeats = array_map(fn (array $carried): int => $carried['proposed']->id, array_values($this->enrichment->carried($version)));
 
             $facts = $facts->concat(KnowledgeFact::query()
-                ->with(['section:id,heading_path,ordinal,content_hash', 'relatedFact.document', 'relatedFact.version', 'relatedFact.entityLinks', 'entityLinks.entity'])
+                ->with(['section:id,heading_path,ordinal,content_hash', 'relatedFact.document', 'relatedFact.version', ...EntityScope::LOADS, ...array_map(fn (string $load): string => 'relatedFact.'.$load, EntityScope::LOADS)])
                 ->where('document_version_id', $version->id)
                 ->where('status', FactStatus::Proposed)
                 ->whereKeyNot($repeats)

@@ -118,7 +118,7 @@ class FactReconciler
         $repeats = array_map(fn (array $carried): int => $carried['proposed']->id, array_values($this->enrichment->carried($version)));
 
         $facts = KnowledgeFact::query()
-            ->with('entityLinks.entity')
+            ->with(EntityScope::LOADS)
             ->where('document_version_id', $version->id)
             ->where('status', FactStatus::Proposed)
             ->whereNull('review_verdict')
@@ -196,7 +196,7 @@ class FactReconciler
             $nearest = [];
 
             foreach ($about === [] ? [[]] : [$about, []] as $scope) {
-                $nearest = [...$nearest, ...$this->otherSources(KnowledgeFact::query()->with('entityLinks.entity')->inScope($scope), $documentId)
+                $nearest = [...$nearest, ...$this->otherSources(KnowledgeFact::query()->with(EntityScope::LOADS)->inScope($scope), $documentId)
                     ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary, FactStatus::Proposed])
                     ->whereNotNull('embedding')
                     ->whereRaw('knowledge_facts.embedding <=> ?::vector <= ?', [$literal, 1 - (float) config('knowledge.review.min_similarity')])

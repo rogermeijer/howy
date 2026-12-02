@@ -284,8 +284,8 @@ class HybridKnowledgeSearch implements KnowledgeSearch
             ->when($query->effectiveUntil, fn (Builder $builder, $date) => $builder->where(fn (Builder $q) => $q->whereNull('valid_from')->orWhere('valid_from', '<=', $date)))
             ->when($query->topicId, fn (Builder $builder, int $topicId) => $this->inTopic($builder, $topicId, 'knowledge_facts.section_id'))
             ->when($query->entityIds !== null, fn (Builder $builder) => $builder->where(fn (Builder $q) => $q
-                ->when($query->companyWide, fn (Builder $q) => $q->whereDoesntHave('entityLinks'))
-                ->orWhereHas('entityLinks', fn (Builder $links) => $links->whereIn('entity_id', $query->entityIds ?? []))));
+                ->when($query->companyWide, fn (Builder $q) => $q->where(fn (Builder $q) => $q->inScope([])))
+                ->when(($query->entityIds ?? []) !== [], fn (Builder $q) => $q->orWhere(fn (Builder $q) => $q->inScope($query->entityIds ?? [])))));
 
         $ranked = $this->rank($base, $text, $language, $vector, (int) config('knowledge.search.candidate_limit'), self::FACT_LIMIT);
 
@@ -293,7 +293,7 @@ class HybridKnowledgeSearch implements KnowledgeSearch
             return [];
         }
 
-        $facts = KnowledgeFact::query()->with(['document', 'section', 'sources', 'entityLinks.entity'])->whereKey(array_keys($ranked))->get()->keyBy('id');
+        $facts = KnowledgeFact::query()->with(['document', 'section', 'sources', ...EntityScope::LOADS])->whereKey(array_keys($ranked))->get()->keyBy('id');
 
         // Facts taken from mail cite the mail; everything else cites a document.
         $emails = Email::query()

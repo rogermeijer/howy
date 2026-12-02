@@ -16,6 +16,11 @@ enum EntityIdentifierKind: string
     case EmailAddress = 'email_address';
     case Code = 'code';
 
+    public function isName(): bool
+    {
+        return in_array($this, [self::Name, self::Alias], true);
+    }
+
     public function label(): string
     {
         return match ($this) {

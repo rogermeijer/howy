@@ -254,6 +254,42 @@ export type ContributionClaim = {
     documentId: number | null;
 };
 
+/** Mirrors App\Enums\MentionAnswer. */
+export type MentionAnswer = 'existing' | 'new' | 'own' | 'outside' | 'none';
+
+/** A name in a contribution, and what it is. */
+export type ContributionQuestion = {
+    id: number;
+    mention: string;
+    /** The sentence it stands in. */
+    context: string | null;
+    reason: string | null;
+    typeId: number | null;
+    /** Another organisation: what is it to us? */
+    organisation: boolean;
+    suggestion: MentionAnswer | null;
+    certain: boolean;
+    suggested: { id: number; name: string; type: string } | null;
+    newName: string | null;
+    candidates: { id: number; name: string; type: string }[];
+    choice: MentionAnswer | null;
+    /** What counts now: the choice, else the suggestion. */
+    answer: MentionAnswer | null;
+    entity: { id: number; name: string; type: string } | null;
+    chosenName: string | null;
+    chosenTypeId: number | null;
+    remember: boolean;
+    /** It is written as it is called already. */
+    isName: boolean;
+    /** Someone has to choose. */
+    open: boolean;
+    /** What is about it is being judged again. */
+    judging: boolean;
+    statements: number;
+    facts: number;
+    documents: string[];
+};
+
 /** Everything of a contribution that contradicts one known fact. */
 export type ContributionConflict = {
     knownId: number;
@@ -315,6 +351,8 @@ export type ContributionDocument = {
         reason?: string | null;
         title?: string | null;
     } | null;
+    /** What it is about as a whole. */
+    about: { id: number; name: string }[];
     misfit: Misfit | null;
     leftOut: boolean;
     forced: boolean;
@@ -380,6 +418,10 @@ export type Contribution = {
     } | null;
     upload: { by: string | null; at: string | null } | null;
     brought: ContributionItem[];
+    questions: ContributionQuestion[];
+    /** Kinds a new one can be of. */
+    entityTypes: { id: number; name: string }[];
+    judging: boolean;
     conflicts: ContributionConflict[];
     text: {
         facts: ContributionClaim[];
@@ -392,6 +434,7 @@ export type Contribution = {
         replaced: number;
         out: number;
         open: number;
+        openQuestions: number;
         expire: number;
         documentsOut: number;
     };
