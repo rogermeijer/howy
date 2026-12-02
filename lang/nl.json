@@ -2172,7 +2172,7 @@
     "Also what led to nothing": "Ook waar niets uit volgde",
     "Nothing to show here yet.": "Hier is nog niets te zien.",
     "Waits for: :step": "Wacht op: :step",
-    ":calls AI calls · :tokens tokens · about :cost": ":calls AI-aanroepen · :tokens tokens · ongeveer :cost",
+    "AI calls: :calls · tokens: :tokens · about :cost": "AI-aanroepen: :calls · tokens: :tokens · ongeveer :cost",
     "No AI was used.": "Er is geen AI gebruikt.",
     "Go to approvals": "Naar de goedkeuringen",
     "Open email": "E-mail openen",

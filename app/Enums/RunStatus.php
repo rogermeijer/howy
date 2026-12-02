@@ -24,7 +24,7 @@ enum RunStatus: string
     {
         return match ($this) {
             self::Queued => __('Queued'),
-            self::Running => __('Processing'),
+            self::Running => __('Being processed'),
             self::ActionRequired => __('Action required'),
             self::Done => __('Processed'),
             self::Failed => __('Failed'),

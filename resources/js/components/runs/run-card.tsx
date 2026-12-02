@@ -132,15 +132,19 @@ export function RunCard({
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <details className="group min-w-0 flex-1" open={open}>
-                    <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-[13px] font-semibold text-cc-muted hover:text-cc-ink">
-                        {run.steps.length === 1
-                            ? t('1 step')
-                            : t(':count steps', { count: run.steps.length })}
-                        <ChevronDown className="size-4 transition-transform group-open:rotate-180" />
-                    </summary>
-                    <ProcessingTimeline steps={run.steps} />
-                </details>
+                {run.steps.length > 0 && (
+                    <details className="group min-w-0 flex-1" open={open}>
+                        <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-[13px] font-semibold text-cc-muted hover:text-cc-ink">
+                            {run.steps.length === 1
+                                ? t('1 step')
+                                : t(':count steps', {
+                                      count: run.steps.length,
+                                  })}
+                            <ChevronDown className="size-4 transition-transform group-open:rotate-180" />
+                        </summary>
+                        <ProcessingTimeline steps={run.steps} />
+                    </details>
+                )}
                 <RerunButton run={run} />
             </div>
         </article>

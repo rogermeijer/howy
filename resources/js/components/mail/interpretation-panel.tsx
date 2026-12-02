@@ -111,16 +111,18 @@ export function InterpretationPanel({
                             </div>
                         )}
 
+                    {/* Read, with a document still underway: it has an outcome. */}
                     {(interpretation.status === 'queued' ||
-                        interpretation.status === 'running') && (
-                        <Note>
-                            <WithHowy
-                                text={t(
-                                    'Howy is reading this email. The outcome will appear here.',
-                                )}
-                            />
-                        </Note>
-                    )}
+                        interpretation.status === 'running') &&
+                        interpretation.processedAt === null && (
+                            <Note>
+                                <WithHowy
+                                    text={t(
+                                        'Howy is reading this email. The outcome will appear here.',
+                                    )}
+                                />
+                            </Note>
+                        )}
 
                     {interpretation.intent && (
                         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">

@@ -1,4 +1,4 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import { formatCost } from '@/components/admin/format';
 import { PageHeader } from '@/components/cc/page-header';
 import { ReadingReasons } from '@/components/runs/reading-reasons';
@@ -10,7 +10,7 @@ import activity from '@/routes/activity';
 import emailRoutes from '@/routes/emails';
 import knowledgeRoutes from '@/routes/knowledge';
 import documentRoutes from '@/routes/knowledge/documents';
-import type { Interpretation, RunView } from '@/types';
+import type { Interpretation, LocalizationProps, RunView } from '@/types';
 
 type Props = {
     currentId: number;
@@ -33,6 +33,7 @@ export default function ActivityShow({
     cost,
 }: Props) {
     const t = useTranslations();
+    const { locale } = usePage<LocalizationProps>().props;
 
     useAccountUpdates('runs', [
         'root',
@@ -75,10 +76,12 @@ export default function ActivityShow({
                     description={
                         cost.calls > 0
                             ? t(
-                                  ':calls AI calls · :tokens tokens · about :cost',
+                                  'AI calls: :calls · tokens: :tokens · about :cost',
                                   {
                                       calls: cost.calls,
-                                      tokens: cost.tokens.toLocaleString(),
+                                      tokens: cost.tokens.toLocaleString(
+                                          locale,
+                                      ),
                                       cost: formatCost(cost.costMicros),
                                   },
                               )
