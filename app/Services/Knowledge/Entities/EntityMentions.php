@@ -23,8 +23,13 @@ class EntityMentions
         $there = $this->ofContribution($run, $normalized);
 
         if ($there !== null) {
-            // The one place that could say something is used for both.
-            if ($there->suggestion === null && $draft->suggestion !== null && $there->resolution === null) {
+            // Looked at again, the latest counts; of two places, the one that
+            // could say something, or that shows what it is to us.
+            $better = $there->run_id === $run->id
+                || ($there->suggestion === null && $draft->suggestion !== null)
+                || ($there->suggestion === MentionAnswer::Outside && $draft->suggestion?->isEntity() === true);
+
+            if ($there->resolution === null && $better) {
                 $there->update($this->values($draft));
             }
 

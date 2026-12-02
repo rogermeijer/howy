@@ -17,6 +17,7 @@ use App\Enums\RunStepType;
 use App\Enums\RunTrigger;
 use App\Enums\SenderAccess;
 use App\Facades\Tenancy;
+use App\Jobs\Knowledge\RecogniseInDocument;
 use App\Jobs\Mail\AnswerFromMail;
 use App\Jobs\Mail\LearnFromMail;
 use App\Models\Answer;
@@ -283,7 +284,30 @@ class EmailInterpreter
             dispatch($job);
         }
 
+        if ($run->trigger === RunTrigger::Manual && $entities !== null) {
+            $this->recogniseInDocuments($run);
+        }
+
         return $run;
+    }
+
+    /**
+     * Read again, its documents that still wait are looked at again for what
+     * they are about: what was written along with them has a say in that.
+     */
+    private function recogniseInDocuments(Run $run): void
+    {
+        $waiting = Run::query()
+            ->current()
+            ->with(['steps', 'documentVersion'])
+            ->where('root_id', $run->id)
+            ->whereNotNull('document_version_id')
+            ->get()
+            ->filter(fn (Run $document): bool => $document->waitingStep(RunStepType::ConfirmPublish) !== null);
+
+        foreach ($waiting as $document) {
+            RecogniseInDocument::dispatch((int) $document->document_version_id, $document->id)->afterCommit();
+        }
     }
 
     /**

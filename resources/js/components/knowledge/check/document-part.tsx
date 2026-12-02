@@ -6,6 +6,7 @@ import { ClaimRow } from '@/components/knowledge/check/claim-row';
 import { KnownSource } from '@/components/knowledge/check/known-source';
 import { FactSources } from '@/components/knowledge/fact-sources';
 import { EmailSourceChip } from '@/components/knowledge/source-chip';
+import { AboutTags } from '@/components/knowledge/entities/about-tags';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
 import documentRoutes from '@/routes/knowledge/documents';
@@ -65,6 +66,7 @@ export function DocumentPart({
                         {' · '}
                         {t(':count facts', { count: document.factsCount })}
                     </span>
+                    <AboutTags about={document.about} />
                 </div>
                 {canManage && !document.forced && (
                     <button

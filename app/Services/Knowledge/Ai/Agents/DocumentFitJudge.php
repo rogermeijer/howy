@@ -17,7 +17,17 @@ class DocumentFitJudge implements Agent, HasStructuredOutput
 {
     use Promptable;
 
+    /**
+     * @param  bool  $entities  it is about a client, project and so on of this organisation
+     */
+    public function __construct(private readonly bool $entities = false) {}
+
     public function instructions(): string
+    {
+        return $this->base().($this->entities ? "\n\n".$this->about() : '');
+    }
+
+    private function base(): string
     {
         return <<<'TEXT'
         Someone shared a document with a company's internal knowledge base. Judge whether it
@@ -59,6 +69,16 @@ class DocumentFitJudge implements Agent, HasStructuredOutput
         - unfitting_section_ids: the sections whose content does not belong in this knowledge
           base. For a misfit usually all of them; for a document that fits usually none, but it
           may hold a part that does not belong.
+        TEXT;
+    }
+
+    private function about(): string
+    {
+        return <<<'TEXT'
+        <about> after the document lists the clients, projects and so on of this organisation that
+        the document is about. That is a visible tie: what is by or about one of those fits, also
+        when it is another organisation's own policy, contract or manual, and also one that is
+        new. Judge the parts that are about something else as before.
         TEXT;
     }
 

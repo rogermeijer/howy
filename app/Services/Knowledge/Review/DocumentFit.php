@@ -10,6 +10,7 @@ use App\Models\DocumentVersion;
 use App\Models\KnowledgeFact;
 use App\Services\Knowledge\Ai\Agents\DocumentFitJudge;
 use App\Services\Knowledge\Ai\AiGateway;
+use App\Services\Knowledge\Entities\DocumentEntities;
 use App\Services\Knowledge\KnowledgeLanguage;
 use App\Services\Knowledge\Profile\KnowledgeProfileWriter;
 use Illuminate\Support\Str;
@@ -34,6 +35,7 @@ class DocumentFit
         private readonly AiGateway $ai,
         private readonly KnowledgeProfileWriter $profiles,
         private readonly ApprovalQueue $queue,
+        private readonly DocumentEntities $entities,
     ) {}
 
     /**
@@ -48,7 +50,8 @@ class DocumentFit
     {
         $sections = DocumentSection::query()->with('summary')->where('document_version_id', $version->id)->orderBy('ordinal')->get();
 
-        $result = $this->ai->structured(new DocumentFitJudge, $this->prompt($version, $sections->all()), 'document_fit', $version);
+        $ties = $this->entities->ties($version);
+        $result = $this->ai->structured(new DocumentFitJudge($ties !== []), $this->prompt($version, $sections->all(), $ties), 'document_fit', $version);
 
         $verdict = KnowledgeFit::tryFrom((string) ($result['verdict'] ?? ''));
         $reason = trim((string) ($result['reason'] ?? ''));
@@ -100,8 +103,9 @@ class DocumentFit
 
     /**
      * @param  array<int, DocumentSection>  $sections
+     * @param  list<array{name: string, is: string, reason: string|null}>  $ties  what it is about that this organisation has to do with
      */
-    private function prompt(DocumentVersion $version, array $sections): string
+    private function prompt(DocumentVersion $version, array $sections, array $ties): string
     {
         $profile = $this->profiles->current();
         $document = $version->document;
@@ -132,6 +136,10 @@ class DocumentFit
                 .Str::limit($outline, (int) config('knowledge.fit.outline_max_chars'), '…')
                 ."\n\nFacts: {$counts[0]} new, {$counts[1]} already known, {$counts[2]} contradict a known fact"
                 .($conflicts === '' ? '' : "\n{$conflicts}")."\n</document>",
+            $ties === [] ? null : "<about>\n".implode("\n", array_map(
+                fn (array $tie): string => '  <tie name="'.e($tie['name']).'" is="'.e($tie['is']).'">'.e((string) $tie['reason']).'</tie>',
+                $ties,
+            ))."\n</about>",
             $previous === null ? null : '<replaces title="'.e($document->title)."\">\n".($previous->summary->text ?? '–')."\n</replaces>",
         ]));
     }
