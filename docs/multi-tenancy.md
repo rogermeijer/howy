@@ -176,10 +176,10 @@ a second way for data to leave the app, so it carries none:
 - It is sent from the model that changed, with the record's own `account_id`, after the change is committed,
   and queued, so a socket server that is down never holds up a mail. It is unique per account and topic while
   it waits in the queue: a burst goes out once, and a change after it went out sends another.
-- The topics: `mail` (mail came in, other than an import; an interpretation saved), `sent-mails` (a logged mail
-  created or moved to another status), `approvals` (`needs_review` changed, or a document version came to or
-  left review, or was approved). The inbox, a mail, the colleagues, the mail log, the approvals and the count in
-  the top bar listen.
+- The topics: `mail` (mail came in, other than an import), `runs` (a run started, moved on or was settled; an answer
+  or a statement saved), `sent-mails` (a logged mail created or moved to another status), `approvals` (a step came to
+  wait for someone or stopped waiting, or a statement was decided on). The inbox, a mail, the activity, the colleagues,
+  the mail log, the approvals and the count in the top bar listen.
 
 A new channel, or an event that carries data, needs a written reason here and in CLAUDE.md.
 `tests/Feature/Tenancy/AccountChannelTest.php` holds the line. Locally `php artisan dev` starts Reverb when

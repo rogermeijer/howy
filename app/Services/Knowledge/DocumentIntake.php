@@ -5,12 +5,15 @@ namespace App\Services\Knowledge;
 use App\Enums\DocumentFormat;
 use App\Enums\DocumentType;
 use App\Enums\Locale;
+use App\Enums\RunStatus;
 use App\Enums\SourceKind;
 use App\Models\Document;
 use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
+use App\Models\Run;
 use App\Services\Knowledge\Facts\FactSources;
 use App\Services\Runs\DocumentRuns;
+use App\Services\Runs\RunLedger;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\File;
 use Illuminate\Support\Facades\DB;
@@ -43,6 +46,7 @@ class DocumentIntake
     public function __construct(
         private readonly FactSources $facts,
         private readonly DocumentRuns $runs,
+        private readonly RunLedger $ledger,
     ) {}
 
     /**
@@ -90,6 +94,19 @@ class DocumentIntake
 
         $result = DB::transaction(function () use ($document, $keepFacts): array {
             $result = $this->facts->release($document, $keepFacts);
+
+            // What was done with it stays; what was underway, or waited for
+            // someone, has nothing left to be about.
+            $open = Run::query()
+                ->whereIn('document_version_id', $document->versions()->select('id'))
+                ->current()
+                ->whereIn('status', [...RunStatus::active(), RunStatus::ActionRequired])
+                ->get();
+
+            foreach ($open as $run) {
+                $this->ledger->cancel($run);
+            }
+
             $document->delete();
 
             return $result;

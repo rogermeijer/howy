@@ -8,7 +8,7 @@ namespace App\Enums;
  */
 enum AccountTopic: string
 {
-    /** Mail came in, or Howy read it, or someone rated what Howy answered. */
+    /** Mail came in. */
     case Mail = 'mail';
 
     /** A mail Howy logged, sent, held back or failed. */

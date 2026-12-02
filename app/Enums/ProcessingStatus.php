@@ -3,8 +3,10 @@
 namespace App\Enums;
 
 /**
- * Where a document version is in the pipeline. The order of the cases is the
- * order of the pipeline; the UI draws its progress bar from it.
+ * Where a document version is in the pipeline, as the pages show it: put
+ * together from the version and its run (DocumentVersion::displayStatus()).
+ * The order of the cases is the order of the pipeline; the UI draws its
+ * progress bar from it.
  */
 enum ProcessingStatus: string
 {
@@ -34,14 +36,4 @@ enum ProcessingStatus: string
      * recognised when it is sent again and not proposed a second time.
      */
     case Rejected = 'rejected';
-
-    public function isFinal(): bool
-    {
-        return in_array($this, [self::Review, self::Ready, self::Failed, self::Rejected], true);
-    }
-
-    public function isSearchable(): bool
-    {
-        return in_array($this, [self::Searchable, self::Enriching, self::Ready], true);
-    }
 }

@@ -14,7 +14,8 @@ vision model, `ImageInterpreter`, step `image_read`). Old binary Office files (.
 
 Every file enters through `DocumentIntake` — an upload (`DocumentUploader`) and a mail attachment
 (`MailAttachments`) alike — which stores it and queues `ProcessDocumentVersion`, one chain on the `knowledge`
-queue. Every step writes a `document_processing_steps` row (the inspector's _Processing_ tab).
+queue. It is a run ([`runs.md`](runs.md)), and every step writes a `run_steps` row (the inspector's _Processing_
+tab).
 
 | Step                | Job                                                  | Does                                                                                                                                                                                                        | Without AI key                            |
 | ------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
@@ -28,16 +29,18 @@ queue. Every step writes a `document_processing_steps` row (the inspector's _Pro
 | reconcile           | `FinishEnrichment`                                   | waiting for approval: each new fact against other documents and mail (`FactReconciler`) → **review**                                                                                                        | —                                         |
 
 A failing AI step never makes a document unfindable: context lines and embeddings give up after the last
-attempt and the chain continues; once a version is searchable, a later failure leaves it searchable with the
-error shown. _Process again_ reuses everything the version already had.
+attempt and the chain continues; once a version is embedded, a later failure leaves it usable (searchable when it is
+published, reviewable when not) with the error on its run. _Process again_ is a new run that reuses everything the
+version already had.
 
-Statuses: `queued → extracting → structuring → contextualizing → embedding → searchable → enriching → ready`
-for a version that is already published (processed again), and `… → embedding → enriching → review` for a new
-one; `failed` (protected, oversized or empty files fail once, without retries) and `rejected`.
+What the pages show (`DocumentVersion::displayStatus()`): `queued → extracting → structuring → contextualizing →
+embedding → enriching → ready` for a version that is already published (processed again), and `… → enriching →
+review` for a new one; `failed` (protected, oversized or empty files fail once, without retries) and `rejected`. It
+is put together from the version (`approved_at`, `rejected_at`) and its run; neither is stored anywhere else.
 
 ## Ready for approval
 
-Every new version — uploaded or mailed — is processed in full and then stops at `review`: its chunks are not
+Every new version — uploaded or mailed — is processed in full and then waits (a `confirm_publish` step): its chunks are not
 current and its facts stay `proposed`, so nothing of it is searched. `documents.current_version_id` is the
 **published** version; a new version of a live document leaves the old one answering until it is approved.
 A version waiting for approval opens on its **Review** tab (`DocumentInspectorController::review`,
@@ -53,17 +56,18 @@ stands there; for facts from before quotes, the sentence sharing the most names 
 
 **One approval place.** Everything that waits — document versions, uploaded or mailed, and the statements mail
 would add or change — is listed on _Knowledge base → Ready for approval_ (`knowledge.approvals`,
-`ApprovalController`, `ApprovalQueue`). A document is judged on its own page; a mail's statements are approved
-or rejected right there. A mail itself never waits in the inbox: what it brought does, here. The top bar's
-knowledge base count and the banner on the knowledge page count what waits (`knowledge.awaitingApproval`:
-waiting versions plus mails with a pending statement, admins only).
+`ApprovalController`, `ApprovalQueue`): the runs with a step that waits, what one mail brought together. A document is
+judged on its own page; a mail's statements are approved or rejected right there. The top bar's knowledge base count
+and the banner on the knowledge page count the mails and uploads something of waits (`knowledge.awaitingApproval`,
+admins only). The mail itself shows as waiting too ("Action required", or "Waiting for approval" for who cannot act
+on it).
 
 `DocumentReview::approve` publishes in one transaction: chunks swap (`DocumentVersion::makeCurrent`), the
 previous version hands over (`SectionEnrichment::handOver`: unchanged facts move, the rest expire and are
 superseded), facts become `core` (core document) or `supplementary`, a contradicted fact expires — unless the
 reviewer keeps it, then the new fact goes. An older draft of the same document is turned down; a newer one is
 processed again against what is now live. `reject` removes everything the version brought but keeps the row
-as `rejected`, so the same file sent again is recognised and stays out; uploading it again on purpose is a new
+with `rejected_at` and its run, so the same file sent again is recognised and stays out; uploading it again on purpose is a new
 decision. A document with only rejected versions is not listed.
 
 ## Knowledge base language
@@ -128,12 +132,12 @@ Nothing is processed or added twice. Each unit has a fingerprint, and what is kn
 | file              | `document_versions.sha256` (rejected ones included)                                            | an upload is refused; a mail is added as one more `document_sources` row, nothing is processed |
 | file content      | `document_versions.text_sha256`                                                                | a re-exported copy by mail is mapped to the existing version; an upload gets a hint            |
 | document          | section `content_hash` overlap (≥ `placement.min_section_overlap`) or the file name's stem     | a mailed file becomes the next version, so only what changed is processed and reviewed         |
-| mail message      | `message_id_header` across the account's mailboxes                                             | the same mail in a second mailbox is not read again (`Skipped`)                                |
+| mail message      | `message_id_header` across the account's mailboxes                                             | the same mail in a second mailbox is not read again (`skip_reason`)                            |
 | paragraph / quote | `email_fingerprints` (normalised: letters and digits only, per paragraph and whole message)    | left out of the text the classifier gets; a mail with nothing new makes **no AI call**         |
 | statement         | `content_hash`, then the nearest facts — published and **pending** — via `FactConflictChecker` | `duplicate` (not proposed again) or `conflict` (shown side by side)                            |
 
 `MailNovelty` splits a mail into its new text (paragraphs read before replaced by `[…]`), known quotes
-(context) and unseen quotes (a source). Fingerprints are written when a mail is read (`read`), when history is
+(context) and unseen quotes (a source). Fingerprints are written once what a mail says was learned (`read`), when history is
 taken from (`statements`) or filed (`document`), and for every reply Howy sends (`reply`), so its own answers
 quoted back are not news. Forwarded-as-attachment mails (message/rfc822) come along as quotes with their
 Message-ID. Mail read before fingerprints existed: `php artisan emails:fingerprint`.
@@ -172,7 +176,7 @@ From the terminal: `php artisan knowledge:search {account} "question" --tokens=1
 Everything goes through `App\Services\Knowledge\Ai\AiGateway` (laravel/ai): it checks a provider is
 configured, picks the model per step from `config('knowledge.llm.models')`, and records every call in
 `ai_usage_records` (tokens, cached tokens, estimated cost per account and step, plus the agent, latency,
-outcome — failed calls too — and, for mail, the provider thread). What was sent and received goes, encrypted,
+outcome — failed calls too — the run it was for and, for mail, the provider thread). What was sent and received goes, encrypted,
 into `ai_call_payloads`; `knowledge:prune-ai-payloads` (daily) deletes those after
 `AI_LOG_PAYLOAD_RETENTION_DAYS` (30), while the usage records stay for cost analysis. Super-admins read both
 at `/admin/ai`, across accounts, through `App\Services\Admin\AiUsageLog` (the sanctioned exception in
@@ -181,7 +185,8 @@ CLAUDE.md rule 5). Prices in `knowledge.pricing` also match dated snapshots (`gp
 no batch support).
 
 What leaves the application: document text (and, for scanned pages, those pages), images shared as documents,
-attachment file names and the senders' names and dates of quoted history (addresses masked) — never account or
+attachment file names, earlier mails of a mail's thread as context, and the senders' names and dates of those and of
+quoted history (addresses masked) — never account or
 user names, ids or addresses. `OPENAI_STORE=false` is the default.
 
 | Setting                                                  | Default                                            |
@@ -198,12 +203,13 @@ user names, ids or addresses. `OPENAI_STORE=false` is the default.
 
 ## Mail to a mailbox
 
-Every mail to a connected mailbox is stored; a new one is read and acted on, in one of two roles.
-`StoreGmailMessage` decides with `EmailEligibility`: push or poll only (never an import), not from the mailbox
-itself, not automated (`Auto-Submitted`, `Precedence: bulk|list|junk|auto_reply`, `List-Id`), and only from a
-sender the mailbox's rules let Howy do something with (`Mailbox::access()`, see "Sender rules" below). Mail from
-anyone else gets a `skipped` row saying so, and nothing more. What Howy may do with the sender is kept on the
-interpretation (`sender_access`), as it was when the mail arrived. The role follows where the mailbox is:
+Every mail to a connected mailbox is stored; a new one is read and acted on, in one of two roles. Whether it is read
+at all comes first (`EmailEligibility`, see "Before a mail is read" in [`runs.md`](runs.md)): push or poll only
+(never an import), not from the mailbox itself, not automated (`Auto-Submitted`, `Precedence:
+bulk|list|junk|auto_reply`, `List-Id`), and only from a sender the mailbox's rules let Howy do something with
+(`Mailbox::access()`, see "Sender rules" below). Anything else keeps its reason (`emails.skip_reason`) and nothing
+more. What Howy may do with the sender goes with the job as it was when the mail arrived, and is kept on the reading
+(`sender_access`). The role follows where the mailbox is:
 
 - **addressed** — the mailbox is in `To` (with or without others): Howy is asked. It answers a question when the
   answering model is at least `knowledge.mail.answer_min_confidence` (0.75) sure, to the sender, copying in
@@ -217,24 +223,22 @@ interpretation (`sender_access`), as it was when the mail arrived. The role foll
   it replies to (`In-Reply-To`, else the quoted text) so that "yes, up to three days" becomes a claim of its
   own. A conflict is flagged, without a mail.
 
-It creates an `email_interpretations` row with the role (`mode`) and queues `InterpretEmail` (the email id,
-`knowledge` queue).
-
-`EmailInterpreter` then:
+It queues `InterpretEmail` (the email id, `knowledge` queue), which starts a `read` run. `EmailInterpreter` then:
 
 1. **Classifies** with `EmailClassifier` on the light model (step `mail_classify`): `question`,
-   `information` or `other`, a one-line summary, the language, and the standalone question or the atomic
-   statements. Only the subject and the mail's new text are sent, with addresses masked.
-2. **Question** → copied: `no_action`, nothing is searched. Addressed: hybrid search; `QuestionAnswerer` (step
+   `information` or `other`, whether it asks and whether it tells something (a mail can do both), a one-line summary,
+   the language, and the standalone question or the atomic statements. The subject, the mail's new text and the thread
+   before it as context are sent, with addresses masked.
+2. **Asks** → copied: nothing is searched. Addressed: an `answer` run (`AnswerQuestion`): hybrid search; `QuestionAnswerer` (step
    `mail_answer`) answers only from the sources it gets, citing them, with a confidence. A partial answer is
    given as far as the sources go, with what they do not tell (`answer_gaps`) stated in the reply. A reply in
    the thread that fills that gap is read with it as context, and filed. Sure enough → `answered`, sent; less
    sure → `unsure`, kept. No sources or no answer → `not_found`, and the sender is told so.
-3. **Information** → per statement: an identical fact (same `content_hash`) is a duplicate; otherwise the most
+3. **Tells** → a `learn` run (`LearnStatements`). Per statement: an identical fact (same `content_hash`) is a duplicate; otherwise the most
    similar facts go to `FactConflictChecker` (step `mail_conflicts`) in one call. New statements become
    `proposed` facts with `source_type = email`: embedded, but not searched until reviewed. The classifier
    `flag`s a statement that looks like general advice, an opinion, or no answer to the question.
-   Contradicting statements are **held** (only in `email_interpretations.statements`); addressed, the sender
+   Contradicting statements are **held** (only as a `statements` row); addressed, the sender
    gets a reply that sets each against the fact it contradicts and that fact's source.
 4. **Other** → `no_action`.
 
@@ -244,8 +248,8 @@ forwarded `.eml`), downloads the rest and hashes it. A file the knowledge base h
 more source — the thread is linked to the existing document, nothing is processed again. The new ones are
 listed in the prompt; the classifier decides per attachment (`knowledge` / `ignore`, with a reason), and
 knowledge goes through `DocumentIntake` and waits for approval like an upload, its facts proposed like a
-mail's. The decision is kept on the mail's attachment list; an admin can add a left-out attachment by hand
-(`emails.attachments.store`). The document waits in the approvals; the mail does not wait for it. The
+mail's, in a `learn` run of its own under the mail's. The decision is kept in `email_attachments`; an admin can add a left-out attachment by hand
+(`emails.attachments.store`). The document waits in the approvals. The
 classifier never makes a statement that only announces or describes an attachment ("the new handbook is
 attached"): a mail whose point is to send a file has no statements, its attachments carry the content.
 
@@ -256,16 +260,15 @@ are marked `from_history`; longer — or a mail longer than `mail.document_min_c
 through the pipeline and review like any other.
 
 **Review.** Nothing from mail reaches the knowledge base by itself: every new or conflicting statement waits
-(`needs_review` marks a mail with one) until an administrator of the account approves or rejects it in the
+(a `confirm_statements` step) until an administrator of the account approves or rejects it in the
 knowledge base's approvals (`EmailStatementController`, `StatementReview`); the thread page only shows that it
 waits. Approving a new statement makes its fact `supplementary`; approving a conflict adds it and expires the
 fact it contradicts (`superseded_by_id`); rejecting removes the proposed fact.
 
-The row records `status` (`queued → processing → done | skipped | failed`), `intent`, `outcome`
-(`answered`, `not_found`, `unsure`, `added`, `duplicate`, `conflict`, `no_action`; `suggested` only on mail read
-before copied mail stopped answering), the question and answer with
-citations, every statement with its verdict, and the reply. The inbox shows the outcome per thread; the thread
-page shows the whole interpretation.
+The run records where it stands and what came of it (`RunOutcome`: `answered`, `not_found`, `unsure`, `added`,
+`duplicate`, `conflict`, and once decided `published` or `rejected`; `no_action`; `suggested` only on mail read before
+copied mail stopped answering). The inbox shows that per thread; the thread page shows how the mail was read, why that
+led to what followed, and every run.
 
 **Replies** are designed HTML (`resources/views/mail/cc/`, composed by `ReplyComposer`) with the same message as
 plain text, which is also what the thread page shows. The Howy wordmark is embedded as an inline image
@@ -287,14 +290,14 @@ change several at once). Per sender, a `SenderAccess` says what Howy may do with
 | `answer`       | –      | ✓       | answers their questions, files nothing       |
 | `ignore`       | –      | –       | stores their mail as `skipped`, nothing more |
 
-**Learning** is everything that adds to the knowledge base: proposing statements (`file()`), taking
+**Learning** is everything that adds to the knowledge base: proposing statements (`LearnFromMail`), taking
 attachments, filing long history as a correspondence document, and fingerprinting what was read. Not learned,
 a mail leaves no fingerprints, so the same text forwarded later by a sender Howy learns from is still new.
 **Answering** is everything that writes: answering a question, the not-found reply, a conflict reply, and
 being copied in on a reply. `Mailbox::maySendTo()` is `answers()`, checked again when a reply is sent. There
 is no switch for replies apart from that: a mailbox that should answer no one has no sender on an access that
 answers. A sender Howy may only answer gets nothing done when the mailbox is only copied, so that mail is
-`skipped` at once, without a model call. The interpretation's `note` says why a question went unanswered or
+left alone at once, without a model call. The reading's `decisions` say why a question went unanswered or
 information was not learned.
 
 Rules live in `mailbox_rules` (`MailboxRule`), each for one **colleague** (`colleague_id`) or one **domain**
@@ -327,9 +330,9 @@ opens the dialog, and the import ends the offer; No need sets `import_offer_answ
 (`MailboxController::dismissImportOffer`).
 
 Replies go through `HowyMailer`, which logs every mail Howy sends (see "Sending and the mail log" in
-[`adoption-mails.md`](adoption-mails.md)). A blocked or failed reply is kept with its text (`reply_status`
-`blocked` / `failed`); one that waits for its mailbox to be reconnected is `waiting`, and goes once it is. A
-reply that went out, or waits, is never sent again, also not when the mail is interpreted again.
+[`adoption-mails.md`](adoption-mails.md)). A blocked or failed reply is kept there with its text;
+one that waits for its mailbox to be reconnected goes once it is. `ReplyStatus::of()` tells where a reply is from its
+entry. A reply that went out, or waits, is never sent again, also not when the mail is read again.
 
 `php artisan mail:interpret {account} {email}` interprets a mail on demand (again, or one that was never
 queued, such as an import); `--queue` queues it instead.
@@ -368,12 +371,12 @@ sudo -u postgres psql -d cc -c 'CREATE EXTENSION IF NOT EXISTS vector; CREATE EX
 
 `php artisan knowledge:export-seed` snapshots every account's processed knowledge base — originals, extracted
 text, sections, chunks with context lines and embeddings (packed float32), summaries, facts, folders, links,
-processing steps and usage — into `database/seeders/data/knowledge/{account}.json.gz` plus `files/`.
+runs with their steps and usage — into `database/seeders/data/knowledge/{account}.json.gz` plus `files/`.
 `KnowledgeSeeder` (called from `DatabaseSeeder`) restores each snapshot into the account with the same name,
 with new ids and every reference remapped, so `php artisan migrate:fresh --seed` gives back a ready knowledge
 base in seconds without a single AI call. An account that already has documents is skipped.
 
-Export again after changing documents; a snapshot is tied to the embedding model and dimensions it was made with.
+Snapshots from before runs (format 1) still import. Export again after changing documents; a snapshot is tied to the embedding model and dimensions it was made with.
 The directory is gitignored: snapshots contain the documents themselves and stay on the machine that made them.
 
 ## Measuring
