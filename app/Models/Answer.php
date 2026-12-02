@@ -17,13 +17,14 @@ use Illuminate\Support\Carbon;
  * A question put to Howy and what the knowledge base had to say about it.
  * How it gets to whoever asked is up to what set the run off.
  *
- * @phpstan-type Citation array{type: 'document'|'email', id: int, title: string, section_id: int|null, heading_path: string|null, page: int|null}
+ * @phpstan-type Citation array{type: 'document'|'email', id: int, title: string, section_id: int|null, heading_path: string|null, page: int|null, about?: list<string>}
  *
  * @property int $id
  * @property int $account_id
  * @property int $run_id
  * @property string $question
  * @property string|null $language
+ * @property list<int>|null $entity_ids what it was asked about; null: not about anything in particular
  * @property string|null $answer
  * @property float|null $confidence
  * @property string|null $gaps
@@ -38,7 +39,7 @@ use Illuminate\Support\Carbon;
  * @property-read Account $account
  * @property-read Run $run
  */
-#[Fillable(['run_id', 'question', 'language', 'answer', 'confidence', 'gaps', 'reasoning', 'citations', 'considered', 'rating', 'rating_note', 'rated_at'])]
+#[Fillable(['run_id', 'question', 'language', 'entity_ids', 'answer', 'confidence', 'gaps', 'reasoning', 'citations', 'considered', 'rating', 'rating_note', 'rated_at'])]
 class Answer extends Model
 {
     use BelongsToAccount;
@@ -67,6 +68,7 @@ class Answer extends Model
     protected function casts(): array
     {
         return [
+            'entity_ids' => 'array',
             'confidence' => 'float',
             'citations' => 'array',
             'considered' => 'array',

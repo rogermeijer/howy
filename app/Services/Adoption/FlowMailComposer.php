@@ -84,7 +84,7 @@ class FlowMailComposer
     private function firstSave(FlowRecipient $to, Email $about, string $reviewUrl): MailContent
     {
         $added = ($about->learnRun->statements ?? collect())
-            ->where('verdict', StatementVerdict::New)
+            ->whereIn('verdict', StatementVerdict::adding())
             ->reject(fn (Statement $statement): bool => in_array($statement->review, [StatementReviewStatus::Rejected, StatementReviewStatus::Replaced], true));
 
         return $this->flow->firstSave($to, trim((string) $about->subject), array_values($added->pluck('statement')->all()), $added->contains(fn (Statement $statement): bool => $statement->isPending() || $statement->hasOpenRequest()), $reviewUrl);

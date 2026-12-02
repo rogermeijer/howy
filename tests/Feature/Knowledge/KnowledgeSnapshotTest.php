@@ -8,13 +8,22 @@ use App\Models\Account;
 use App\Models\Document;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
+use App\Models\Email;
+use App\Models\EntityExternalRef;
+use App\Models\EntityLink;
+use App\Models\EntityRelation;
+use App\Models\EntityRelationType;
+use App\Models\EntityType;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeProfile;
 use App\Models\KnowledgeTopic;
 use App\Models\KnowledgeTopicLink;
+use App\Models\Mailbox;
 use App\Models\User;
 use App\Services\Knowledge\DocumentUploader;
+use App\Services\Knowledge\Entities\EntityCatalog;
+use App\Services\Knowledge\Entities\EntityLinks;
 use App\Services\Knowledge\Search\KnowledgeSearch;
 use App\Services\Knowledge\Search\SearchQuery;
 use App\Services\Knowledge\Seeding\KnowledgeSnapshot;
@@ -106,6 +115,40 @@ class KnowledgeSnapshotTest extends TestCase
         Tenancy::for($source, fn () => $this->assertSame($before, $this->fingerprint()));
     }
 
+    public function test_what_the_knowledge_is_about_comes_along(): void
+    {
+        $source = Account::factory()->create();
+
+        Tenancy::for($source, function (): void {
+            $catalog = app(EntityCatalog::class);
+            $client = $catalog->create(EntityType::factory()->create(['name' => 'Klant']), 'Halte Live', aliases: ['HL']);
+            $project = $catalog->create(EntityType::factory()->create(['name' => 'Project']), 'Zomer');
+            $type = EntityRelationType::factory()->create(['name' => 'project van', 'from_entity_type_id' => $project->entity_type_id, 'to_entity_type_id' => $client->entity_type_id]);
+            EntityRelation::create(['entity_relation_type_id' => $type->id, 'from_entity_id' => $project->id, 'to_entity_id' => $client->id, 'origin' => 'manual']);
+            EntityExternalRef::create(['entity_id' => $client->id, 'provider' => 'crm', 'external_id' => '42']);
+
+            $links = app(EntityLinks::class);
+            $links->link($client, KnowledgeTopic::factory()->create(['name' => 'Producties']));
+            $links->link($client, Email::factory()->create(['mailbox_id' => Mailbox::factory()->create()->id]));
+
+            app(KnowledgeSnapshot::class)->export($this->directory, 'bron', 'Bron');
+        });
+
+        Tenancy::for(Account::factory()->create(), function (): void {
+            app(KnowledgeSnapshot::class)->import("{$this->directory}/bron.json.gz", 'knowledge');
+
+            $relation = EntityRelation::query()->with(['type', 'from.type', 'to.identifiers', 'to.externalRefs'])->sole();
+            $this->assertSame(['Zomer', 'Project', 'project van', 'Halte Live'], [$relation->from->name, $relation->from->type->name, $relation->type->name, $relation->to->name]);
+            $this->assertSame(['Halte Live', 'HL'], $relation->to->identifiers->sortBy('id')->pluck('value')->values()->all());
+            $this->assertSame('42', $relation->to->externalRefs->sole()->external_id);
+
+            // Mail stays behind, so what it was about does too.
+            $link = EntityLink::query()->with('topic')->sole();
+            $this->assertSame('Producties', $link->topic?->name);
+            $this->assertSame($relation->to_entity_id, $link->entity_id);
+        });
+    }
+
     public function test_a_snapshot_from_before_runs_still_imports(): void
     {
         Storage::fake('knowledge');
@@ -128,6 +171,8 @@ class KnowledgeSnapshotTest extends TestCase
             'documents' => [['id' => 1, 'title' => 'Handboek', 'type' => 'handbook', 'is_core' => true, 'language' => 'nl', 'current_version_id' => 1, 'uploaded_by' => null]],
             'versions' => [$row(1, 'ready', '2026-11-01 10:00:00'), $row(2, 'rejected', null), $row(3, 'review', null)],
             'steps' => [['id' => 1, 'document_version_id' => 1, 'step' => 'extract', 'status' => 'succeeded', 'attempts' => 1, 'meta' => '{}']],
+            // Folders had a kind once.
+            'topics' => [['id' => 1, 'parent_id' => null, 'depth' => 1, 'path' => '1', 'kind' => 'project', 'name' => 'Personeel', 'slug' => 'personeel', 'origin' => 'ai', 'review_status' => 'approved']],
         ])));
 
         Tenancy::for($account, function () use ($directory): void {
@@ -138,6 +183,7 @@ class KnowledgeSnapshotTest extends TestCase
             $this->assertSame('Waarom.', $versions[1]->rejection_reason);
             $this->assertTrue($versions[2]->awaitsApproval());
             $this->assertSame(1, $versions[0]->currentRun?->steps->count());
+            $this->assertSame('Personeel', KnowledgeTopic::query()->sole()->name);
         });
     }
 

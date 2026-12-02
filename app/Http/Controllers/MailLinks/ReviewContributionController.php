@@ -34,7 +34,7 @@ class ReviewContributionController extends Controller
         return $this->page($request, 'mail-links/review', [
             'subject' => $email->subject,
             'statements' => $this->run($email)->statements()
-                ->where('verdict', StatementVerdict::New)
+                ->whereIn('verdict', StatementVerdict::adding())
                 ->get()
                 // Corrected by a later mail of the thread: not theirs to judge any more.
                 ->reject(fn (Statement $statement): bool => $statement->review === StatementReviewStatus::Replaced)

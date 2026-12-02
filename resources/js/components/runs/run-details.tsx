@@ -3,6 +3,7 @@ import { CircleHelp, Sparkles } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { formatCost, formatLatency } from '@/components/admin/format';
 import { Confidence } from '@/components/cc/confidence';
+import { AboutTags } from '@/components/knowledge/entities/about-tags';
 import { Tag } from '@/components/cc/tag';
 import {
     EmailSourceChip,
@@ -212,6 +213,12 @@ function AnswerDetails({
                 <p className="text-[15px] leading-[1.55] font-medium">
                     {answer.question}
                 </p>
+                {answer.about.length > 0 && (
+                    <span className="flex flex-wrap items-center gap-2 text-[13px] text-cc-muted">
+                        {t('Answered for')}
+                        <AboutTags about={answer.about} />
+                    </span>
+                )}
             </Block>
 
             <Block title={t('Answer')}>
@@ -558,6 +565,11 @@ function Sources({ sources }: { sources: InterpretationSource[] }) {
                             pageFrom={source.page}
                             sectionId={source.sectionId}
                         />
+                    )}
+                    {source.about && source.about.length > 0 && (
+                        <span className="ml-1.5 text-[12px] text-cc-muted">
+                            {source.about.join(', ')}
+                        </span>
                     )}
                 </li>
             ))}

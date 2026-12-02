@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { WithHowy } from '@/components/brand/howy-name';
+import { EntityChips } from '@/components/knowledge/entities/entity-chips';
 import { EmailSourceChip } from '@/components/knowledge/source-chip';
 import { messageAnchor, ThreadMessage } from '@/components/mail/thread-message';
 import type { TimelinePlace } from '@/components/mail/timeline';
@@ -29,7 +30,12 @@ import { inbox } from '@/routes';
 import documentRoutes from '@/routes/knowledge/documents';
 import knowledgeRoutes from '@/routes/knowledge';
 import contributionRoutes from '@/routes/knowledge/contributions';
-import type { ThreadFeedback, ThreadMessage as Message } from '@/types';
+import entityLinkRoutes from '@/routes/knowledge/entity-links';
+import type {
+    EntityChip,
+    ThreadFeedback,
+    ThreadMessage as Message,
+} from '@/types';
 
 type Props = {
     currentId: number;
@@ -37,6 +43,9 @@ type Props = {
     subject: string | null;
     mailbox: string | null;
     participants: string[];
+    /** What the conversation is about. */
+    entities: EntityChip[];
+    entityAwareness: boolean;
     /** Oldest first. */
     messages: Message[];
 };
@@ -61,6 +70,8 @@ export default function EmailShow({
     subject,
     mailbox,
     participants,
+    entities,
+    entityAwareness,
     messages,
 }: Props) {
     const t = useTranslations();
@@ -345,6 +356,12 @@ export default function EmailShow({
                         <p className="cc-caption break-words">
                             {meta.join(' · ')}
                         </p>
+                        <EntityChips
+                            chips={entities}
+                            url={entityLinkRoutes.email.url(currentId)}
+                            canManage={canReview && entityAwareness}
+                            title={t('What is this conversation about?')}
+                        />
                     </div>
                     <div className="flex flex-wrap items-center gap-2.5">
                         {waiting > 0 &&

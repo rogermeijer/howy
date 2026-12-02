@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { KnownSource } from '@/components/knowledge/check/known-source';
 import { FactPassage } from '@/components/knowledge/check/passage';
 import { pickStyles } from '@/components/knowledge/check/pick';
+import { AboutTags } from '@/components/knowledge/entities/about-tags';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
 import type { ContributionConflict } from '@/types';
@@ -128,6 +129,7 @@ export function ConflictCard({
                     .filter(Boolean)
                     .join(' ')}
             </p>
+            <AboutTags about={conflict.claims[0]?.about ?? []} />
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 {conflict.rival === null && (
                     <KnownSource existing={conflict.known} />

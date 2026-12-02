@@ -13,13 +13,16 @@ import { cn } from '@/lib/utils';
 import knowledgeRoutes from '@/routes/knowledge';
 import documentRoutes from '@/routes/knowledge/documents';
 import topicRoutes from '@/routes/knowledge/topics';
-import type { KnowledgeDocument, TopicFolder } from '@/types';
+import entityRoutes from '@/routes/knowledge/entities';
+import type { EntityTypeCard, KnowledgeDocument, TopicFolder } from '@/types';
 
 type Props = {
     topics: TopicFolder[];
     recent: KnowledgeDocument[];
     documentsCount: number;
     newTopicsCount: number;
+    /** Clients, projects and so on, while they are kept track of. */
+    entityTypes: EntityTypeCard[];
     canManage: boolean;
 };
 
@@ -31,6 +34,7 @@ export default function Knowledge({
     recent,
     documentsCount,
     newTopicsCount,
+    entityTypes,
     canManage,
 }: Props) {
     const t = useTranslations();
@@ -139,6 +143,44 @@ export default function Knowledge({
                                 )}
                             />
                         </p>
+                    </div>
+                )}
+
+                {entityTypes.length > 0 && (
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {entityTypes.map((type) => (
+                            <section
+                                key={type.id}
+                                className="cc-panel flex flex-col gap-3 p-5"
+                            >
+                                <Link
+                                    href={entityRoutes.index({
+                                        query: { type: type.id },
+                                    })}
+                                    className="flex min-h-9 items-center justify-between gap-3 text-[16px] font-bold hover:underline"
+                                >
+                                    {type.name}
+                                    <span className="text-[13px] font-medium text-cc-muted">
+                                        {type.count}
+                                    </span>
+                                </Link>
+                                {type.recent.length > 0 && (
+                                    <div className="flex flex-wrap gap-2">
+                                        {type.recent.map((entity) => (
+                                            <Link
+                                                key={entity.id}
+                                                href={entityRoutes.show(
+                                                    entity.id,
+                                                )}
+                                                className="inline-flex min-h-9 items-center rounded-full border-[1.5px] border-cc-border-strong px-3 text-[13px] font-semibold hover:border-cc-ink"
+                                            >
+                                                {entity.name}
+                                            </Link>
+                                        ))}
+                                    </div>
+                                )}
+                            </section>
+                        ))}
                     </div>
                 )}
 

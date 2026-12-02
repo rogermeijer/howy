@@ -10,6 +10,7 @@ use App\Models\KnowledgeFact;
 use App\Models\Statement;
 use App\Models\User;
 use App\Services\Knowledge\Actions\LearnStatements;
+use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Knowledge\Review\ClaimRelease;
 use Illuminate\Support\Facades\DB;
@@ -67,8 +68,9 @@ class StatementReview
                 $fact = $written[0];
             }
 
-            // The fact it contradicts no longer holds: this one replaces it.
-            if ($statement->verdict === StatementVerdict::Conflict && $statement->existing_fact_id !== null) {
+            // The fact it contradicts no longer holds: this one replaces it,
+            // unless it turned out to be about something else.
+            if (in_array($statement->verdict, [StatementVerdict::Conflict, StatementVerdict::Exception], true) && $statement->existingFact !== null && EntityScope::same($statement, $statement->existingFact)) {
                 KnowledgeFact::query()
                     ->whereKey($statement->existing_fact_id)
                     ->where('status', '!=', FactStatus::Expired)

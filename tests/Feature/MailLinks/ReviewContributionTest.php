@@ -68,6 +68,18 @@ class ReviewContributionTest extends TestCase
                 ->where('statements.1.review', 'approved'));
     }
 
+    public function test_an_exception_is_something_new_like_any_other(): void
+    {
+        Tenancy::for($this->account, fn () => Statement::query()->whereKey($this->id(0))->update(['verdict' => StatementVerdict::Exception]));
+
+        $this->get(route('mail-links.review.show', $this->token()))
+            ->assertInertia(fn (Assert $page) => $page->has('statements', 3)->where('statements.0.id', $this->id(0)));
+
+        $this->post(route('mail-links.review.store', $this->token()), ['requests' => [$this->id(0) => ['choice' => 'withdraw']]]);
+
+        Tenancy::for($this->account, fn () => $this->assertSame(StatementReviewStatus::Rejected, Statement::query()->findOrFail($this->id(0))->review));
+    }
+
     public function test_a_point_still_waiting_is_taken_out_one_already_in_waits_for_an_admin(): void
     {
         $this->post(route('mail-links.review.store', $this->token()), [

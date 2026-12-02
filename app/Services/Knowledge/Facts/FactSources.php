@@ -8,6 +8,7 @@ use App\Models\Document;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\Email;
+use App\Models\EntityLink;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeFactSource;
 use App\Models\KnowledgeTopicLink;
@@ -78,7 +79,21 @@ class FactSources
             }
         }
 
+        $this->moveLinks($duplicate, $known);
         $this->forget($duplicate);
+    }
+
+    /**
+     * What a fact that goes was about, the one that stays is about too.
+     */
+    private function moveLinks(KnowledgeFact $from, KnowledgeFact $to): void
+    {
+        foreach ($from->entityLinks()->get() as $link) {
+            EntityLink::query()->firstOrCreate(
+                ['entity_id' => $link->entity_id, 'knowledge_fact_id' => $to->id],
+                $link->only(['origin', 'confidence', 'created_by_user_id']),
+            );
+        }
     }
 
     /**
@@ -149,6 +164,7 @@ class FactSources
                 $fact->update([...$place, 'source_type' => 'document_version', 'source_id' => $version->id, 'document_id' => $version->document_id]);
             }
 
+            $this->moveLinks($proposed, $fact);
             $this->forget($proposed);
             $moved++;
         }

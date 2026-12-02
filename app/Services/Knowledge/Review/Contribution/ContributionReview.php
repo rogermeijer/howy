@@ -10,6 +10,7 @@ use App\Models\KnowledgeFact;
 use App\Models\Run;
 use App\Models\Statement;
 use App\Models\User;
+use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Facts\FactSources;
 use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Knowledge\Review\DocumentReview;
@@ -234,8 +235,8 @@ class ContributionReview
     }
 
     /**
-     * A document says word for word what was just let in: one more source of
-     * it, not a fact of its own.
+     * A document says word for word what was just let in, of the same: one
+     * more source of it, not a fact of its own.
      */
     private function sameInDocuments(Statement $statement, Contribution $contribution): void
     {
@@ -247,7 +248,10 @@ class ContributionReview
             ->whereIn('document_version_id', $contribution->waitingDocuments()->pluck('document_version_id'))
             ->where('status', FactStatus::Proposed)
             ->where('content_hash', $statement->content_hash)
-            ->update(['review_verdict' => 'duplicate', 'related_fact_id' => $statement->fact_id, 'review_choice' => null]);
+            ->with('entityLinks')
+            ->get()
+            ->filter(fn (KnowledgeFact $fact): bool => EntityScope::same($fact, $statement))
+            ->each(fn (KnowledgeFact $fact) => $fact->update(['review_verdict' => 'duplicate', 'related_fact_id' => $statement->fact_id, 'review_choice' => null]));
     }
 
     /**

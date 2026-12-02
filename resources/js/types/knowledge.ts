@@ -1,3 +1,4 @@
+import type { EntityChip } from './entities';
 import type { InterpretedStatement } from './interpretations';
 
 export type ProcessingStatus =
@@ -49,12 +50,9 @@ export type KnowledgeDocument = {
     version: DocumentVersionSummary | null;
 };
 
-export type TopicKind = 'theme' | 'project' | 'party';
-
 export type TopicFolder = {
     id: number;
     name: string;
-    kind: TopicKind;
     isNew: boolean;
     updatedAt: string | null;
     sourcesCount?: number;
@@ -115,11 +113,20 @@ export type FactView = {
     /** Every place it is stated, the cited one first. */
     sources: FactSourceView[];
     /** Waiting for approval: how it compares with what is known. */
-    verdict: 'new' | 'duplicate' | 'conflict' | 'unchecked' | 'carried' | null;
+    verdict:
+        | 'new'
+        | 'duplicate'
+        | 'conflict'
+        | 'exception'
+        | 'unchecked'
+        | 'carried'
+        | null;
     /** The known fact it repeats or contradicts. */
     known: KnownFact | null;
     /** Why it contradicts the known fact. */
     explanation: string | null;
+    /** What it is about; nothing is the whole organisation. */
+    entities: EntityChip[];
 };
 
 export type SectionDetail = {
@@ -239,6 +246,10 @@ export type ContributionClaim = {
     corrects: string | null;
     /** Not compared with what is known. */
     unchecked: boolean;
+    /** What it is about; nothing is the whole organisation. */
+    about: { id: number; name: string }[];
+    /** The rule of the whole organisation it differs from: both hold. */
+    exception: { rule: KnownFact; explanation: string | null } | null;
     factId: number | null;
     documentId: number | null;
 };
@@ -250,6 +261,7 @@ export type ContributionConflict = {
         key: string;
         statement: string;
         from: string;
+        about: { id: number; name: string }[];
         factId: number | null;
         documentId: number | null;
     }[];

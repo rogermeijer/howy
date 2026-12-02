@@ -4,6 +4,7 @@ export type * from './navigation';
 export type * from './mailboxes';
 export type * from './ui';
 export type * from './knowledge';
+export type * from './entities';
 export type * from './interpretations';
 export type * from './runs';
 export type * from './admin';

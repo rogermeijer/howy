@@ -5,7 +5,6 @@ namespace App\Services\Mail\Interpretation;
 use App\Enums\ConfirmationResolution;
 use App\Enums\RunStepType;
 use App\Enums\StatementReviewStatus;
-use App\Enums\StatementVerdict;
 use App\Models\Run;
 use App\Models\Statement;
 use App\Models\User;
@@ -39,7 +38,7 @@ class SenderFeedback
         DB::transaction(function () use ($run, $requests): void {
             // Only what this mail's own run took from it.
             foreach ($run->statements()->whereKey(array_keys($requests))->get() as $statement) {
-                if ($statement->verdict !== StatementVerdict::New || ! in_array($statement->review, [StatementReviewStatus::Pending, StatementReviewStatus::Approved], true)) {
+                if ($statement->verdict?->adds() !== true || ! in_array($statement->review, [StatementReviewStatus::Pending, StatementReviewStatus::Approved], true)) {
                     continue;
                 }
 

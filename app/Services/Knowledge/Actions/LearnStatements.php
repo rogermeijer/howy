@@ -12,6 +12,7 @@ use App\Models\KnowledgeFact;
 use App\Models\Run;
 use App\Models\Statement;
 use App\Models\User;
+use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Knowledge\KnowledgeLanguage;
 use App\Services\Knowledge\Review\FactReconciler;
@@ -57,7 +58,7 @@ class LearnStatements
             return $run->outcome;
         }
 
-        $statements = $run->statements()->with('corrects')->get();
+        $statements = $run->statements()->with(['corrects', 'entityLinks.entity'])->get();
         $judged = [];
 
         $this->steps->run($run, RunStepType::Check, function () use ($statements, $source, $locale, &$judged): array {
@@ -76,7 +77,7 @@ class LearnStatements
 
                 $outcome = match (true) {
                     $statements->contains('verdict', StatementVerdict::Conflict) => RunOutcome::Conflict,
-                    $statements->contains('verdict', StatementVerdict::New) => RunOutcome::Added,
+                    $statements->contains(fn (Statement $statement): bool => $statement->verdict?->adds() === true) => RunOutcome::Added,
                     default => RunOutcome::Duplicate,
                 };
 
@@ -148,7 +149,10 @@ class LearnStatements
         $passing = $this->passing($statements, $source);
 
         foreach ($statements->values() as $index => $statement) {
+            $about = EntityScope::names($statement);
+
             $known = KnowledgeFact::query()
+                ->inScope(array_keys($about))
                 ->where('content_hash', $statement->content_hash)
                 ->where('status', '!=', FactStatus::Expired)
                 ->whereKeyNot($passing)
@@ -177,6 +181,7 @@ class LearnStatements
                 'statement' => $statement->statement,
                 'valid_from' => $statement->valid_from?->toDateString(),
                 'candidates' => $candidates,
+                'about' => $about,
             ];
         }
 
@@ -219,25 +224,33 @@ class LearnStatements
     /**
      * The facts most like a statement, as the conflict check's comparison set:
      * published, and pending in another mail or document, so the same claim
-     * is not proposed twice. A fact it corrects is always one of them.
+     * is not proposed twice. Those about the same come first, then the rules
+     * of the whole organisation. A fact it corrects is always one of them.
      *
      * @param  list<int>  $passing
      * @return list<KnowledgeFact>
      */
     private function candidates(Statement $statement, array $passing): array
     {
-        $hits = array_filter(
-            $this->search->search(new SearchQuery(
-                $statement->statement,
-                factStatuses: [FactStatus::Core, FactStatus::Supplementary, FactStatus::Proposed],
-                maxTokens: 500,
-                // Statements and facts are in the knowledge base's language.
-                language: KnowledgeLanguage::searchConfiguration(),
-            ))->facts,
-            fn (FactHit $hit): bool => ! in_array($hit->id, $passing, true),
-        );
+        $about = EntityScope::ids($statement);
+        $hits = [];
 
-        $ids = array_map(fn (FactHit $hit): int => $hit->id, array_slice(array_values($hits), 0, (int) config('knowledge.mail.conflict_candidates')));
+        foreach ($about === [] ? [[]] : [$about, []] as $scope) {
+            $hits = [...$hits, ...array_filter(
+                $this->search->search(new SearchQuery(
+                    $statement->statement,
+                    factStatuses: [FactStatus::Core, FactStatus::Supplementary, FactStatus::Proposed],
+                    maxTokens: 500,
+                    // Statements and facts are in the knowledge base's language.
+                    language: KnowledgeLanguage::searchConfiguration(),
+                    entityIds: $scope,
+                    companyWide: $scope === [],
+                ))->facts,
+                fn (FactHit $hit): bool => ! in_array($hit->id, $passing, true),
+            )];
+        }
+
+        $ids = array_map(fn (FactHit $hit): int => $hit->id, array_slice($hits, 0, (int) config('knowledge.mail.conflict_candidates')));
         $corrected = $statement->corrects?->fact_id;
 
         if ($corrected !== null && ! in_array($corrected, $passing, true)) {
@@ -248,7 +261,7 @@ class LearnStatements
             return [];
         }
 
-        $facts = KnowledgeFact::query()->whereKey($ids)->where('status', '!=', FactStatus::Expired)->get()->keyBy('id');
+        $facts = KnowledgeFact::query()->with('entityLinks.entity')->whereKey($ids)->where('status', '!=', FactStatus::Expired)->get()->keyBy('id');
 
         return array_values(array_filter(array_map(fn (int $id): ?KnowledgeFact => $facts->get($id), $ids)));
     }
@@ -280,7 +293,7 @@ class LearnStatements
             $statement->save();
         }
 
-        $new = $statements->filter(fn (Statement $statement): bool => $statement->verdict === StatementVerdict::New && $statement->fact_id === null && $statement->isPending());
+        $new = $statements->filter(fn (Statement $statement): bool => $statement->verdict?->adds() === true && $statement->fact_id === null && $statement->isPending());
         $facts = $this->facts->write($source, array_values($new->all()), FactStatus::Proposed, $validFrom);
 
         foreach ($new->values() as $index => $statement) {

@@ -7,11 +7,13 @@ use App\Enums\FactStatus;
 use App\Facades\Tenancy;
 use App\Models\DocumentVersion;
 use App\Models\Email;
+use App\Models\EntityLink;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeTopic;
 use App\Models\KnowledgeTopicLink;
 use App\Services\Knowledge\Ai\AiGateway;
+use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\TokenEstimator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -195,6 +197,13 @@ class HybridKnowledgeSearch implements KnowledgeSearch
             ->whereKey($hits->where('source_type', 'document_version')->pluck('source_id')->unique()->values())
             ->pluck('version_number', 'id');
 
+        $about = EntityLink::query()
+            ->with('entity')
+            ->whereIn('document_version_id', $versions->keys())
+            ->orderBy('entity_id')
+            ->get()
+            ->groupBy('document_version_id');
+
         $passages = [];
         $used = 0;
         $seen = [];
@@ -250,6 +259,7 @@ class HybridKnowledgeSearch implements KnowledgeSearch
                 chunkIds: array_values($parts->pluck('id')->map(fn ($chunkId): int => (int) $chunkId)->all()),
                 ranks: ['vector' => $rank['vector'], 'text' => $rank['text']],
                 wholeSection: $whole,
+                entities: $about->get($chunk->source_id, collect())->mapWithKeys(fn (EntityLink $link): array => [$link->entity_id => $link->entity->name])->all(),
             );
 
             if ($used >= $budget) {
@@ -272,7 +282,10 @@ class HybridKnowledgeSearch implements KnowledgeSearch
             ->whereIn('knowledge_facts.status', $statuses)
             ->when($query->effectiveFrom, fn (Builder $builder, $date) => $builder->where(fn (Builder $q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $date)))
             ->when($query->effectiveUntil, fn (Builder $builder, $date) => $builder->where(fn (Builder $q) => $q->whereNull('valid_from')->orWhere('valid_from', '<=', $date)))
-            ->when($query->topicId, fn (Builder $builder, int $topicId) => $this->inTopic($builder, $topicId, 'knowledge_facts.section_id'));
+            ->when($query->topicId, fn (Builder $builder, int $topicId) => $this->inTopic($builder, $topicId, 'knowledge_facts.section_id'))
+            ->when($query->entityIds !== null, fn (Builder $builder) => $builder->where(fn (Builder $q) => $q
+                ->when($query->companyWide, fn (Builder $q) => $q->whereDoesntHave('entityLinks'))
+                ->orWhereHas('entityLinks', fn (Builder $links) => $links->whereIn('entity_id', $query->entityIds ?? []))));
 
         $ranked = $this->rank($base, $text, $language, $vector, (int) config('knowledge.search.candidate_limit'), self::FACT_LIMIT);
 
@@ -280,7 +293,7 @@ class HybridKnowledgeSearch implements KnowledgeSearch
             return [];
         }
 
-        $facts = KnowledgeFact::query()->with(['document', 'section', 'sources'])->whereKey(array_keys($ranked))->get()->keyBy('id');
+        $facts = KnowledgeFact::query()->with(['document', 'section', 'sources', 'entityLinks.entity'])->whereKey(array_keys($ranked))->get()->keyBy('id');
 
         // Facts taken from mail cite the mail; everything else cites a document.
         $emails = Email::query()
@@ -310,6 +323,7 @@ class HybridKnowledgeSearch implements KnowledgeSearch
                     $fact->source_type === 'email' ? (string) ($emails[$fact->source_id] ?? '') : null,
                     max(1, $fact->sources->count()),
                     $removed,
+                    EntityScope::names($fact),
                 );
             }
         }
@@ -338,6 +352,15 @@ class HybridKnowledgeSearch implements KnowledgeSearch
 
         if ($query->topicId !== null) {
             $this->inTopic($builder, $query->topicId, 'knowledge_chunks.section_id');
+        }
+
+        if ($query->entityIds !== null) {
+            $linked = fn (): Builder => EntityLink::query()->select('document_version_id')->whereNotNull('document_version_id');
+
+            // A document that is about something counts only where that is asked about.
+            $builder->where(fn (Builder $q) => $q
+                ->when($query->companyWide, fn (Builder $q) => $q->where('knowledge_chunks.source_type', '!=', 'document_version')->orWhereNotIn('knowledge_chunks.source_id', $linked()))
+                ->orWhere(fn (Builder $q) => $q->where('knowledge_chunks.source_type', 'document_version')->whereIn('knowledge_chunks.source_id', $linked()->whereIn('entity_id', $query->entityIds ?? []))));
         }
     }
 

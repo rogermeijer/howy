@@ -29,12 +29,14 @@ export type InterpretationSource = {
     sectionId: number | null;
     headingPath: string | null;
     page: number | null;
+    /** What it is about, by name; nothing is the whole organisation. */
+    about?: string[];
 };
 
 export type InterpretedStatement = {
     id: number;
     statement: string;
-    verdict: 'new' | 'duplicate' | 'conflict';
+    verdict: 'new' | 'duplicate' | 'conflict' | 'exception';
     factId: number | null;
     existingStatement: string | null;
     existingSource: InterpretationSource | null;

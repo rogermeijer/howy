@@ -21,6 +21,8 @@ use App\Models\KnowledgeTopicLink;
 use App\Models\User;
 use App\Services\Knowledge\Enrichment\SectionEnrichment;
 use App\Services\Knowledge\Enrichment\TopicOrganizer;
+use App\Services\Knowledge\Entities\EntityLinks;
+use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Facts\FactSources;
 use App\Services\Runs\DocumentRuns;
 use App\Services\Runs\RunLedger;
@@ -45,6 +47,7 @@ class DocumentReview
         private readonly RunLedger $ledger,
         private readonly DocumentRuns $runs,
         private readonly ClaimRelease $claims,
+        private readonly EntityLinks $entities,
     ) {}
 
     /**
@@ -66,6 +69,13 @@ class DocumentReview
             $this->leaveOut($version, $omit);
 
             $version->update(['approved_at' => now(), 'approved_by_user_id' => $reviewer->id]);
+
+            $previous = $version->previous();
+
+            if ($previous !== null) {
+                $this->entities->carryOver($previous, $version);
+            }
+
             $version->makeCurrent();
             $document->update(['current_version_id' => $version->id]);
 
@@ -128,19 +138,20 @@ class DocumentReview
     /**
      * A claim the knowledge base already holds is not added again: this
      * version becomes one more source of the known fact. One that is itself
-     * still waiting is not relied on and goes in as a fact of its own.
+     * still waiting is not relied on and goes in as a fact of its own, and so
+     * does what turned out to be about something else.
      */
     private function confirmKnown(DocumentVersion $version): void
     {
         $duplicates = KnowledgeFact::query()
-            ->with('relatedFact')
+            ->with(['entityLinks', 'relatedFact.entityLinks'])
             ->where('document_version_id', $version->id)
             ->where('status', FactStatus::Proposed)
             ->where('review_verdict', 'duplicate')
             ->get();
 
         foreach ($duplicates as $duplicate) {
-            if ($duplicate->relatedFact !== null && $this->sources->canConfirm($duplicate->relatedFact)) {
+            if ($duplicate->relatedFact !== null && $this->sources->canConfirm($duplicate->relatedFact) && EntityScope::same($duplicate, $duplicate->relatedFact)) {
                 $this->sources->confirm($duplicate->relatedFact, $duplicate);
             }
         }
@@ -215,18 +226,24 @@ class DocumentReview
      * A new fact that contradicts a known one replaces it, as an approved
      * mail statement does; one left out in favour of the known one is gone by
      * now. Only a fact that still waits replaces anything: one that another
-     * approval replaced in the meantime does not hold itself.
+     * approval replaced in the meantime does not hold itself. And only what is
+     * about the same: an exception leaves the rule as it is.
      */
     private function settleConflicts(DocumentVersion $version): void
     {
         $conflicts = KnowledgeFact::query()
+            ->with(['entityLinks', 'relatedFact.entityLinks'])
             ->where('document_version_id', $version->id)
             ->where('status', FactStatus::Proposed)
-            ->where('review_verdict', 'conflict')
+            ->whereIn('review_verdict', ['conflict', 'exception'])
             ->whereNotNull('related_fact_id')
             ->get();
 
         foreach ($conflicts as $fact) {
+            if ($fact->relatedFact === null || ! EntityScope::same($fact, $fact->relatedFact)) {
+                continue;
+            }
+
             KnowledgeFact::query()
                 ->whereKey($fact->related_fact_id)
                 ->where('status', '!=', FactStatus::Expired)

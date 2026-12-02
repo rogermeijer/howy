@@ -24,6 +24,9 @@ class Claim
     /** What it contradicts, while that holds. */
     public ?KnowledgeFact $known = null;
 
+    /** The rule of the whole organisation it is an exception to: both hold. */
+    public ?KnowledgeFact $rule = null;
+
     /** The claim of this contribution that says what it contradicts. */
     public ?Claim $rival = null;
 

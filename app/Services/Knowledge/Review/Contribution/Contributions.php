@@ -68,7 +68,7 @@ class Contributions
 
         return Run::query()
             ->current()
-            ->with(['steps.resolvedBy', 'email', 'statements.reviewer', 'statements.corrects', 'statements.fact', 'statements.existingFact'])
+            ->with(['steps.resolvedBy', 'email', 'statements.reviewer', 'statements.corrects', 'statements.fact', 'statements.existingFact.entityLinks', 'statements.entityLinks.entity'])
             ->where('kind', RunKind::Learn)
             ->where('email_id', $root->email_id)
             ->where('status', '!=', RunStatus::Cancelled)

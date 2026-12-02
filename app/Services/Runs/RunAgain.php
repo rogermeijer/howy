@@ -8,6 +8,7 @@ use App\Jobs\Mail\AnswerFromMail;
 use App\Jobs\Mail\InterpretEmail;
 use App\Jobs\Mail\LearnFromMail;
 use App\Models\Answer;
+use App\Models\EntityLink;
 use App\Models\Run;
 use App\Models\Statement;
 use App\Models\User;
@@ -55,7 +56,7 @@ class RunAgain
         $again = DB::transaction(function () use ($run, $answer, $by): Run {
             $this->ledger->supersede($run);
             $again = $this->again($run, $by);
-            Answer::create(['run_id' => $again->id, ...$answer->only(['question', 'language'])]);
+            Answer::create(['run_id' => $again->id, ...$answer->only(['question', 'language', 'entity_ids'])]);
 
             return $again;
         });
@@ -72,10 +73,14 @@ class RunAgain
         $again = DB::transaction(function () use ($run, $by): Run {
             $again = $this->again($run, $by);
 
-            foreach ($run->statements as $statement) {
-                Statement::create(['run_id' => $again->id, ...$statement->only([
+            foreach ($run->statements()->with('entityLinks')->get() as $statement) {
+                $copy = Statement::create(['run_id' => $again->id, ...$statement->only([
                     'position', 'statement', 'content_hash', 'subject', 'valid_from', 'flag', 'from_history', 'corrects_id', 'choice',
                 ])]);
+
+                foreach ($statement->entityLinks as $link) {
+                    EntityLink::create(['statement_id' => $copy->id, ...$link->only(['entity_id', 'origin', 'confidence', 'created_by_user_id'])]);
+                }
             }
 
             return $again;

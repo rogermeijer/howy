@@ -6,12 +6,14 @@ use App\Enums\FactStatus;
 use App\Enums\KnowledgeOrigin;
 use App\Jobs\Knowledge\RefreshKnowledgeProfile;
 use App\Models\Document;
+use App\Models\EntityType;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeProfile;
 use App\Models\KnowledgeTopic;
 use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\KnowledgeProfiler;
 use App\Services\Knowledge\Ai\AiGateway;
+use App\Services\Knowledge\Entities\EntityAwareness;
 use App\Services\Knowledge\KnowledgeLanguage;
 use Illuminate\Support\Str;
 
@@ -123,7 +125,9 @@ class KnowledgeProfileWriter
     }
 
     /**
-     * The knowledge base at a glance, from what is approved alone.
+     * The knowledge base at a glance, from what is approved alone and about
+     * the whole organisation: its clients do not shift what it is about. That
+     * it keeps track of them does belong to it.
      *
      * @param  Document|null  $except  a document to leave out
      */
@@ -138,6 +142,7 @@ class KnowledgeProfileWriter
 
         $documents = Document::query()
             ->whereNotNull('current_version_id')
+            ->whereDoesntHave('currentVersion.entityLinks')
             ->when($except !== null, fn ($query) => $query->whereKeyNot($except?->id))
             ->with('currentVersion.summary')
             ->orderByDesc('is_core')
@@ -146,6 +151,7 @@ class KnowledgeProfileWriter
             ->map(fn (Document $document): string => "- {$document->title} ({$document->type->value}): ".($document->currentVersion->summary->text ?? '–'));
 
         $facts = KnowledgeFact::query()
+            ->inScope([])
             ->where('source_type', 'email')
             ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
             ->latest('id')
@@ -162,8 +168,19 @@ class KnowledgeProfileWriter
             'folders' => Str::limit($topics->implode("\n"), intdiv($maxChars, 3), '…'),
             'documents' => Str::limit($documents->implode("\n"), intdiv($maxChars, 2), '…'),
             'facts' => Str::limit($facts->implode("\n"), intdiv($maxChars, 6), '…'),
+            'kept_track_of' => $this->kinds(),
         ], fn (string $part): bool => $part !== '');
 
         return implode("\n\n", array_map(fn (string $part, string $tag): string => "<{$tag}>\n{$part}\n</{$tag}>", $parts, array_keys($parts)));
+    }
+
+    /**
+     * The kinds of things it keeps track of, while it does.
+     */
+    private function kinds(): string
+    {
+        return EntityAwareness::enabled()
+            ? EntityType::query()->where('is_enabled', true)->orderBy('sort_order')->orderBy('name')->pluck('name')->implode(', ')
+            : '';
     }
 }

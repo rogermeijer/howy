@@ -79,6 +79,7 @@ use Illuminate\Support\Carbon;
  * @property-read Run|null $answerRun
  * @property-read Run|null $learnRun
  * @property-read Collection<int, EmailAttachment> $attachmentDecisions
+ * @property-read Collection<int, EntityLink> $entityLinks
  */
 #[Fillable([
     'mailbox_id', 'provider_message_id', 'provider_thread_id', 'message_id_header',
@@ -254,6 +255,16 @@ class Email extends Model
         }
 
         return null;
+    }
+
+    /**
+     * What it is about.
+     *
+     * @return HasMany<EntityLink, $this>
+     */
+    public function entityLinks(): HasMany
+    {
+        return $this->hasMany(EntityLink::class);
     }
 
     /**

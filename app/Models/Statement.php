@@ -9,9 +9,11 @@ use App\Enums\StatementVerdict;
 use App\Events\AccountChanged;
 use Database\Factories\StatementFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
@@ -55,6 +57,7 @@ use Illuminate\Support\Carbon;
  * @property-read User|null $reviewer
  * @property-read Statement|null $replacedBy
  * @property-read Statement|null $corrects
+ * @property-read Collection<int, EntityLink> $entityLinks
  */
 #[Fillable([
     'run_id', 'position', 'statement', 'content_hash', 'subject', 'valid_from', 'flag', 'from_history', 'verdict',
@@ -151,6 +154,16 @@ class Statement extends Model
     public function hasOpenRequest(): bool
     {
         return $this->sender_requested_at !== null && $this->sender_handled_at === null;
+    }
+
+    /**
+     * What it is about.
+     *
+     * @return HasMany<EntityLink, $this>
+     */
+    public function entityLinks(): HasMany
+    {
+        return $this->hasMany(EntityLink::class);
     }
 
     /**

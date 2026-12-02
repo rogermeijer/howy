@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { KnownSource } from '@/components/knowledge/check/known-source';
 import { FactPassage } from '@/components/knowledge/check/passage';
+import { AboutTags } from '@/components/knowledge/entities/about-tags';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
 import type { ContributionClaim } from '@/types';
@@ -37,6 +39,7 @@ export function ClaimRow({
                     >
                         {claim.statement}
                     </p>
+                    <AboutTags about={claim.about} />
                     <Notes claim={claim} />
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
@@ -87,6 +90,22 @@ export function ClaimRow({
                         reason: claim.reason,
                     })}
                 </p>
+            )}
+            {claim.exception && !claim.leftOut && (
+                <div className="mr-2 mb-1 flex flex-col gap-1.5 rounded-lg border border-cc-border bg-cc-panel px-3.5 py-3">
+                    <span className="text-[12px] font-semibold text-cc-accent-deep">
+                        {t('Exception: the rule stays as it is')}
+                    </span>
+                    <span className="text-[14px] leading-[1.5]">
+                        {claim.exception.rule.statement}
+                    </span>
+                    {claim.exception.explanation && (
+                        <span className="text-[13px] leading-[1.5] text-cc-muted">
+                            {claim.exception.explanation}
+                        </span>
+                    )}
+                    <KnownSource existing={claim.exception.rule} />
+                </div>
             )}
             {open && claim.factId !== null && claim.documentId !== null && (
                 <div className="pr-2 pb-2">

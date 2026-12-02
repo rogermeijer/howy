@@ -11,6 +11,7 @@ use App\Models\KnowledgeFact;
 use App\Models\Run;
 use App\Models\Statement;
 use App\Services\Knowledge\Enrichment\SectionEnrichment;
+use App\Services\Knowledge\Entities\EntityScope;
 use Illuminate\Support\Collection;
 
 /**
@@ -193,6 +194,13 @@ class ContributionClaims
             $owner = $this->owner($relatedId);
             $repeat = new Claim($source, $source instanceof Statement ? 'text' : (int) $source->document_version_id);
 
+            // Said of something else, it stands on its own.
+            if ($source instanceof KnowledgeFact && $source->relatedFact !== null && ! EntityScope::same($source, $source->relatedFact)) {
+                $this->add($this->fromFact($source));
+
+                continue;
+            }
+
             if ($owner === null) {
                 // Known from outside the contribution, or not known any more.
                 if ($source instanceof KnowledgeFact && $this->gone($source->relatedFact)) {
@@ -226,6 +234,12 @@ class ContributionClaims
     private function relate(): void
     {
         foreach ($this->claims as $claim) {
+            // An exception to a rule that does not go in is one to nothing.
+            if ($claim->rule !== null && ($this->owner($claim->rule->id)?->goesIn() === false || ($claim->rule->status === FactStatus::Proposed && $this->leftOutWithDocument($claim->rule)))) {
+                $claim->rule = null;
+                $claim->explanation = null;
+            }
+
             $rival = $claim->known === null ? null : $this->owner($claim->known->id);
 
             if ($rival === null || $rival === $claim) {
@@ -292,10 +306,8 @@ class ContributionClaims
         $claim = new Claim($statement, 'text');
         $claim->reason = $statement->flag;
 
-        if ($statement->verdict === StatementVerdict::Conflict && ! $this->gone($statement->existingFact)) {
-            $claim->known = $statement->existingFact;
-            $claim->explanation = $statement->explanation;
-            $claim->holds = $statement->holds;
+        if (in_array($statement->verdict, [StatementVerdict::Conflict, StatementVerdict::Exception], true)) {
+            $this->hold($claim, $statement->existingFact, $statement->verdict === StatementVerdict::Exception, $statement->explanation, $statement->holds);
         }
 
         // Something approved since took its place.
@@ -311,10 +323,8 @@ class ContributionClaims
     {
         $claim = new Claim($fact, (int) $fact->document_version_id);
 
-        if ($fact->review_verdict === 'conflict' && ! $this->gone($fact->relatedFact)) {
-            $claim->known = $fact->relatedFact;
-            $claim->explanation = $fact->review_explanation;
-            $claim->holds = $fact->review_holds;
+        if (in_array($fact->review_verdict, ['conflict', 'exception'], true)) {
+            $this->hold($claim, $fact->relatedFact, $fact->review_verdict === 'exception', $fact->review_explanation, $fact->review_holds);
         }
 
         $section = $this->sections[(int) $fact->document_version_id][(string) $fact->section?->content_hash] ?? null;
@@ -324,6 +334,30 @@ class ContributionClaims
         }
 
         return $claim;
+    }
+
+    /**
+     * Against what it was held against, as the two are about something now: a
+     * contradiction of what is about the same, an exception to a rule of the
+     * whole organisation, and nothing to anything else.
+     *
+     * @param  bool  $exception  it was judged to be one; a contradiction's explanation says which side holds
+     * @param  'new'|'known'|null  $holds
+     */
+    private function hold(Claim $claim, ?KnowledgeFact $known, bool $exception, ?string $explanation, ?string $holds): void
+    {
+        if ($known === null || $this->gone($known)) {
+            return;
+        }
+
+        if (EntityScope::same($claim->source, $known)) {
+            $claim->known = $known;
+            $claim->explanation = $explanation;
+            $claim->holds = $holds;
+        } elseif (EntityScope::excepts($claim->source, $known)) {
+            $claim->rule = $known;
+            $claim->explanation = $exception ? $explanation : null;
+        }
     }
 
     /**
@@ -342,7 +376,7 @@ class ContributionClaims
             $repeats = array_map(fn (array $carried): int => $carried['proposed']->id, array_values($this->enrichment->carried($version)));
 
             $facts = $facts->concat(KnowledgeFact::query()
-                ->with(['section:id,heading_path,ordinal,content_hash', 'relatedFact.document', 'relatedFact.version'])
+                ->with(['section:id,heading_path,ordinal,content_hash', 'relatedFact.document', 'relatedFact.version', 'relatedFact.entityLinks', 'entityLinks.entity'])
                 ->where('document_version_id', $version->id)
                 ->where('status', FactStatus::Proposed)
                 ->whereKeyNot($repeats)

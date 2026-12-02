@@ -64,6 +64,7 @@ use Illuminate\Support\Carbon;
  * @property-read Run|null $currentRun
  * @property-read Collection<int, DocumentSource> $sources
  * @property-read KnowledgeSummary|null $summary
+ * @property-read Collection<int, EntityLink> $entityLinks
  */
 #[Fillable([
     'document_id', 'version_number', 'original_filename', 'mime_type', 'size_bytes',
@@ -315,6 +316,16 @@ class DocumentVersion extends Model
             ->where('source_id', $this->id)
             ->whereIn('section_id', $this->sections()->whereIn('content_hash', $this->leftOutHashes())->select('id'))
             ->update(['is_current' => false]);
+    }
+
+    /**
+     * What it is about.
+     *
+     * @return HasMany<EntityLink, $this>
+     */
+    public function entityLinks(): HasMany
+    {
+        return $this->hasMany(EntityLink::class);
     }
 
     /**

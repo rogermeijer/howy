@@ -14,6 +14,8 @@ use App\Models\KnowledgeFact;
 use App\Models\KnowledgeTopicLink;
 use App\Models\Run;
 use App\Services\Knowledge\Enrichment\SectionEnrichment;
+use App\Services\Knowledge\Entities\EntityAwareness;
+use App\Services\Knowledge\Entities\EntityLinks;
 use App\Services\Knowledge\Facts\FactSourcePresenter;
 use App\Services\Knowledge\Review\VersionReviewPresenter;
 use App\Services\Runs\RunPresenter;
@@ -33,6 +35,7 @@ class DocumentInspectorController extends Controller
         private readonly SectionEnrichment $enrichment,
         private readonly RunPresenter $presenter,
         private readonly VersionReviewPresenter $review,
+        private readonly EntityLinks $entities,
     ) {}
 
     public function show(Request $request, Document $document): Response
@@ -83,6 +86,8 @@ class DocumentInspectorController extends Controller
             ]),
             'section' => fn () => $selectedId ? $this->section($sections->firstWhere('id', $selectedId)) : null,
             'runs' => fn () => $version === null ? [] : $this->runs($version),
+            'entities' => fn () => $version === null ? [] : $this->entities->chips($version->entityLinks()->with('entity.type')->get()),
+            'entityAwareness' => EntityAwareness::enabled(),
             'waiting' => fn () => $version === null ? null : $this->waiting($version),
             'canManage' => $request->user()->isAdminOf(Tenancy::account()),
         ]);
@@ -133,7 +138,7 @@ class DocumentInspectorController extends Controller
 
         // What it states, also where the fact is cited from somewhere else.
         $facts = KnowledgeFact::query()
-            ->with(['sources.version', 'sources.section', 'relatedFact.document', 'relatedFact.version'])
+            ->with(['sources.version', 'sources.section', 'relatedFact.document', 'relatedFact.version', 'entityLinks.entity.type'])
             ->whereHas('sources', fn ($query) => $query->where('section_id', $section->id))
             ->orderBy('id')
             ->get();
@@ -180,6 +185,7 @@ class DocumentInspectorController extends Controller
                 'validUntil' => $fact->valid_until?->toDateString(),
                 'pageFrom' => $fact->page_from,
                 'sources' => $this->sources->present($fact),
+                'entities' => $this->entities->chips($fact->entityLinks),
             ]),
             'topics' => $topics->map(fn (KnowledgeTopicLink $link): array => [
                 'id' => $link->topic->id,

@@ -18,7 +18,17 @@ class FactConflictChecker implements Agent, HasStructuredOutput
 {
     use Promptable;
 
+    /**
+     * @param  bool  $entities  some of it is about one client or project: that differs, it does not contradict
+     */
+    public function __construct(private readonly bool $entities = false) {}
+
     public function instructions(): string
+    {
+        return $this->base().($this->entities ? "\n\n".$this->about() : '');
+    }
+
+    private function base(): string
     {
         return <<<'TEXT'
         You check new statements against the facts a company's knowledge base already holds.
@@ -50,13 +60,29 @@ class FactConflictChecker implements Agent, HasStructuredOutput
         TEXT;
     }
 
+    private function about(): string
+    {
+        return <<<'TEXT'
+        Statements and facts may say what they are about (about), such as one client or project.
+        A fact with scope="company" holds for the whole company. There is one more verdict:
+        - "exception": the statement is about something in particular, and says something else on
+          the same matter than a fact with scope="company". Both hold: the statement for what it
+          is about, the fact for everything else. Give the id of that fact, and explain in one
+          sentence how the statement differs from the rule.
+        A statement that is about something in particular never contradicts a fact with
+        scope="company", and is never a duplicate of it, not even when both say the same: that
+        is "new". It can contradict or repeat a fact that is about the same thing. Look at those
+        first.
+        TEXT;
+    }
+
     public function schema(JsonSchema $schema): array
     {
         return [
             'verdicts' => $schema->array()->items(
                 $schema->object([
                     'id' => $schema->string()->required(),
-                    'verdict' => $schema->string()->enum(['new', 'duplicate', 'contradicts'])->required(),
+                    'verdict' => $schema->string()->enum(['new', 'duplicate', 'contradicts', ...($this->entities ? ['exception'] : [])])->required(),
                     'existing_fact_id' => $schema->integer()->nullable()->required(),
                     'explanation' => $schema->string()->required(),
                     'holds' => $schema->string()->enum(['new', 'known', 'unsure'])->required(),

@@ -113,7 +113,7 @@ class DocumentFit
         ));
 
         $facts = KnowledgeFact::query()->where('document_version_id', $version->id);
-        $counts = array_map(fn (string $verdict): int => (clone $facts)->where('review_verdict', $verdict)->count(), ['new', 'duplicate', 'conflict']);
+        $counts = array_map(fn (array $verdicts): int => (clone $facts)->whereIn('review_verdict', $verdicts)->count(), [['new', 'exception'], ['duplicate'], ['conflict']]);
         $conflicts = (clone $facts)
             ->with('relatedFact')
             ->where('review_verdict', 'conflict')

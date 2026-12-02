@@ -9,6 +9,7 @@ use App\Enums\StatementReviewStatus;
 use App\Enums\StatementVerdict;
 use App\Models\KnowledgeFact;
 use App\Models\Statement;
+use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Runs\RunLedger;
 use Illuminate\Support\Facades\DB;
@@ -36,9 +37,10 @@ class ClaimRelease
             return;
         }
 
-        foreach (KnowledgeFact::query()->with('relatedFact')->whereKey($factIds)->get() as $fact) {
-            // Still said somewhere else, word for word: known from there.
+        foreach (KnowledgeFact::query()->with(['relatedFact', 'entityLinks'])->whereKey($factIds)->get() as $fact) {
+            // Still said somewhere else, word for word, of the same: known from there.
             $twin = KnowledgeFact::query()
+                ->inScope(EntityScope::ids($fact))
                 ->where('content_hash', $fact->content_hash)
                 ->where('status', '!=', FactStatus::Expired)
                 ->whereKeyNot($factIds)
@@ -54,7 +56,7 @@ class ClaimRelease
         $held = KnowledgeFact::query()
             ->where('related_fact_id', $fact->id)
             ->where('status', FactStatus::Proposed)
-            ->whereIn('review_verdict', ['duplicate', 'conflict'])
+            ->whereIn('review_verdict', ['duplicate', 'conflict', 'exception'])
             ->get();
 
         foreach ($held as $claim) {
@@ -83,7 +85,7 @@ class ClaimRelease
             ->where('existing_fact_id', $fact->id)
             ->where(fn ($query) => $query
                 ->where(fn ($query) => $query->where('verdict', StatementVerdict::Duplicate)->whereNull('review'))
-                ->orWhere(fn ($query) => $query->where('verdict', StatementVerdict::Conflict)->where('review', StatementReviewStatus::Pending)))
+                ->orWhere(fn ($query) => $query->whereIn('verdict', [StatementVerdict::Conflict, StatementVerdict::Exception])->where('review', StatementReviewStatus::Pending)))
             ->whereHas('run', fn ($query) => $query->whereNull('superseded_at'))
             ->get();
 
@@ -97,6 +99,13 @@ class ClaimRelease
             }
 
             if ($email === null || $statement->run->isAbandoned()) {
+                continue;
+            }
+
+            // An exception to a rule that goes is simply new; its fact is there.
+            if ($statement->verdict === StatementVerdict::Exception) {
+                $statement->update(['verdict' => StatementVerdict::New, 'existing_fact_id' => null, 'existing_statement' => null, 'explanation' => null]);
+
                 continue;
             }
 

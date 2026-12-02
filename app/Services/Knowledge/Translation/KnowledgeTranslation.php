@@ -13,6 +13,7 @@ use App\Models\KnowledgeTopic;
 use App\Models\Statement;
 use App\Services\Knowledge\Ai\Agents\KnowledgeTranslator;
 use App\Services\Knowledge\Ai\AiGateway;
+use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Extraction\TextLanguage;
 use App\Services\Knowledge\Facts\FactSources;
 use App\Services\Knowledge\Facts\FactWriter;
@@ -246,8 +247,8 @@ class KnowledgeTranslation
     }
 
     /**
-     * Facts that now say the same thing word for word are one fact: the
-     * oldest keeps standing, the others become its sources.
+     * Facts that now say the same thing word for word, of the same, are one
+     * fact: the oldest keeps standing, the others become its sources.
      */
     private function mergeSame(): int
     {
@@ -260,22 +261,31 @@ class KnowledgeTranslation
         $merged = 0;
 
         foreach ($hashes as $hash) {
-            $facts = KnowledgeFact::query()->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])->where('content_hash', $hash)->orderBy('id')->get();
-            $known = $facts->shift();
+            $same = KnowledgeFact::query()
+                ->with('entityLinks')
+                ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
+                ->where('content_hash', $hash)
+                ->orderBy('id')
+                ->get()
+                ->groupBy(fn (KnowledgeFact $fact): string => implode(',', EntityScope::ids($fact)));
 
-            if ($known === null) {
-                continue;
-            }
+            foreach ($same as $facts) {
+                $known = $facts->shift();
 
-            foreach ($facts as $duplicate) {
-                DB::transaction(function () use ($known, $duplicate): void {
-                    if ($duplicate->status === FactStatus::Core) {
-                        $known->update(['status' => FactStatus::Core]);
-                    }
+                if ($known === null) {
+                    continue;
+                }
 
-                    $this->sources->confirm($known, $duplicate);
-                });
-                $merged++;
+                foreach ($facts as $duplicate) {
+                    DB::transaction(function () use ($known, $duplicate): void {
+                        if ($duplicate->status === FactStatus::Core) {
+                            $known->update(['status' => FactStatus::Core]);
+                        }
+
+                        $this->sources->confirm($known, $duplicate);
+                    });
+                    $merged++;
+                }
             }
         }
 

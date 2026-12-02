@@ -18,6 +18,10 @@ use App\Http\Controllers\Knowledge\DocumentFactSourceController;
 use App\Http\Controllers\Knowledge\DocumentInspectorController;
 use App\Http\Controllers\Knowledge\DocumentReviewController;
 use App\Http\Controllers\Knowledge\DocumentVersionController;
+use App\Http\Controllers\Knowledge\EntityController;
+use App\Http\Controllers\Knowledge\EntityIdentifierController;
+use App\Http\Controllers\Knowledge\EntityLinkController;
+use App\Http\Controllers\Knowledge\EntityRelationController;
 use App\Http\Controllers\Knowledge\KnowledgeController;
 use App\Http\Controllers\Knowledge\KnowledgeSearchController;
 use App\Http\Controllers\Knowledge\KnowledgeTopicController;
@@ -139,6 +143,11 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
         // What one mail or upload brought, checked on one page.
         Route::get('approvals/{run}', [ContributionController::class, 'show'])->whereNumber('run')->name('contributions.show');
 
+        // Clients, projects and whatever else knowledge is about.
+        Route::get('entities', [EntityController::class, 'index'])->name('entities.index');
+        Route::get('entities/lookup', [EntityController::class, 'lookup'])->name('entities.lookup');
+        Route::get('entities/{entity}', [EntityController::class, 'show'])->whereNumber('entity')->name('entities.show');
+
         // Everyone in the account reads the knowledge base; its admins curate it.
         Route::middleware('account.admin')->group(function () {
             // Everything that waits for approval, documents and mail alike.
@@ -156,6 +165,23 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
             Route::post('documents/{document}/versions/{version}/reject', [DocumentReviewController::class, 'reject'])
                 ->scopeBindings()
                 ->name('documents.versions.reject');
+
+            Route::post('entities', [EntityController::class, 'store'])->name('entities.store');
+            Route::patch('entities/{entity}', [EntityController::class, 'update'])->name('entities.update');
+            Route::post('entities/{entity}/archive', [EntityController::class, 'archive'])->name('entities.archive');
+            Route::post('entities/{entity}/restore', [EntityController::class, 'restore'])->name('entities.restore');
+            Route::post('entities/{entity}/merge', [EntityController::class, 'merge'])->name('entities.merge');
+            Route::post('entities/{entity}/identifiers', [EntityIdentifierController::class, 'store'])->name('entities.identifiers.store');
+            Route::delete('entities/{entity}/identifiers/{identifier}', [EntityIdentifierController::class, 'destroy'])->scopeBindings()->name('entities.identifiers.destroy');
+            Route::post('entities/{entity}/relations', [EntityRelationController::class, 'store'])->name('entities.relations.store');
+            Route::delete('entities/{entity}/relations/{relation}', [EntityRelationController::class, 'destroy'])->withoutScopedBindings()->name('entities.relations.destroy');
+
+            // What something is about.
+            Route::post('facts/{fact}/entities', [EntityLinkController::class, 'fact'])->name('entity-links.fact');
+            Route::post('documents/{document}/versions/{version}/entities', [EntityLinkController::class, 'document'])->scopeBindings()->name('entity-links.document');
+            Route::post('emails/{email}/entities', [EntityLinkController::class, 'email'])->name('entity-links.email');
+            Route::post('folders/{topic}/entities', [EntityLinkController::class, 'topic'])->name('entity-links.topic');
+            Route::delete('entity-links/{link}', [EntityLinkController::class, 'destroy'])->name('entity-links.destroy');
 
             Route::post('folders', [KnowledgeTopicController::class, 'store'])->name('topics.store');
             Route::post('folders/approve', [KnowledgeTopicController::class, 'approveAll'])->name('topics.approve-all');

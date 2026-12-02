@@ -18,7 +18,17 @@ class QuestionAnswerer implements Agent, HasStructuredOutput
 {
     use Promptable;
 
+    /**
+     * @param  bool  $entities  the question or a source is about one client or project
+     */
+    public function __construct(private readonly bool $entities = false) {}
+
     public function instructions(): string
+    {
+        return $this->base().($this->entities ? "\n".$this->about() : '');
+    }
+
+    private function base(): string
     {
         return <<<'TEXT'
         You answer a colleague's question by email, using only the sources from the company's
@@ -46,6 +56,21 @@ class QuestionAnswerer implements Agent, HasStructuredOutput
           asked. A correct partial answer can still be sure; a gap lowers it only as far as
           the answer without it is less useful. Below 0.5 when the sources only touch on the
           question or you had to combine loose hints.
+        TEXT;
+    }
+
+    private function about(): string
+    {
+        return <<<'TEXT'
+        - A source may say what it is about (about), such as one client or project; one with
+          scope="company" holds for the whole company. What a source says goes only for what it
+          is about: never use it for anything else.
+        - A question with about is about that. What its own sources say goes before a source with
+          scope="company" on the same matter; say then that it differs from the general rule, and
+          what that rule is. Where its own sources say nothing, the general rule holds.
+        - A question without about is asked in general. Answer it from the sources with
+          scope="company" first, and name what is different for whom ("Acme betaalt binnen 60
+          dagen"). Never give what is about one as if it were general.
         TEXT;
     }
 

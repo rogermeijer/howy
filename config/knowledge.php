@@ -184,6 +184,17 @@ return [
         'group_size' => 25,
     ],
 
+    /*
+    | Clients, projects and whatever else knowledge can be about.
+    */
+    'entities' => [
+        'min_alias_chars' => 2,
+        // Left off a name when names are compared.
+        'legal_suffixes' => ['bv', 'b v', 'nv', 'n v', 'vof', 'v o f', 'cv', 'gmbh', 'ag', 'ltd', 'limited', 'llc', 'inc', 'plc', 'sa', 'sarl', 'bvba', 'holding'],
+        // Suggested while searching for one to link to.
+        'lookup_limit' => 20,
+    ],
+
     'topics' => [
         'max_depth' => 3,
         'max_per_section' => 3,

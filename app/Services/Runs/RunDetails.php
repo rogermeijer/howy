@@ -10,6 +10,7 @@ use App\Models\DocumentVersion;
 use App\Models\Email;
 use App\Models\EmailAttachment;
 use App\Models\EmailReading;
+use App\Models\Entity;
 use App\Models\KnowledgeFact;
 use App\Models\OutboundMail;
 use App\Models\Run;
@@ -124,6 +125,8 @@ class RunDetails
             'question' => $answer->question,
             'answer' => $answer->answer,
             'language' => $this->language($answer->language),
+            // What it was answered for; none is everything.
+            'about' => array_values(Entity::query()->whereKey($answer->entity_ids ?? [])->orderBy('id')->get(['id', 'name'])->map(fn (Entity $entity): array => ['id' => $entity->id, 'name' => $entity->name])->all()),
             'confidence' => $answer->confidence,
             // From here on an answer is sent.
             'minConfidence' => (float) config('knowledge.mail.answer_min_confidence'),

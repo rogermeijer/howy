@@ -16,12 +16,14 @@ const verdictKinds: Record<
     new: 'knowledge',
     duplicate: 'noise',
     conflict: 'action',
+    exception: 'knowledge',
 };
 
 const verdictLabels: Record<InterpretedStatement['verdict'], string> = {
     new: 'Added',
     duplicate: 'Already known',
     conflict: 'Conflict',
+    exception: 'Exception',
 };
 
 /**
@@ -48,11 +50,14 @@ export function StatementCard({
             <p className="text-[15px] leading-[1.5] font-medium text-cc-ink">
                 {statement.statement}
             </p>
-            {statement.verdict === 'conflict' &&
+            {(statement.verdict === 'conflict' ||
+                statement.verdict === 'exception') &&
                 statement.existingStatement && (
                     <div className="flex flex-col gap-1.5 border-l-2 border-cc-accent pl-3">
                         <span className="text-[12px] text-cc-subtle">
-                            {t('The knowledge base says')}
+                            {statement.verdict === 'exception'
+                                ? t('The rule for the whole organisation')
+                                : t('The knowledge base says')}
                         </span>
                         <p className="text-[13px] leading-[1.5] text-cc-muted">
                             {statement.existingStatement}

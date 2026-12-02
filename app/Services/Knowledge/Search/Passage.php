@@ -26,6 +26,8 @@ final readonly class Passage
         public array $chunkIds,
         public array $ranks,
         public bool $wholeSection,
+        /** @var array<int, string> what its document is about, by entity id; none is the whole organisation */
+        public array $entities = [],
     ) {}
 
     /**

@@ -2,6 +2,8 @@ import { Head, Link, router } from '@inertiajs/react';
 import { Bug, Search as SearchIcon } from 'lucide-react';
 import { useState } from 'react';
 import { PageHeader } from '@/components/cc/page-header';
+import { AboutTags } from '@/components/knowledge/entities/about-tags';
+import { EntityPicker } from '@/components/knowledge/entities/entity-picker';
 import { RichText } from '@/components/knowledge/rich-text';
 import {
     EmailSourceChip,
@@ -35,6 +37,7 @@ type PassageView = {
     tokenCount: number;
     ranks: { vector: number | null; text: number | null };
     wholeSection: boolean;
+    about: { id: number; name: string }[];
 };
 
 type FactHitView = {
@@ -51,10 +54,19 @@ type FactHitView = {
     emailSubject: string | null;
     sourcesCount: number;
     sourceRemoved: boolean;
+    about: { id: number; name: string }[];
 };
 
 type Props = {
-    query: { q: string; type: string | null };
+    query: {
+        q: string;
+        type: string | null;
+        /** Only what holds for the whole organisation. */
+        company: boolean;
+        about: { id: number; name: string; type: string } | null;
+    };
+    /** There are clients, projects and so on to look at one of. */
+    canScope: boolean;
     types: Option[];
     result: {
         tokenCount: number;
@@ -66,9 +78,12 @@ type Props = {
 };
 
 const ALL = '__all__';
+const COMPANY = 'company';
+const PICK = '__pick__';
 
 export default function KnowledgeSearchPage({
     query,
+    canScope,
     types,
     result,
     canDebug,
@@ -77,14 +92,27 @@ export default function KnowledgeSearchPage({
     const [q, setQ] = useState(query.q);
     const [type, setType] = useState(query.type ?? ALL);
     const [debug, setDebug] = useState(false);
+    const [picking, setPicking] = useState(false);
+    const about = query.about
+        ? String(query.about.id)
+        : query.company
+          ? COMPANY
+          : ALL;
+
+    const search = (scope: string) =>
+        router.get(
+            knowledgeRoutes.search().url,
+            {
+                q,
+                type: type === ALL ? undefined : type,
+                about: scope === ALL ? undefined : scope,
+            },
+            { preserveState: true },
+        );
 
     const submit = (event?: React.FormEvent) => {
         event?.preventDefault();
-        router.get(
-            knowledgeRoutes.search().url,
-            { q, type: type === ALL ? undefined : type },
-            { preserveState: true },
-        );
+        search(about);
     };
 
     return (
@@ -119,7 +147,7 @@ export default function KnowledgeSearchPage({
                     onSubmit={submit}
                     className="flex flex-col gap-3 sm:flex-row"
                 >
-                    <label className="flex h-12 flex-1 items-center gap-3 rounded-xl border-[1.5px] border-cc-border-strong bg-cc-panel px-4 focus-within:border-cc-ink">
+                    <label className="flex h-12 shrink-0 items-center gap-3 rounded-xl border-[1.5px] border-cc-border-strong bg-cc-panel px-4 focus-within:border-cc-ink sm:flex-1">
                         <SearchIcon className="size-5 shrink-0 text-cc-subtle" />
                         <input
                             type="search"
@@ -158,6 +186,63 @@ export default function KnowledgeSearchPage({
                         {t('Search')}
                     </Button>
                 </form>
+
+                {canScope && (
+                    <div className="flex flex-wrap items-center gap-3">
+                        <Select
+                            value={about}
+                            onValueChange={(value) =>
+                                value === PICK
+                                    ? setPicking(true)
+                                    : search(value)
+                            }
+                        >
+                            <SelectTrigger
+                                className="h-11 w-full bg-cc-panel sm:w-[280px]"
+                                aria-label={t('About')}
+                            >
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value={ALL}>
+                                    {t('About anything')}
+                                </SelectItem>
+                                <SelectItem value={COMPANY}>
+                                    {t('Only the whole organisation')}
+                                </SelectItem>
+                                {query.about && (
+                                    <SelectItem value={String(query.about.id)}>
+                                        {query.about.name}
+                                    </SelectItem>
+                                )}
+                                <SelectItem value={PICK}>
+                                    {t('Choose one…')}
+                                </SelectItem>
+                            </SelectContent>
+                        </Select>
+                        <span className="cc-caption">
+                            {query.about
+                                ? t(
+                                      'What is about :name first, then what holds for the whole organisation.',
+                                      { name: query.about.name },
+                                  )
+                                : query.company
+                                  ? t(
+                                        'Only what holds for the whole organisation.',
+                                    )
+                                  : t('Everything, with what it is about.')}
+                        </span>
+                        <EntityPicker
+                            open={picking}
+                            onOpenChange={setPicking}
+                            title={t('Search in what is known about')}
+                            onPick={(entity) => {
+                                setPicking(false);
+                                search(String(entity.id));
+                            }}
+                        />
+                    </div>
+                )}
 
                 {result && (
                     <div className="flex flex-col gap-5">
@@ -207,6 +292,10 @@ export default function KnowledgeSearchPage({
                                                 {fact.statement}
                                             </span>
                                             <span className="flex flex-wrap items-center gap-2">
+                                                <AboutTags
+                                                    about={fact.about}
+                                                    showCompany={canScope}
+                                                />
                                                 {fact.emailId !== null ? (
                                                     <EmailSourceChip
                                                         subject={
@@ -272,6 +361,10 @@ export default function KnowledgeSearchPage({
                                         headingPath={passage.headingPath}
                                         pageFrom={passage.pageFrom}
                                         sectionId={passage.sectionId}
+                                    />
+                                    <AboutTags
+                                        about={passage.about}
+                                        showCompany={canScope}
                                     />
                                     {debug && (
                                         <span className="font-mono text-[11px] text-cc-subtle">

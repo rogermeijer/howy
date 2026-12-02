@@ -15,6 +15,7 @@ use App\Models\KnowledgeFact;
 use App\Models\Run;
 use App\Models\RunStep;
 use App\Models\Statement;
+use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Review\VersionReviewPresenter;
 use App\Services\Mail\Interpretation\InterpretationPresenter;
 use App\Services\Runs\RunError;
@@ -162,6 +163,7 @@ class ContributionPresenter
                 'key' => $claim->key(),
                 'statement' => $claim->source->statement,
                 'from' => $this->label($claim, $contribution),
+                'about' => $this->about($claim->source),
                 ...$this->place($claim),
             ])->all()),
             'known' => $this->versions->known($known),
@@ -193,9 +195,25 @@ class ContributionPresenter
                 'fromHistory' => $claim->source instanceof Statement && $claim->source->from_history,
                 'corrects' => $claim->source instanceof Statement ? $claim->source->corrects?->statement : null,
                 'unchecked' => $claim->source instanceof KnowledgeFact && $claim->source->review_verdict === null,
+                'about' => $this->about($claim->source),
+                // The rule it differs from; both hold.
+                'exception' => $claim->rule === null ? null : [
+                    'rule' => $this->versions->known($claim->rule),
+                    'explanation' => $this->versions->readable($claim->explanation),
+                ],
                 ...$this->place($claim),
             ])
             ->all());
+    }
+
+    /**
+     * @return list<array{id: int, name: string}>
+     */
+    private function about(KnowledgeFact|Statement $claim): array
+    {
+        $names = EntityScope::names($claim);
+
+        return array_map(fn (int $id, string $name): array => ['id' => $id, 'name' => $name], array_keys($names), $names);
     }
 
     /**

@@ -8,6 +8,8 @@ use App\Services\Knowledge\Facts\FactSources;
 use Database\Factories\KnowledgeFactFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\AsVector;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -62,6 +64,7 @@ use Illuminate\Support\Carbon;
  * @property-read KnowledgeFact|null $relatedFact
  * @property-read Collection<int, KnowledgeTopicLink> $topicLinks
  * @property-read Collection<int, KnowledgeFactSource> $sources
+ * @property-read Collection<int, EntityLink> $entityLinks
  */
 #[Fillable([
     'source_type', 'source_id', 'document_id', 'document_version_id', 'section_id', 'chunk_id',
@@ -169,6 +172,31 @@ class KnowledgeFact extends Model
     public function topicLinks(): MorphMany
     {
         return $this->morphMany(KnowledgeTopicLink::class, 'linkable');
+    }
+
+    /**
+     * What it is about.
+     *
+     * @return HasMany<EntityLink, $this>
+     */
+    public function entityLinks(): HasMany
+    {
+        return $this->hasMany(EntityLink::class);
+    }
+
+    /**
+     * Facts that are about one of these entities, or, without any, about the
+     * whole organisation.
+     *
+     * @param  Builder<KnowledgeFact>  $query
+     * @param  list<int>  $entityIds
+     */
+    #[Scope]
+    protected function inScope(Builder $query, array $entityIds): void
+    {
+        $entityIds === []
+            ? $query->whereDoesntHave('entityLinks')
+            : $query->whereHas('entityLinks', fn (Builder $links) => $links->whereIn('entity_id', $entityIds));
     }
 
     /**

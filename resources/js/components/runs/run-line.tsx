@@ -252,6 +252,13 @@ function answerLine(run: DetailedRun, t: Translate): Line {
             : {
                   lead: t('Answered'),
                   text: [
+                      answer !== null && answer.about.length > 0
+                          ? t('for :names', {
+                                names: answer.about
+                                    .map((entity) => entity.name)
+                                    .join(', '),
+                            })
+                          : null,
                       count === 1
                           ? t('from 1 source')
                           : t('from :count sources', { count }),

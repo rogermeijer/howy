@@ -7,6 +7,13 @@ use App\Models\AiUsageRecord;
 use App\Models\Document;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
+use App\Models\Entity;
+use App\Models\EntityExternalRef;
+use App\Models\EntityIdentifier;
+use App\Models\EntityLink;
+use App\Models\EntityRelation;
+use App\Models\EntityRelationType;
+use App\Models\EntityType;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeProfile;
@@ -17,6 +24,7 @@ use App\Models\Run;
 use App\Models\RunStep;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
@@ -31,6 +39,9 @@ use RuntimeException;
 class KnowledgeSnapshot
 {
     public const int FORMAT = 2;
+
+    /** @var array<string, array<string, int>> per table, what it has */
+    private array $columns = [];
 
     /**
      * Write the current account's knowledge base to $directory/$file.json.gz,
@@ -94,6 +105,21 @@ class KnowledgeSnapshot
                 $this->rows(KnowledgeProfile::query()->get()),
             ),
             'usage' => $this->rows(AiUsageRecord::query()->orderBy('id')->get()),
+            'entity_types' => $this->rows(EntityType::query()->orderBy('id')->get()),
+            'entities' => $this->rows(Entity::query()->orderBy('id')->get(), vectors: true),
+            // Who added it stays behind.
+            'entity_identifiers' => array_map(
+                fn (array $row): array => array_diff_key($row, ['created_by_user_id' => true]),
+                $this->rows(EntityIdentifier::query()->orderBy('id')->get()),
+            ),
+            'entity_refs' => $this->rows(EntityExternalRef::query()->orderBy('id')->get()),
+            'entity_relation_types' => $this->rows(EntityRelationType::query()->orderBy('id')->get()),
+            'entity_relations' => $this->rows(EntityRelation::query()->orderBy('id')->get()),
+            // Mail is not part of it, so neither is what mail is about.
+            'entity_links' => array_map(
+                fn (array $row): array => array_diff_key($row, ['created_by_user_id' => true]),
+                $this->rows(EntityLink::query()->whereNull('email_id')->whereNull('statement_id')->orderBy('id')->get()),
+            ),
         ];
 
         $json = json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
@@ -122,7 +148,7 @@ class KnowledgeSnapshot
 
         $users = User::query()->pluck('id', 'email');
         /** @var array<string, array<int, int>> $map old id => new id, per kind */
-        $map = ['document' => [], 'document_version' => [], 'document_section' => [], 'knowledge_chunk' => [], 'knowledge_fact' => [], 'knowledge_topic' => [], 'knowledge_profile' => [], 'run' => []];
+        $map = ['document' => [], 'document_version' => [], 'document_section' => [], 'knowledge_chunk' => [], 'knowledge_fact' => [], 'knowledge_topic' => [], 'knowledge_profile' => [], 'run' => [], 'entity_type' => [], 'entity' => [], 'entity_relation_type' => []];
         // By reference: the map fills up as rows are inserted.
         $ref = function (string $kind, mixed $id) use (&$map): ?int {
             return $id === null ? null : ($map[$kind][(int) $id] ?? null);
@@ -213,7 +239,7 @@ class KnowledgeSnapshot
 
         foreach ($this->list($data, 'facts') as $row) {
             $fact = $this->insert(new KnowledgeFact, [
-                ...array_diff_key($this->vector($row), ['superseded_by_id' => true]),
+                ...array_diff_key($this->vector($row), ['superseded_by_id' => true, 'related_fact_id' => true]),
                 'source_id' => $ref((string) $row['source_type'], $row['source_id']),
                 'document_id' => $ref('document', $row['document_id']),
                 'document_version_id' => $ref('document_version', $row['document_version_id']),
@@ -224,8 +250,11 @@ class KnowledgeSnapshot
         }
 
         foreach ($this->list($data, 'facts') as $row) {
-            if ($row['superseded_by_id'] !== null) {
-                KnowledgeFact::query()->whereKey($ref('knowledge_fact', $row['id']))->update(['superseded_by_id' => $ref('knowledge_fact', $row['superseded_by_id'])]);
+            if ($row['superseded_by_id'] !== null || ($row['related_fact_id'] ?? null) !== null) {
+                KnowledgeFact::query()->whereKey($ref('knowledge_fact', $row['id']))->update([
+                    'superseded_by_id' => $ref('knowledge_fact', $row['superseded_by_id']),
+                    'related_fact_id' => $ref('knowledge_fact', $row['related_fact_id'] ?? null),
+                ]);
             }
         }
 
@@ -266,11 +295,68 @@ class KnowledgeSnapshot
             ]);
         }
 
+        $this->importEntities($data, $map, $ref);
+
         foreach ($map as $kind => $ids) {
             $counts[$kind] = count($ids);
         }
 
         return $counts;
+    }
+
+    /**
+     * What the knowledge is about; a snapshot from before that has none.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  array<string, array<int, int>>  $map
+     * @param  \Closure(string, mixed): ?int  $ref
+     */
+    private function importEntities(array $data, array &$map, \Closure $ref): void
+    {
+        foreach ($this->list($data, 'entity_types') as $row) {
+            $map['entity_type'][(int) $row['id']] = $this->insert(new EntityType, $row)->id;
+        }
+
+        foreach ($this->list($data, 'entities') as $row) {
+            $map['entity'][(int) $row['id']] = $this->insert(new Entity, [...$this->vector($row), 'entity_type_id' => $ref('entity_type', $row['entity_type_id'])])->id;
+        }
+
+        foreach ($this->list($data, 'entity_identifiers') as $row) {
+            $this->insert(new EntityIdentifier, [...$row, 'entity_id' => $ref('entity', $row['entity_id'])]);
+        }
+
+        foreach ($this->list($data, 'entity_refs') as $row) {
+            $this->insert(new EntityExternalRef, [...$row, 'entity_id' => $ref('entity', $row['entity_id'])]);
+        }
+
+        foreach ($this->list($data, 'entity_relation_types') as $row) {
+            $map['entity_relation_type'][(int) $row['id']] = $this->insert(new EntityRelationType, [
+                ...$row,
+                'from_entity_type_id' => $ref('entity_type', $row['from_entity_type_id']),
+                'to_entity_type_id' => $ref('entity_type', $row['to_entity_type_id']),
+            ])->id;
+        }
+
+        foreach ($this->list($data, 'entity_relations') as $row) {
+            $this->insert(new EntityRelation, [
+                ...$row,
+                'entity_relation_type_id' => $ref('entity_relation_type', $row['entity_relation_type_id']),
+                'from_entity_id' => $ref('entity', $row['from_entity_id']),
+                'to_entity_id' => $ref('entity', $row['to_entity_id']),
+            ]);
+        }
+
+        foreach ($this->list($data, 'entity_links') as $row) {
+            $targets = [
+                'knowledge_fact_id' => $ref('knowledge_fact', $row['knowledge_fact_id']),
+                'document_version_id' => $ref('document_version', $row['document_version_id']),
+                'knowledge_topic_id' => $ref('knowledge_topic', $row['knowledge_topic_id']),
+            ];
+
+            if (array_filter($targets) !== []) {
+                $this->insert(new EntityLink, [...$row, ...$targets, 'entity_id' => $ref('entity', $row['entity_id'])]);
+            }
+        }
     }
 
     /**
@@ -335,7 +421,10 @@ class KnowledgeSnapshot
     {
         unset($attributes['id']);
 
-        $model->setRawAttributes($attributes);
+        // An older snapshot may hold what has since been dropped.
+        $columns = $this->columns[$model->getTable()] ??= array_flip(Schema::getColumnListing($model->getTable()));
+
+        $model->setRawAttributes(array_intersect_key($attributes, $columns));
         $model->save();
 
         return $model;

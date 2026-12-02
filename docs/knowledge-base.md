@@ -68,6 +68,8 @@ top bar's count and the banner on the knowledge page count the mails and uploads
   sends the fingerprints of what it showed (`seen`); when something is different by then, nothing is decided. Leaving
   out a whole document is confirmed, because its file goes. What is still being processed is not touched, and follows
   on the same page.
+- What is about one client or project does not contradict a rule of the whole organisation: it is an exception, shown next
+  to the rule and added like anything new ([`entities.md`](entities.md)).
 - `ClaimRelease`: what was "already known" only from something that is turned down, or contradicted it, stands on its
   own from then on and waits; also when that was another mail or upload.
 
@@ -203,6 +205,7 @@ chunks and facts have a `source` so mail-derived knowledge can share the same in
   `php artisan knowledge:reembed`. Changing only the model needs just the command.
 - `knowledge_topics.path` is an `ltree` of ids (`12.45.88`): subtree queries are `path <@ '12.45'`. Depth is at
   most `knowledge.topics.max_depth` (3), enforced by a check constraint and by `TopicTree`.
+- What knowledge is about, a client or a project, is in `entity_links`: see [`entities.md`](entities.md).
 
 ## Search
 
@@ -211,7 +214,8 @@ chunks and facts have a `source` so mail-derived knowledge can share the same in
 search found must also clear `min_similarity_vector_only`, 0.45) and full text (OR of the
 question's words, `ts_rank_cd`) — and fuses the ranks with reciprocal rank fusion (k = 60). Hits widen to their
 whole section when it fits, else to the hit and its neighbours, until `maxTokens`. Facts are ranked the same
-way and count against the budget first. Filters: document type, effective date, fact status, folder subtree.
+way and count against the budget first. Filters: document type, effective date, fact status, folder subtree, and what it
+is about ([`entities.md`](entities.md)).
 
 **Tenancy**: the query is built only from `KnowledgeChunk` / `KnowledgeFact` Eloquent builders, so the account
 scope is in every subquery; the fusion step selects from those subqueries, never from a table. Raw SQL
@@ -234,7 +238,7 @@ no batch support).
 
 What leaves the application: document text (and, for scanned pages, those pages), images shared as documents,
 attachment file names, what the knowledge base is about, earlier mails of a mail's thread as context, and the senders' names and dates of those and of
-quoted history (addresses masked) — never account or
+quoted history (addresses masked), and the names of the clients or projects a claim, a question or a source is about, and the account's own kinds — never account or
 user names, ids or addresses. `OPENAI_STORE=false` is the default.
 
 | Setting                                                  | Default                                            |
@@ -426,7 +430,7 @@ sudo -u postgres psql -d cc -c 'CREATE EXTENSION IF NOT EXISTS vector; CREATE EX
 
 `php artisan knowledge:export-seed` snapshots every account's processed knowledge base — originals, extracted
 text, sections, chunks with context lines and embeddings (packed float32), summaries, facts, folders, links,
-runs with their steps and usage — into `database/seeders/data/knowledge/{account}.json.gz` plus `files/`.
+runs with their steps and usage, clients and projects with what is linked to them — into `database/seeders/data/knowledge/{account}.json.gz` plus `files/`.
 `KnowledgeSeeder` (called from `DatabaseSeeder`) restores each snapshot into the account with the same name,
 with new ids and every reference remapped, so `php artisan migrate:fresh --seed` gives back a ready knowledge
 base in seconds without a single AI call. An account that already has documents is skipped.

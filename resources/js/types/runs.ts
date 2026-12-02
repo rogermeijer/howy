@@ -122,6 +122,8 @@ export type RunDetails = {
         question: string;
         answer: string | null;
         language: string | null;
+        /** What it was answered for; nothing is everything. */
+        about: { id: number; name: string }[];
         confidence: number | null;
         minConfidence: number;
         gaps: string | null;

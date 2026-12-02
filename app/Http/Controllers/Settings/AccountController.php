@@ -11,6 +11,9 @@ use App\Http\Controllers\Concerns\PresentsMailboxes;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\AccountUpdateRequest;
 use App\Http\Requests\Settings\KnowledgeLanguageUpdateRequest;
+use App\Models\Account;
+use App\Models\EntityRelationType;
+use App\Models\EntityType;
 use App\Models\KnowledgeProfile;
 use App\Models\Mailbox;
 use App\Services\Gmail\MailboxImporter;
@@ -49,6 +52,7 @@ class AccountController extends Controller
                 'timezone' => $account->timezone,
             ],
             'knowledgeProfile' => $this->knowledgeProfile(),
+            'entityAwareness' => $this->entityAwareness($account),
             'canManageAccount' => $isAdmin,
             'canManageMailboxes' => $isAdmin,
             'mailboxes' => $mailboxes,
@@ -65,6 +69,37 @@ class AccountController extends Controller
             'mailFacts' => $this->mailFacts(),
             ...$this->goLiveProps(),
         ]);
+    }
+
+    /**
+     * Which kinds of things Howy keeps track of, and how they relate.
+     *
+     * @return array<string, mixed>
+     */
+    private function entityAwareness(Account $account): array
+    {
+        return [
+            'enabled' => $account->entity_awareness,
+            'types' => EntityType::query()->withCount('entities')->orderBy('sort_order')->orderBy('name')->get()->map(fn (EntityType $type): array => [
+                'id' => $type->id,
+                'name' => $type->name,
+                'description' => $type->description,
+                'identification' => $type->identification,
+                'isEnabled' => $type->is_enabled,
+                'aiMayPropose' => $type->ai_may_propose,
+                'count' => (int) $type->getAttribute('entities_count'),
+                'inUse' => $type->isInUse(),
+            ])->values()->all(),
+            'relationTypes' => EntityRelationType::query()->withCount('relations')->orderBy('name')->get()->map(fn (EntityRelationType $type): array => [
+                'id' => $type->id,
+                'name' => $type->name,
+                'inverseName' => $type->inverse_name,
+                'sharesKnowledge' => $type->shares_knowledge,
+                'fromTypeId' => $type->from_entity_type_id,
+                'toTypeId' => $type->to_entity_type_id,
+                'count' => (int) $type->getAttribute('relations_count'),
+            ])->values()->all(),
+        ];
     }
 
     /**

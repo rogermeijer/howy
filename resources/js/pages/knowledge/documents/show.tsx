@@ -8,6 +8,7 @@ import { isProcessing } from '@/components/knowledge/labels';
 import { SectionTree, changeLabels } from '@/components/knowledge/section-tree';
 import { RunCard } from '@/components/runs/run-card';
 import { StatusPipeline } from '@/components/knowledge/status-pipeline';
+import { EntityChips } from '@/components/knowledge/entities/entity-chips';
 import { MisfitNotice } from '@/components/knowledge/misfit-notice';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,8 +29,10 @@ import { cn } from '@/lib/utils';
 import { knowledge } from '@/routes';
 import contributionRoutes from '@/routes/knowledge/contributions';
 import documentRoutes from '@/routes/knowledge/documents';
+import entityLinkRoutes from '@/routes/knowledge/entity-links';
 import topicRoutes from '@/routes/knowledge/topics';
 import type {
+    EntityChip,
     FactView,
     KnowledgeDocument,
     RunView,
@@ -47,6 +50,9 @@ type Props = {
     section: SectionDetail | null;
     /** Every time the version was processed, newest first. */
     runs: RunView[];
+    /** What the document as a whole is about. */
+    entities: EntityChip[];
+    entityAwareness: boolean;
     /** It waits for approval, with everything that came along with it. */
     waiting: {
         runId: number;
@@ -77,6 +83,7 @@ const verdictStyles = {
     new: 'bg-cc-knowledge-bg text-cc-knowledge-fg',
     duplicate: 'bg-cc-raised text-cc-muted',
     conflict: 'bg-cc-action-bg text-cc-action-fg',
+    exception: 'bg-cc-knowledge-bg text-cc-knowledge-fg',
     unchecked: 'bg-cc-pending-bg text-cc-pending-fg',
     carried: 'bg-cc-raised text-cc-muted',
 } as const;
@@ -85,6 +92,7 @@ const verdictLabels = {
     new: 'New fact',
     duplicate: 'Already known',
     conflict: 'Conflict',
+    exception: 'Exception',
     unchecked: 'Not checked',
     carried: 'Unchanged',
 } as const;
@@ -96,6 +104,8 @@ export default function DocumentInspector({
     sections,
     section,
     runs,
+    entities,
+    entityAwareness,
     waiting,
     canManage,
 }: Props) {
@@ -116,6 +126,7 @@ export default function DocumentInspector({
                 'section',
                 'runs',
                 'waiting',
+                'entities',
             ],
         },
         { autoStart: false },
@@ -184,6 +195,17 @@ export default function DocumentInspector({
                                 type={document.type}
                                 isCore={document.isCore}
                             />
+                            {current && (
+                                <EntityChips
+                                    chips={entities}
+                                    url={entityLinkRoutes.document.url([
+                                        document.id,
+                                        current.id,
+                                    ])}
+                                    canManage={canManage && entityAwareness}
+                                    title={t('What is this document about?')}
+                                />
+                            )}
                             {current && (
                                 <span>
                                     {current.filename}
@@ -495,7 +517,7 @@ export default function DocumentInspector({
                                                                       ],
                                                             )}
                                                         </span>
-                                                        <span className="cc-body flex-1">
+                                                        <span className="cc-body min-w-[150px] flex-1 break-words">
                                                             {fact.statement}
                                                         </span>
                                                         {fact.validFrom && (
@@ -510,6 +532,22 @@ export default function DocumentInspector({
                                                                 )}
                                                             </span>
                                                         )}
+                                                        <EntityChips
+                                                            chips={
+                                                                fact.entities
+                                                            }
+                                                            url={entityLinkRoutes.fact.url(
+                                                                fact.id,
+                                                            )}
+                                                            canManage={
+                                                                canManage &&
+                                                                entityAwareness
+                                                            }
+                                                            title={t(
+                                                                'What is this fact about?',
+                                                            )}
+                                                            compact
+                                                        />
                                                         {fact.known && (
                                                             <KnownFact
                                                                 known={
