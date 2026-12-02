@@ -70,8 +70,8 @@ class CopiedMailTest extends TestCase
         $this->actingAs($user)
             ->get(route('emails.show', $question))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('messages.0.interpretation.mode', 'copied')
-                ->where('messages.0.interpretation.outcome', 'no_action'));
+                ->where('messages.0.runs.0.details.reading.decisions.0.reason', 'asked_to_others')
+                ->where('messages.0.runs.0.outcome', 'no_action'));
     }
 
     public function test_the_answer_someone_gives_is_read_with_the_question_and_filed(): void

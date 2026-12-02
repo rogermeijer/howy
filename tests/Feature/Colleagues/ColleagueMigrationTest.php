@@ -25,6 +25,7 @@ class ColleagueMigrationTest extends TestCase
     private const array MIGRATIONS = [
         'database/migrations/2026_11_11_100000_create_colleagues_and_mailbox_rules.php',
         'database/migrations/2026_11_12_100000_create_outbound_mails_table.php',
+        'database/migrations/2026_12_03_110000_keep_sent_replies_as_emails.php',
     ];
 
     public function test_senders_and_the_own_domain_become_rules_with_the_same_access(): void

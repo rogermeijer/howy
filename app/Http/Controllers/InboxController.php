@@ -45,7 +45,7 @@ class InboxController extends Controller
                 'id' => $latest?->id,
                 'subject' => $first->subject ?? $latest?->subject,
                 'participants' => $items
-                    ->map(fn (Email $email): ?string => $email->from_name ?? $email->from_email)
+                    ->map(fn (Email $email): ?string => $email->senderName())
                     ->filter()
                     ->unique()
                     ->values()
@@ -84,7 +84,7 @@ class InboxController extends Controller
             ->with(InterpretationPresenter::briefLoads())
             ->oldest('received_at')
             ->oldest('id')
-            ->get(['id', 'mailbox_id', 'provider_thread_id', 'subject', 'from_name', 'from_email', 'snippet', 'content_text', 'received_at', 'source', 'skip_reason', 'skip_reference_ids'])
+            ->get(['id', 'mailbox_id', 'provider_thread_id', 'subject', 'from_name', 'from_email', 'snippet', 'content_text', 'received_at', 'source', 'skip_reason', 'skip_reference_ids', 'sent_mail_id'])
             ->groupBy(fn (Email $email): string => $email->mailbox_id.'|'.$email->provider_thread_id)
             ->toBase();
     }

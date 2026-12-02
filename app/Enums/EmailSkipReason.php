@@ -40,7 +40,7 @@ enum EmailSkipReason: string
             self::CopiedNotLearning => __('Howy only answers this sender, and was only copied on this mail.'),
             self::ReadElsewhere => __('This mail was already read through another mailbox.'),
             self::NothingNew => __('Nothing new: this mail only repeats what is already known.'),
-            self::NoAiProvider => __('No AI provider is configured.'),
+            self::NoAiProvider => __('Reading mail is not set up yet.'),
             self::NotRead => __('Not read.'),
         };
     }

@@ -182,7 +182,7 @@ class MailAttachments
             }
 
             $context = implode(' ', array_filter([$summary, $reason]));
-            $this->takeIn($email, $index, $attachment, $path, $context !== '' ? $context : null, $language, $run);
+            $this->takeIn($email, $index, $attachment, $path, $context !== '' ? $context : null, $language, $run, $reason);
         }
     }
 
@@ -212,7 +212,7 @@ class MailAttachments
     /**
      * @param  Attachment  $attachment
      */
-    private function takeIn(Email $email, int $index, array $attachment, string $path, ?string $context, ?string $language, ?Run $run): DocumentVersion
+    private function takeIn(Email $email, int $index, array $attachment, string $path, ?string $context, ?string $language, ?Run $run, ?string $reason = null): DocumentVersion
     {
         $version = $this->intake->newDocument($path, $attachment['filename'], IntakeSource::mail($email, $context, RunTrigger::Attachment, $run), [
             'type' => DocumentType::Other,
@@ -223,7 +223,7 @@ class MailAttachments
         $this->record($email, $index, $attachment, [
             'sha256' => $version->sha256,
             'decision' => $version->wasRecentlyCreated ? AttachmentDecision::New : AttachmentDecision::Known,
-            'reason' => null,
+            'reason' => $reason,
             'document_version_id' => $version->id,
             'run_id' => $run?->id,
         ]);
@@ -264,9 +264,11 @@ class MailAttachments
     }
 
     /**
+     * The file itself, from the mailbox it came in on.
+     *
      * @param  Attachment  $attachment
      */
-    private function download(Email $email, array $attachment): string
+    public function contents(Email $email, array $attachment): string
     {
         $mailbox = $email->mailbox;
 
@@ -274,7 +276,15 @@ class MailAttachments
             throw new \RuntimeException((string) __('The mailbox is no longer connected.'));
         }
 
-        $bytes = GmailClient::for($mailbox)->attachment($email->provider_message_id, $attachment['attachment_id']);
+        return GmailClient::for($mailbox)->attachment($email->provider_message_id, $attachment['attachment_id']);
+    }
+
+    /**
+     * @param  Attachment  $attachment
+     */
+    private function download(Email $email, array $attachment): string
+    {
+        $bytes = $this->contents($email, $attachment);
 
         $base = (string) tempnam(sys_get_temp_dir(), 'cc-attachment-');
         $file = $base.'.'.Str::lower(pathinfo($attachment['filename'], PATHINFO_EXTENSION));

@@ -57,6 +57,7 @@ class AnswerQuestion
         });
 
         $sources = $this->sources($result);
+        $answer->update(['considered' => $this->unique(array_column($sources, 'citation'))]);
 
         if ($sources === []) {
             return $this->settle($run, RunOutcome::NotFound);
@@ -67,8 +68,11 @@ class AnswerQuestion
         $this->steps->run($run, RunStepType::Answer, function () use ($answer, $sources, $locale, $subject, &$outcome): array {
             $response = $this->ai->structured(new QuestionAnswerer, $this->prompt($answer->question, $sources, $locale), 'mail_answer', $subject);
             $text = trim((string) ($response['answer'] ?? ''));
+            $reasoning = trim((string) ($response['reasoning'] ?? '')) ?: null;
 
             if (($response['answered'] ?? false) !== true || $text === '') {
+                $answer->update(['reasoning' => $reasoning]);
+
                 return ['answered' => false];
             }
 
@@ -80,6 +84,7 @@ class AnswerQuestion
                 'answer' => $text,
                 'confidence' => $confidence,
                 'gaps' => trim((string) ($response['missing'] ?? '')) ?: null,
+                'reasoning' => $reasoning,
                 'citations' => $this->unique(array_map(
                     fn (string $id): array => $sources[$id]['citation'],
                     array_values(array_filter($cited, fn (string $id): bool => isset($sources[$id]))),

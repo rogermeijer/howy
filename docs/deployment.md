@@ -218,6 +218,8 @@ php artisan migrate --force
 php artisan optimize
 php artisan horizon:terminate
 php artisan up
+php artisan emails:extract-content # images that stand in a mail
+php artisan emails:store-sent      # replies sent before become emails of their thread
 php artisan runs:resume            # queues what was underway
 ```
 

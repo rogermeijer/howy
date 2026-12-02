@@ -6,6 +6,7 @@ import {
     MessageCircleQuestion,
     RotateCw,
 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { ProcessingTimeline } from '@/components/knowledge/processing-timeline';
 import { RunTag } from '@/components/runs/run-tag';
@@ -53,6 +54,7 @@ export function RunCard({
     open = false,
     links = true,
     nested = false,
+    children,
 }: {
     run: RunView;
     open?: boolean;
@@ -60,6 +62,8 @@ export function RunCard({
     links?: boolean;
     /** Set off by the run above it. */
     nested?: boolean;
+    /** What it decided and what came of it, above its steps. */
+    children?: ReactNode;
 }) {
     const t = useTranslations();
     const formatDate = useFormatDate();
@@ -131,7 +135,9 @@ export function RunCard({
                 <p className="text-[13px] text-cc-action-fg">{run.error}</p>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            {children}
+
+            <div className="flex flex-wrap items-start justify-between gap-2">
                 {run.steps.length > 0 && (
                     <details className="group min-w-0 flex-1" open={open}>
                         <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-[13px] font-semibold text-cc-muted hover:text-cc-ink">

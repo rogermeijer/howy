@@ -11,6 +11,7 @@ use App\Services\Mail\EmailContentExtractor;
 use App\Services\Mail\Interpretation\EmailEligibility;
 use App\Services\Mail\MailFingerprints;
 use App\Services\Mail\ReplyRecognizer;
+use App\Services\Mail\SentMails;
 
 /**
  * Stores one Gmail message as an Email, idempotently.
@@ -32,6 +33,7 @@ class StoreGmailMessage
         private readonly EmailEligibility $eligibility,
         private readonly Colleagues $colleagues,
         private readonly ReplyRecognizer $replies,
+        private readonly SentMails $sentMails,
     ) {}
 
     /**
@@ -57,6 +59,13 @@ class StoreGmailMessage
             'quotes' => [...$content['quotes'], ...$this->forwardedQuotes($forwarded)],
             'content_hash' => $content['content_text'] === null ? null : MailFingerprints::hash($content['content_text']),
         ]);
+
+        // One Howy sent stays Howy's, in its own words.
+        $sent = $this->sentMails->find($mailbox, $attributes['provider_message_id']);
+
+        if ($sent !== null) {
+            $this->sentMails->mark($email, $sent);
+        }
 
         // The inbox groups by thread, so every email needs one. Gmail always
         // sends a threadId; a message without one is a thread of its own.

@@ -113,8 +113,8 @@ class ReviewContributionTest extends TestCase
         $this->actingAs($admin)
             ->get(route('emails.show', $this->email))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('messages.0.interpretation.statements.1.senderRequest.choice', 'correct')
-                ->where('messages.0.interpretation.statements.1.senderRequest.correction', 'Het kantoor sluit om 17 uur.'));
+                ->where('messages.0.runs.1.details.statements.1.senderRequest.choice', 'correct')
+                ->where('messages.0.runs.1.details.statements.1.senderRequest.correction', 'Het kantoor sluit om 17 uur.'));
 
         $this->actingAs($admin)
             ->get(route('knowledge.approvals'))

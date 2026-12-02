@@ -66,6 +66,10 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
         "other" either way.
 
         Return:
+        - reasoning: first, in one to three short sentences in the knowledge base language, why you
+          read the mail the way you do: what in it asks or tells something or does not, what you
+          left out as no knowledge, and what you took from <thread> or <earlier> to understand it.
+          For the administrators of the knowledge base. Never mention ids.
         - intent and confidence (0 to 1).
         - asks: whether the new text asks something, as under "question".
         - tells: whether it tells something, as under "information". Both can be true: a mail
@@ -113,6 +117,7 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
     public function schema(JsonSchema $schema): array
     {
         return [
+            'reasoning' => $schema->string()->required(),
             'intent' => $schema->string()->enum(['question', 'information', 'other'])->required(),
             'confidence' => $schema->number()->required(),
             'asks' => $schema->boolean()->required(),

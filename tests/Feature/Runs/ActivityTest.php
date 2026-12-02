@@ -2,10 +2,14 @@
 
 namespace Tests\Feature\Runs;
 
+use App\Enums\AttachmentDecision;
+use App\Enums\OutboundMailStatus;
 use App\Enums\RunKind;
 use App\Enums\RunOutcome;
 use App\Enums\RunStatus;
+use App\Enums\RunStepType;
 use App\Enums\RunTrigger;
+use App\Enums\StepStatus;
 use App\Facades\Tenancy;
 use App\Jobs\Knowledge\ProcessDocumentVersion;
 use App\Jobs\Mail\AnswerFromMail;
@@ -16,8 +20,13 @@ use App\Models\AiUsageRecord;
 use App\Models\Answer;
 use App\Models\DocumentVersion;
 use App\Models\Email;
+use App\Models\EmailAttachment;
+use App\Models\EmailReading;
+use App\Models\KnowledgeFact;
 use App\Models\Mailbox;
+use App\Models\OutboundMail;
 use App\Models\Run;
+use App\Models\RunStep;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -91,7 +100,7 @@ class ActivityTest extends TestCase
         });
 
         // From any run of the tree.
-        $this->actingAs($this->admin)
+        $this->actingAs(User::factory()->withAccount($this->account)->superAdmin()->create())
             ->get(route('activity.show', $answer))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('activity/show')
@@ -100,6 +109,117 @@ class ActivityTest extends TestCase
                 ->has('children', 2)
                 ->where('cost.tokens', 120)
                 ->where('cost.costMicros', 500));
+    }
+
+    public function test_a_run_shows_what_it_decided_on_what_grounds_and_what_came_of_it(): void
+    {
+        [$read, $superseded] = Tenancy::for($this->account, function (): array {
+            $read = Run::query()->where('kind', RunKind::Read)->sole();
+            $read->reading?->update([
+                'reasoning' => 'Asks and tells.',
+                'decisions' => [['action' => 'answer', 'taken' => true, 'reason' => 'asked_to_howy']],
+            ]);
+            EmailAttachment::factory()->create(['email_id' => $this->email->id, 'position' => 0, 'decision' => AttachmentDecision::Ignored, 'reason' => 'An invoice.']);
+            $this->email->forceFill(['attachments' => [['filename' => 'invoice.pdf', 'mime_type' => 'application/pdf', 'size' => 1, 'attachment_id' => 'a', 'part_id' => null]]])->save();
+
+            $source = fn (int $section): array => ['type' => 'document', 'id' => 1, 'title' => 'Handbook', 'section_id' => $section, 'heading_path' => null, 'page' => null];
+            $answer = Answer::query()->sole();
+            $answer->update(['reasoning' => 'The handbook says it.', 'confidence' => 0.9, 'citations' => [$source(1)], 'considered' => [$source(1), $source(2)]]);
+            OutboundMail::factory()->create(['run_id' => $answer->run_id, 'email_id' => $this->email->id, 'status' => OutboundMailStatus::Sent, 'text' => 'You have 25 days.']);
+
+            foreach ([100, 200] as $tokens) {
+                AiUsageRecord::query()->create(['run_id' => $answer->run_id, 'step' => 'search', 'provider' => 'openai', 'model' => 'm', 'input_tokens' => $tokens]);
+            }
+
+            $superseded = Run::factory()->reading($this->email)->done()->create(['superseded_at' => now()]);
+            EmailReading::factory()->for($superseded)->create(['email_id' => $this->email->id, 'reasoning' => 'An earlier reading.']);
+
+            return [$read, $superseded];
+        });
+
+        $this->actingAs($this->admin)
+            ->get(route('activity.show', $read))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('root.details.reading.reasoning', 'Asks and tells.')
+                ->where('root.details.reading.decisions.0.reasonLabel', __('A question to Howy.'))
+                ->where('root.details.reading.attachments.0.filename', 'invoice.pdf')
+                ->where('root.details.reading.attachments.0.reason', 'An invoice.')
+                ->where('children.0.details.answer.reasoning', 'The handbook says it.')
+                ->where('children.0.details.answer.citations.0.sectionId', 1)
+                ->has('children.0.details.answer.leftOut', 1)
+                ->where('children.0.details.answer.leftOut.0.sectionId', 2)
+                ->where('children.0.details.reply.text', 'You have 25 days.')
+                ->where('children.1.details.statements.0.statement', 'The office is closed on 5 December.')
+                // Each run shows its own reading, not the one that stands.
+                ->where('earlier.0.id', $superseded->id)
+                ->where('earlier.0.details.reading.reasoning', 'An earlier reading.')
+                ->has('earlier.0.details.reading.attachments', 0));
+    }
+
+    public function test_only_super_admins_see_anything_of_the_ai_behind_a_run(): void
+    {
+        $answer = Tenancy::for($this->account, function (): Run {
+            $answer = Run::query()->where('kind', RunKind::Answer)->sole();
+            $answer->update(['status' => RunStatus::Failed, 'error' => 'Application rate limited by AI provider [openai].']);
+            RunStep::factory()->for($answer)->create(['step' => RunStepType::Answer, 'status' => StepStatus::Failed, 'error' => 'Application rate limited by AI provider [openai].']);
+            RunStep::factory()->for($answer)->create(['step' => RunStepType::Embed, 'status' => StepStatus::Skipped, 'meta' => ['reason' => 'No AI provider configured.']]);
+
+            foreach ([100, 200] as $tokens) {
+                AiUsageRecord::query()->create(['run_id' => $answer->id, 'step' => 'search', 'provider' => 'openai', 'model' => 'm', 'input_tokens' => $tokens]);
+            }
+
+            return $answer;
+        });
+
+        $this->actingAs($this->admin)
+            ->get(route('activity.show', $answer))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('cost', null)
+                ->has('children.0.details.calls', 0)
+                ->where('children.0.error', __('Processing failed.'))
+                ->where('children.0.steps.0.error', __('Processing failed.'))
+                ->missing('children.0.steps.1.meta.reason'));
+
+        $this->actingAs($this->admin)
+            ->get(route('emails.show', $this->email))
+            ->assertInertia(fn (Assert $page) => $page->where('messages.0.runs.1.error', __('Processing failed.')));
+
+        $this->actingAs(User::factory()->withAccount($this->account)->superAdmin()->create())
+            ->get(route('activity.show', $answer))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('cost.calls', 2)
+                ->has('children.0.details.calls', 1)
+                ->where('children.0.details.calls.0.calls', 2)
+                ->where('children.0.details.calls.0.inputTokens', 300)
+                ->where('children.0.details.calls.0.id', null)
+                ->where('children.0.error', 'Application rate limited by AI provider [openai].')
+                ->where('children.0.steps.1.meta.reason', 'No AI provider configured.'));
+    }
+
+    public function test_a_documents_run_shows_what_was_found_and_what_it_contradicts(): void
+    {
+        $version = Tenancy::for($this->account, function (): DocumentVersion {
+            $version = DocumentVersion::factory()->awaitingReview()->create();
+            $known = KnowledgeFact::factory()->create(['statement' => 'The office opens at 8.']);
+            KnowledgeFact::factory()->create([
+                'document_id' => $version->document_id,
+                'document_version_id' => $version->id,
+                'statement' => 'The office opens at 9.',
+                'review_verdict' => 'conflict',
+                'related_fact_id' => $known->id,
+                'review_explanation' => 'Another time.',
+            ]);
+
+            return $version;
+        });
+
+        $this->actingAs($this->admin)
+            ->get(route('activity.show', Tenancy::for($this->account, fn () => $version->currentRun()->sole())))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('root.details.document.facts', 1)
+                ->where('root.details.document.conflicts.0.existing', 'The office opens at 8.')
+                ->where('root.details.document.conflicts.0.explanation', 'Another time.')
+                ->where('root.details.reading', null));
     }
 
     public function test_every_kind_of_run_can_be_run_again(): void
@@ -163,7 +283,7 @@ class ActivityTest extends TestCase
         // On the mail itself everyone sees what Howy did.
         $this->actingAs($member)
             ->get(route('emails.show', $this->email))
-            ->assertInertia(fn (Assert $page) => $page->has('messages.0.interpretation.runs', 3));
+            ->assertInertia(fn (Assert $page) => $page->has('messages.0.runs', 3));
     }
 
     public function test_another_accounts_runs_do_not_exist_here(): void

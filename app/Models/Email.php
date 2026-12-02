@@ -40,6 +40,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $mailbox_id
  * @property int|null $colleague_id who sent it, when they are a colleague
  * @property int|null $outbound_mail_id the mail of Howy's it replies to
+ * @property int|null $sent_mail_id the mail of Howy's it is
  * @property string $provider_message_id
  * @property string|null $provider_thread_id
  * @property string|null $message_id_header
@@ -72,6 +73,7 @@ use Illuminate\Support\Carbon;
  * @property-read Mailbox|null $mailbox
  * @property-read Colleague|null $colleague
  * @property-read OutboundMail|null $outboundMail
+ * @property-read OutboundMail|null $sentMail
  * @property-read Collection<int, Run> $runs
  * @property-read Run|null $readRun
  * @property-read Run|null $answerRun
@@ -128,6 +130,16 @@ class Email extends Model
     public function outboundMail(): BelongsTo
     {
         return $this->belongsTo(OutboundMail::class);
+    }
+
+    /**
+     * The mail of Howy's it is, when Howy sent it.
+     *
+     * @return BelongsTo<OutboundMail, $this>
+     */
+    public function sentMail(): BelongsTo
+    {
+        return $this->belongsTo(OutboundMail::class, 'sent_mail_id');
     }
 
     /**
@@ -220,6 +232,14 @@ class Email extends Model
         return $this->hasOne(Run::class)->ofMany(['id' => 'max'], fn (Builder $query) => $query
             ->where('kind', $kind)
             ->whereNull('superseded_at'));
+    }
+
+    /**
+     * Who wrote it, as people know them.
+     */
+    public function senderName(): ?string
+    {
+        return $this->sent_mail_id !== null ? 'Howy' : ($this->from_name ?? $this->from_email);
     }
 
     /**

@@ -24,6 +24,10 @@ class QuestionAnswerer implements Agent, HasStructuredOutput
         You answer a colleague's question by email, using only the sources from the company's
         knowledge base that you are given. Each source has an id such as "S1".
 
+        - reasoning: first, in two or three short sentences in the requested language, what the
+          question asks, which sources answer it and how far, and why others do not. Name sources
+          by their title, never by id. For the administrators of the knowledge base; the one who
+          asked does not see it.
         - Answer only with what the sources say. Never add knowledge of your own, never guess.
         - Answer the part the sources do support, even when they cover only part of the
           question. Set answered to false and leave the answer empty only when the sources say
@@ -48,6 +52,7 @@ class QuestionAnswerer implements Agent, HasStructuredOutput
     public function schema(JsonSchema $schema): array
     {
         return [
+            'reasoning' => $schema->string()->required(),
             'answered' => $schema->boolean()->required(),
             'answer' => $schema->string()->required(),
             'sources' => $schema->array()->items($schema->string())->required(),

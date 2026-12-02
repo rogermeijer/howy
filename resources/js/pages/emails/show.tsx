@@ -1,45 +1,34 @@
 import { Head, Link } from '@inertiajs/react';
-import { ChevronLeft, Quote, Reply } from 'lucide-react';
+import {
+    ArrowDownUp,
+    ChevronLeft,
+    FileX,
+    MessageSquareMore,
+    Minus,
+    ThumbsUp,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { WithHowy } from '@/components/brand/howy-name';
-import { Fragment, useState } from 'react';
-import { AttachmentChip } from '@/components/mail/attachment-chip';
-import { CcReply, hasCcReply } from '@/components/mail/cc-reply';
-import { InterpretationPanel } from '@/components/mail/interpretation-panel';
-import { InterpretationTag } from '@/components/mail/interpretation-tag';
-import { MessageHead, MessageRow } from '@/components/mail/message-parts';
-import { useFormatDate } from '@/hooks/use-format-date';
+import { EmailSourceChip } from '@/components/knowledge/source-chip';
+import { messageAnchor, ThreadMessage } from '@/components/mail/thread-message';
+import type { TimelinePlace } from '@/components/mail/timeline';
+import {
+    TimelineDot,
+    TimelineItem,
+    TimelineNode,
+} from '@/components/mail/timeline';
+import { RunLine } from '@/components/runs/run-line';
+import { Button } from '@/components/ui/button';
 import { useAccountUpdates } from '@/hooks/use-account-updates';
+import { useFormatDate } from '@/hooks/use-format-date';
 import { useTranslations } from '@/hooks/use-translations';
+import { threadItems } from '@/lib/thread-timeline';
+import type { ThreadItem } from '@/lib/thread-timeline';
 import { cn } from '@/lib/utils';
 import { inbox } from '@/routes';
-import type { Interpretation, MailAttachment } from '@/types';
-
-type Address = { name: string | null; email: string };
-
-type QuotedMessage = {
-    name: string | null;
-    date: string | null;
-    dateText: string | null;
-    text: string;
-    messageId: number | null;
-};
-
-type Message = {
-    id: number;
-    fromName: string | null;
-    fromEmail: string | null;
-    to: Address[];
-    cc: Address[];
-    receivedAt: string | null;
-    contentHtml: string | null;
-    contentText: string | null;
-    excerpt: string;
-    attachments: MailAttachment[];
-    quotes: QuotedMessage[];
-    interpretation: Interpretation | null;
-    /** The mail of Howy's this one replies to. */
-    repliesTo: { kind: string; label: string; sentAt: string | null } | null;
-};
+import documentRoutes from '@/routes/knowledge/documents';
+import knowledgeRoutes from '@/routes/knowledge';
+import type { ThreadFeedback, ThreadMessage as Message } from '@/types';
 
 type Props = {
     currentId: number;
@@ -47,23 +36,24 @@ type Props = {
     subject: string | null;
     mailbox: string | null;
     participants: string[];
+    /** Oldest first. */
     messages: Message[];
 };
 
-const anchor = (id: number) => `message-${id}`;
+const SORT_KEY = 'howy.thread.newest-first';
 
-const toggled = (set: Set<number>, id: number, on?: boolean) => {
-    const next = new Set(set);
-
-    if (on ?? !next.has(id)) {
-        next.add(id);
-    } else {
-        next.delete(id);
+const rememberedSort = (): boolean => {
+    try {
+        return localStorage.getItem(SORT_KEY) === '1';
+    } catch {
+        return false;
     }
-
-    return next;
 };
 
+/**
+ * A thread as a timeline: the emails in full, and in between, smaller, what
+ * Howy did with each of them and what people said of that.
+ */
 export default function EmailShow({
     currentId,
     canReview,
@@ -73,44 +63,72 @@ export default function EmailShow({
     messages,
 }: Props) {
     const t = useTranslations();
+    const formatDate = useFormatDate();
 
     // A reply that comes in, or Howy reading one, shows as it happens.
     useAccountUpdates('mail', ['messages']);
     useAccountUpdates('runs', ['messages']);
+
     const title = subject || t('(no subject)');
+    const [newestFirst, setNewestFirst] = useState(rememberedSort);
+    const [mailsOnly, setMailsOnly] = useState(false);
 
-    // Newest first. The newest message and the one that was opened start
-    // expanded; everything older is one line until clicked.
-    const [expanded, setExpanded] = useState<Set<number>>(
-        () => new Set([messages[0]?.id, currentId]),
-    );
-    const [quotesOpen, setQuotesOpen] = useState<Set<number>>(new Set());
+    // A short thread is open; of a long one the last two emails are, and the
+    // one that was opened. Everything older is one line until clicked.
+    const [toggled, setToggled] = useState<Record<number, boolean>>({});
+    const isOpen = (message: Message, index: number) =>
+        toggled[message.id] ??
+        (messages.length <= 3 ||
+            index >= messages.length - 2 ||
+            message.id === currentId);
 
-    // The panel shows one message's interpretation: the opened one, else the
-    // newest. Each message can switch it.
-    const interpretedMessages = messages.filter(
-        (message) => message.interpretation,
+    const items = threadItems(messages).filter(
+        (item) => !mailsOnly || item.type === 'message',
     );
-    const [selectedId, setSelectedId] = useState<number | null>(
-        () =>
-            (
-                interpretedMessages.find(
-                    (message) => message.id === currentId,
-                ) ?? interpretedMessages[0]
-            )?.id ?? null,
-    );
-    const interpreted = interpretedMessages.find(
-        (message) => message.id === selectedId,
-    );
+    const shown = newestFirst ? [...items].reverse() : items;
 
-    const jumpTo = (id: number) => {
-        setExpanded((current) => toggled(current, id, true));
+    const scrollTo = (id: number, behavior: ScrollBehavior) =>
         requestAnimationFrame(() =>
             document
-                .getElementById(anchor(id))
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+                .getElementById(messageAnchor(id))
+                ?.scrollIntoView({ behavior, block: 'start' }),
         );
+
+    // Oldest first, the email that was opened is further down.
+    useEffect(() => {
+        if (!rememberedSort() && messages.length > 2) {
+            scrollTo(currentId, 'auto');
+        }
+        // Only when a thread is opened, not when something in it changes.
+        // oxlint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentId]);
+
+    const jumpTo = (id: number) => {
+        setToggled((current) => ({ ...current, [id]: true }));
+        scrollTo(id, 'smooth');
     };
+
+    const sort = () => {
+        const next = !newestFirst;
+        setNewestFirst(next);
+
+        try {
+            localStorage.setItem(SORT_KEY, next ? '1' : '0');
+        } catch {
+            // Kept for this visit only.
+        }
+    };
+
+    const waiting = new Set(
+        messages
+            .flatMap((message) => message.runs)
+            .filter((run) => run.waitsFor !== null)
+            .map((run) => run.id),
+    ).size;
+    const waitingLabel =
+        waiting === 1
+            ? t('1 thing waits for approval')
+            : t(':count things wait for approval', { count: waiting });
 
     const meta = [
         messages.length === 1
@@ -120,11 +138,187 @@ export default function EmailShow({
         mailbox,
     ].filter(Boolean);
 
+    /** The time of day; with the day when that is not the email's own. */
+    const timeOf = (value: string | null, message?: Message) => {
+        if (value === null) {
+            return null;
+        }
+
+        const day = (date: string) => formatDate(date, { dateStyle: 'short' });
+        const sameDay =
+            message?.receivedAt && day(message.receivedAt) === day(value);
+
+        return formatDate(
+            value,
+            sameDay
+                ? { dateStyle: undefined, timeStyle: 'short' }
+                : {
+                      dateStyle: undefined,
+                      day: 'numeric',
+                      month: 'short',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                  },
+        );
+    };
+
+    const placeOf = (index: number): TimelinePlace => ({
+        first: index === 0,
+        last: index === shown.length - 1,
+        // Emails stand apart; what Howy did in between sits close together.
+        gap:
+            index > 0 &&
+            (shown[index].type === 'message' ||
+                shown[index - 1].type === 'message')
+                ? shown[index].type === shown[index - 1].type
+                    ? 16
+                    : 8
+                : 0,
+    });
+
+    const render = (item: ThreadItem, place: TimelinePlace) => {
+        switch (item.type) {
+            case 'message':
+                return (
+                    <ThreadMessage
+                        key={item.key}
+                        message={item.message}
+                        place={place}
+                        open={isOpen(
+                            item.message,
+                            messages.indexOf(item.message),
+                        )}
+                        onToggle={() =>
+                            setToggled((current) => ({
+                                ...current,
+                                [item.message.id]: !isOpen(
+                                    item.message,
+                                    messages.indexOf(item.message),
+                                ),
+                            }))
+                        }
+                        onJump={jumpTo}
+                        canReview={canReview}
+                    />
+                );
+            case 'run':
+                return (
+                    <RunLine
+                        key={item.key}
+                        run={item.run}
+                        siblings={item.siblings}
+                        place={place}
+                        time={timeOf(
+                            item.run.startedAt ?? item.run.createdAt,
+                            item.message,
+                        )}
+                        canReview={canReview}
+                    />
+                );
+            case 'reading':
+                return (
+                    <TimelineItem
+                        key={item.key}
+                        place={place}
+                        center={22}
+                        node={<TimelineNode tone="busy" />}
+                    >
+                        <p
+                            role="status"
+                            className="flex min-h-11 items-center text-[13px] text-cc-muted"
+                        >
+                            <span>
+                                <span className="font-semibold text-cc-ink">
+                                    {t('Reading')}
+                                </span>{' '}
+                                {t('this email')}
+                            </span>
+                        </p>
+                    </TimelineItem>
+                );
+            case 'left':
+                return (
+                    <TimelineItem
+                        key={item.key}
+                        place={place}
+                        center={22}
+                        node={<TimelineDot />}
+                    >
+                        <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1.5 py-2 text-[13px] text-cc-subtle">
+                            <span>
+                                <WithHowy text={item.left.label} />
+                            </span>
+                            {item.left.emails.map((email) => (
+                                <EmailSourceChip
+                                    key={email.id}
+                                    subject={email.subject || t('(no subject)')}
+                                    emailId={email.id}
+                                />
+                            ))}
+                        </div>
+                    </TimelineItem>
+                );
+            case 'attachment':
+                return (
+                    <TimelineItem
+                        key={item.key}
+                        place={place}
+                        center={22}
+                        node={
+                            <TimelineNode tone="quiet">
+                                {item.attachment.decision === 'known' ? (
+                                    <Minus className="size-[13px]" />
+                                ) : (
+                                    <FileX className="size-[13px]" />
+                                )}
+                            </TimelineNode>
+                        }
+                    >
+                        <p className="flex min-h-11 flex-wrap items-center gap-x-1.5 py-2 text-[13px] text-cc-muted">
+                            <span className="font-semibold text-cc-ink">
+                                {item.attachment.decision === 'known'
+                                    ? t('Already known:')
+                                    : t('Left out')}
+                            </span>
+                            {item.attachment.documentId ? (
+                                <Link
+                                    href={documentRoutes.show(
+                                        item.attachment.documentId,
+                                    )}
+                                    className="underline underline-offset-4 hover:text-cc-ink"
+                                >
+                                    {item.attachment.filename}
+                                </Link>
+                            ) : (
+                                <span>{item.attachment.filename}</span>
+                            )}
+                            {item.attachment.decision !== 'known' && (
+                                <span className="text-cc-subtle">
+                                    {'· '}
+                                    {item.attachment.reason ??
+                                        item.attachment.decisionLabel}
+                                </span>
+                            )}
+                        </p>
+                    </TimelineItem>
+                );
+            case 'feedback':
+                return (
+                    <FeedbackLine
+                        key={item.key}
+                        feedback={item.feedback}
+                        place={place}
+                        time={timeOf(item.feedback.at)}
+                    />
+                );
+        }
+    };
+
     return (
         <>
             <Head title={title} />
 
-            <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-6">
                 <div className="cc-caption flex items-center gap-2">
                     <Link
                         href={inbox()}
@@ -139,334 +333,137 @@ export default function EmailShow({
                     </span>
                 </div>
 
-                <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
-                    <div className="flex min-w-0 flex-col gap-4">
-                        <div className="flex flex-wrap items-end justify-between gap-4">
-                            <div className="flex min-w-0 flex-col gap-1.5">
-                                <h1 className="text-[26px] leading-[1.2] font-semibold tracking-[-0.02em]">
-                                    {title}
-                                </h1>
-                                <p className="cc-caption">{meta.join(' · ')}</p>
-                            </div>
-                            {messages.length > 1 && (
-                                <span className="text-[12px] whitespace-nowrap text-cc-faint">
-                                    {t('Newest first')}
-                                </span>
-                            )}
-                        </div>
-
-                        <ol className="cc-panel flex flex-col overflow-hidden">
-                            {messages.map((message) => (
-                                <Fragment key={message.id}>
-                                    {message.interpretation &&
-                                        hasCcReply(message.interpretation) && (
-                                            <CcReply
-                                                messageId={message.id}
-                                                interpretation={
-                                                    message.interpretation
-                                                }
-                                            />
-                                        )}
-                                    {expanded.has(message.id) ? (
-                                        <OpenMessage
-                                            key={message.id}
-                                            message={message}
-                                            quotesOpen={quotesOpen.has(
-                                                message.id,
-                                            )}
-                                            onCollapse={() =>
-                                                setExpanded((current) =>
-                                                    toggled(
-                                                        current,
-                                                        message.id,
-                                                        false,
-                                                    ),
-                                                )
-                                            }
-                                            onToggleQuotes={() =>
-                                                setQuotesOpen((current) =>
-                                                    toggled(
-                                                        current,
-                                                        message.id,
-                                                    ),
-                                                )
-                                            }
-                                            onJump={jumpTo}
-                                            selectable={
-                                                interpretedMessages.length > 1
-                                            }
-                                            selected={message.id === selectedId}
-                                            onSelect={() =>
-                                                setSelectedId(message.id)
-                                            }
-                                            canReview={canReview}
-                                        />
-                                    ) : (
-                                        <ClosedMessage
-                                            key={message.id}
-                                            message={message}
-                                            onOpen={() =>
-                                                setExpanded((current) =>
-                                                    toggled(
-                                                        current,
-                                                        message.id,
-                                                        true,
-                                                    ),
-                                                )
-                                            }
-                                        />
-                                    )}
-                                </Fragment>
-                            ))}
-                        </ol>
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                    <div className="flex min-w-0 flex-col gap-1.5">
+                        <h1 className="text-[26px] leading-[1.2] font-semibold tracking-[-0.02em] break-words">
+                            {title}
+                        </h1>
+                        <p className="cc-caption break-words">
+                            {meta.join(' · ')}
+                        </p>
                     </div>
-
-                    <InterpretationPanel
-                        interpretation={interpreted?.interpretation ?? null}
-                        canReview={canReview}
-                        about={
-                            interpreted && messages.length > 1
-                                ? t('Email from :sender', {
-                                      sender:
-                                          interpreted.fromName ??
-                                          interpreted.fromEmail ??
-                                          '',
-                                  })
-                                : null
-                        }
-                    />
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        {waiting > 0 &&
+                            (canReview ? (
+                                <Link
+                                    href={knowledgeRoutes.approvals()}
+                                    className="cc-tag cc-tag-pending min-h-10 px-4 text-[13px] hover:underline"
+                                >
+                                    {waitingLabel}
+                                </Link>
+                            ) : (
+                                <span className="cc-tag cc-tag-pending min-h-10 px-4 text-[13px]">
+                                    {waitingLabel}
+                                </span>
+                            ))}
+                        {items.length > 1 && (
+                            <Button
+                                variant="outline"
+                                className="h-10"
+                                onClick={sort}
+                                aria-label={t('Sort: :order', {
+                                    order: newestFirst
+                                        ? t('Newest first')
+                                        : t('Oldest first'),
+                                })}
+                            >
+                                <ArrowDownUp />
+                                {newestFirst
+                                    ? t('Newest first')
+                                    : t('Oldest first')}
+                            </Button>
+                        )}
+                        <div
+                            role="group"
+                            aria-label={t('What to show')}
+                            className="flex gap-1 rounded-full bg-cc-border p-1"
+                        >
+                            {[false, true].map((only) => (
+                                <button
+                                    key={String(only)}
+                                    type="button"
+                                    aria-pressed={mailsOnly === only}
+                                    onClick={() => setMailsOnly(only)}
+                                    className={cn(
+                                        'min-h-8 cursor-pointer rounded-full px-4 text-[13px] font-semibold',
+                                        mailsOnly === only
+                                            ? 'bg-cc-ink text-cc-bg'
+                                            : 'text-cc-ink hover:bg-cc-raised',
+                                    )}
+                                >
+                                    {only ? t('Emails only') : t('Everything')}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
                 </div>
+
+                <ol className="flex flex-col">
+                    {shown.map((item, index) => render(item, placeOf(index)))}
+                </ol>
             </div>
         </>
     );
 }
 
-function OpenMessage({
-    message,
-    quotesOpen,
-    onCollapse,
-    onToggleQuotes,
-    onJump,
-    selectable,
-    selected,
-    onSelect,
-    canReview,
+/**
+ * What someone said of an answer, on the same line as a run: it is something
+ * to work with, not a remark in the margin.
+ */
+function FeedbackLine({
+    feedback,
+    place,
+    time,
 }: {
-    message: Message;
-    quotesOpen: boolean;
-    onCollapse: () => void;
-    onToggleQuotes: () => void;
-    onJump: (id: number) => void;
-    /** More than one message in the thread was interpreted: each can be picked. */
-    selectable: boolean;
-    selected: boolean;
-    onSelect: () => void;
-    canReview: boolean;
+    feedback: ThreadFeedback;
+    place: TimelinePlace;
+    time: string | null;
 }) {
     const t = useTranslations();
-    const formatDate = useFormatDate();
-
-    const sender = message.fromName ?? message.fromEmail ?? '';
-    const list = (addresses: Address[]) =>
-        addresses.map((address) => address.email).join(', ');
-    const recipients = [
-        ...(message.to.length > 0
-            ? [t('to :recipients', { recipients: list(message.to) })]
-            : []),
-        ...(message.cc.length > 0
-            ? [t('cc :recipients', { recipients: list(message.cc) })]
-            : []),
-    ];
-
-    const count = message.quotes.length;
+    const valuable = feedback.rating === 'valuable';
 
     return (
-        <li
-            id={anchor(message.id)}
-            className="scroll-mt-24 border-b border-cc-border last:border-b-0"
+        <TimelineItem
+            place={place}
+            center={22}
+            node={
+                <TimelineNode tone={valuable ? 'good' : 'waiting'}>
+                    {valuable ? (
+                        <ThumbsUp className="size-[13px]" />
+                    ) : (
+                        <MessageSquareMore className="size-[13px]" />
+                    )}
+                </TimelineNode>
+            }
         >
-            <MessageHead
-                sender={sender}
-                senderEmail={message.fromName ? message.fromEmail : null}
-                recipients={recipients}
-                date={message.receivedAt}
-                onFold={onCollapse}
-            />
-
-            <div className="flex flex-col gap-3.5 px-7 pb-6 sm:pl-[82px]">
-                {message.repliesTo && (
-                    <p className="flex items-center gap-2 text-[13px] text-cc-subtle">
-                        <Reply className="size-3.5 shrink-0" />
-                        <span>
-                            <WithHowy
-                                text={t('A reply to Howy’s mail: :mail', {
-                                    mail: message.repliesTo.label,
-                                })}
-                            />
+            <div className="flex min-w-0 flex-col gap-1 py-[11px] pr-[22px] text-[13px] leading-[1.45] text-cc-muted">
+                <div className="flex gap-2">
+                    <span className="min-w-0 flex-1">
+                        <span className="font-semibold text-cc-ink">
+                            {t('Feedback')}
+                        </span>{' '}
+                        {t('from :name:', { name: feedback.from ?? '' })}{' '}
+                        <span
+                            className={cn(
+                                'font-semibold',
+                                valuable
+                                    ? 'text-cc-decision-fg'
+                                    : 'text-cc-pending-fg',
+                            )}
+                        >
+                            {feedback.ratingLabel}
                         </span>
+                    </span>
+                    {time && (
+                        <span className="shrink-0 text-cc-subtle">{time}</span>
+                    )}
+                </div>
+                {feedback.note && (
+                    <p className="text-[14px] leading-[1.55] break-words text-cc-ink">
+                        “{feedback.note}”
                     </p>
                 )}
-                {selectable && message.interpretation && (
-                    <button
-                        type="button"
-                        onClick={onSelect}
-                        aria-pressed={selected}
-                        className={cn(
-                            'flex min-h-10 cursor-pointer items-center gap-2.5 self-start rounded-full border-[1.5px] px-3 text-[13px] font-medium transition-colors',
-                            selected
-                                ? 'border-cc-ink text-cc-ink'
-                                : 'border-cc-border-strong text-cc-muted hover:border-cc-ink hover:text-cc-ink',
-                        )}
-                    >
-                        <InterpretationTag
-                            interpretation={message.interpretation}
-                        />
-                        {selected
-                            ? t('Shown alongside')
-                            : t('Show interpretation')}
-                    </button>
-                )}
-                {message.contentHtml ? (
-                    <div
-                        className="cc-email-body"
-                        // Sanitised on the server: no scripts, styles, handlers or images.
-                        dangerouslySetInnerHTML={{
-                            __html: message.contentHtml,
-                        }}
-                    />
-                ) : (
-                    <div className="cc-email-body whitespace-pre-line">
-                        {message.contentText ??
-                            t('This email has no plain-text body.')}
-                    </div>
-                )}
-
-                {message.attachments.length > 0 && (
-                    <ul className="flex flex-wrap gap-2 pt-1">
-                        {message.attachments.map((attachment) => (
-                            <AttachmentChip
-                                key={attachment.index}
-                                emailId={message.id}
-                                attachment={attachment}
-                                canAdd={canReview}
-                            />
-                        ))}
-                    </ul>
-                )}
-
-                {count > 0 &&
-                    (quotesOpen ? (
-                        <div className="flex flex-col gap-2.5 pt-1">
-                            <div className="flex items-center justify-between gap-3">
-                                <span className="cc-label">
-                                    {count === 1
-                                        ? t('Quoted · 1 earlier message')
-                                        : t(
-                                              'Quoted · :count earlier messages',
-                                              { count },
-                                          )}
-                                </span>
-                                <button
-                                    type="button"
-                                    onClick={onToggleQuotes}
-                                    aria-expanded
-                                    className="cursor-pointer py-1 text-[13px] font-semibold underline underline-offset-[3px]"
-                                >
-                                    {t('Hide')}
-                                </button>
-                            </div>
-                            {message.quotes.map((quote, index) => (
-                                <blockquote
-                                    key={index}
-                                    className="flex flex-col gap-2 rounded-xl bg-cc-bg px-4 py-3.5"
-                                >
-                                    <div className="flex items-center gap-2.5">
-                                        <Quote className="size-3.5 shrink-0 fill-cc-border-strong text-cc-border-strong" />
-                                        <span className="min-w-0 flex-1 truncate text-[13px]">
-                                            <span className="font-semibold">
-                                                {quote.name ??
-                                                    t('Earlier message')}
-                                            </span>
-                                            {(quote.date || quote.dateText) && (
-                                                <span className="text-cc-subtle">
-                                                    {' · '}
-                                                    {quote.date
-                                                        ? formatDate(
-                                                              quote.date,
-                                                              {
-                                                                  dateStyle:
-                                                                      'medium',
-                                                                  timeStyle:
-                                                                      'short',
-                                                              },
-                                                          )
-                                                        : quote.dateText}
-                                                </span>
-                                            )}
-                                        </span>
-                                        {quote.messageId !== null && (
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    onJump(quote.messageId!)
-                                                }
-                                                className="shrink-0 cursor-pointer text-[12px] font-semibold text-cc-muted hover:text-cc-ink"
-                                            >
-                                                {t('In this conversation')} ↓
-                                            </button>
-                                        )}
-                                    </div>
-                                    <p className="text-[14px] leading-[1.6] whitespace-pre-line text-cc-muted">
-                                        {quote.text}
-                                    </p>
-                                </blockquote>
-                            ))}
-                        </div>
-                    ) : (
-                        <button
-                            type="button"
-                            onClick={onToggleQuotes}
-                            aria-expanded={false}
-                            aria-label={
-                                count === 1
-                                    ? t('Show quoted text (1 earlier message)')
-                                    : t(
-                                          'Show quoted text (:count earlier messages)',
-                                          { count },
-                                      )
-                            }
-                            title={t('Show quoted text')}
-                            className="flex h-6 w-11 cursor-pointer items-center justify-center gap-[3px] self-start rounded-full border-[1.5px] border-cc-border bg-cc-bg text-cc-muted transition-colors hover:border-cc-border-strong hover:text-cc-ink"
-                        >
-                            <span className="size-1 rounded-full bg-current" />
-                            <span className="size-1 rounded-full bg-current" />
-                            <span className="size-1 rounded-full bg-current" />
-                        </button>
-                    ))}
             </div>
-        </li>
-    );
-}
-
-function ClosedMessage({
-    message,
-    onOpen,
-}: {
-    message: Message;
-    onOpen: () => void;
-}) {
-    return (
-        <li
-            id={anchor(message.id)}
-            className="scroll-mt-24 border-b border-cc-border last:border-b-0"
-        >
-            <MessageRow
-                sender={message.fromName ?? message.fromEmail ?? ''}
-                excerpt={message.excerpt}
-                date={message.receivedAt}
-                attachment={message.attachments.length > 0}
-                onOpen={onOpen}
-            />
-        </li>
+        </TimelineItem>
     );
 }

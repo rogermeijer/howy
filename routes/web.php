@@ -86,6 +86,9 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
     Route::get('inbox', [InboxController::class, 'index'])->name('inbox');
 
     Route::get('emails/{email}', [EmailController::class, 'show'])->name('emails.show');
+    Route::get('emails/{email}/attachments/{attachment}', [EmailAttachmentController::class, 'show'])
+        ->whereNumber('attachment')
+        ->name('emails.attachments.show');
 
     // What a mail would add to the knowledge base: its admins decide, as they
     // curate it, from the knowledge base's approvals (knowledge.approvals).

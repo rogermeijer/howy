@@ -26,112 +26,64 @@ const verdictLabels: Record<InterpretedStatement['verdict'], string> = {
 
 /**
  * One statement a mail makes, with its verdict: what the knowledge base says
- * when it contradicts it, why someone should look, where it came from. Light
- * where it is decided on (the approvals), dark on a thread's interpretation
- * panel. What follows it (a decision, who decided) is the children.
+ * when it contradicts it, why someone should look, where it came from. What
+ * follows it (a decision, who decided) is the children.
  */
 export function StatementCard({
     statement,
-    light = false,
     children,
 }: {
     statement: InterpretedStatement;
-    light?: boolean;
     children?: ReactNode;
 }) {
     const t = useTranslations();
 
     return (
-        <li
-            className={cn(
-                'flex flex-col',
-                light
-                    ? 'gap-3 rounded-xl border border-cc-border bg-cc-panel p-4 text-cc-ink'
-                    : 'gap-2 rounded-[10px] bg-cc-dark-1 px-3.5 py-3',
-            )}
-        >
+        <li className="flex flex-col gap-3 rounded-xl border border-cc-border bg-cc-panel p-4 text-cc-ink">
             <Tag
                 kind={verdictKinds[statement.verdict]}
                 label={t(verdictLabels[statement.verdict])}
                 className="self-start"
             />
-            <p
-                className={cn(
-                    'leading-[1.5]',
-                    light
-                        ? 'text-[15px] font-medium text-cc-ink'
-                        : 'text-[14px] text-cc-bg',
-                )}
-            >
+            <p className="text-[15px] leading-[1.5] font-medium text-cc-ink">
                 {statement.statement}
             </p>
             {statement.verdict === 'conflict' &&
                 statement.existingStatement && (
                     <div className="flex flex-col gap-1.5 border-l-2 border-cc-accent pl-3">
-                        <span
-                            className={cn(
-                                'text-[12px]',
-                                light ? 'text-cc-subtle' : 'text-cc-faint',
-                            )}
-                        >
+                        <span className="text-[12px] text-cc-subtle">
                             {t('The knowledge base says')}
                         </span>
-                        <p
-                            className={cn(
-                                'text-[13px] leading-[1.5]',
-                                light ? 'text-cc-muted' : 'text-cc-dark-text',
-                            )}
-                        >
+                        <p className="text-[13px] leading-[1.5] text-cc-muted">
                             {statement.existingStatement}
                         </p>
                         {statement.existingSource && (
                             <SourceLink
                                 source={statement.existingSource}
-                                light={light}
                                 className="self-start"
                             />
                         )}
                     </div>
                 )}
             {statement.explanation && (
-                <p
-                    className={cn(
-                        'text-[13px] leading-[1.5]',
-                        light ? 'text-cc-muted' : 'text-cc-dark-text',
-                    )}
-                >
+                <p className="text-[13px] leading-[1.5] text-cc-muted">
                     {statement.explanation}
                 </p>
             )}
             {statement.corrects && (
-                <p
-                    className={cn(
-                        'text-[12px]',
-                        light ? 'text-cc-muted' : 'text-cc-faint',
-                    )}
-                >
+                <p className="text-[12px] text-cc-muted">
                     {t('Takes the place of: “:statement”', {
                         statement: statement.corrects,
                     })}
                 </p>
             )}
             {statement.review === 'replaced' && (
-                <p
-                    className={cn(
-                        'text-[12px]',
-                        light ? 'text-cc-muted' : 'text-cc-faint',
-                    )}
-                >
+                <p className="text-[12px] text-cc-muted">
                     {t('Corrected by a later email')}
                 </p>
             )}
             {statement.fromHistory && (
-                <p
-                    className={cn(
-                        'text-[12px]',
-                        light ? 'text-cc-muted' : 'text-cc-faint',
-                    )}
-                >
+                <p className="text-[12px] text-cc-muted">
                     {t('From earlier in the thread')}
                 </p>
             )}
@@ -151,12 +103,9 @@ export function StatementCard({
  */
 export function SourceLink({
     source,
-    light = false,
     className = '',
 }: {
     source: InterpretationSource;
-    /** On a light card rather than the dark panel. */
-    light?: boolean;
     className?: string;
 }) {
     const t = useTranslations();
@@ -185,9 +134,7 @@ export function SourceLink({
             href={href}
             className={cn(
                 'inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-[12px] font-medium transition-colors',
-                light
-                    ? 'border-cc-border bg-cc-panel text-cc-muted hover:border-cc-border-strong hover:text-cc-ink'
-                    : 'border-cc-dark-border text-cc-dark-text hover:border-cc-faint hover:text-cc-bg',
+                'border-cc-border bg-cc-panel text-cc-muted hover:border-cc-border-strong hover:text-cc-ink',
                 className,
             )}
         >

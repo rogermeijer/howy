@@ -107,5 +107,21 @@ promoted one: a job queued before it existed must still unserialise.
 ## Pages
 
 _Activity_ (`/activity`, administrators) lists every run by what set it off; a run's page shows the whole tree, the
-steps, what it cost and the runs before it. A mail's panel and a document's _Processing_ tab show their own runs to
-everyone who sees them. Open pages follow the `runs` topic.
+steps, what it cost and the runs before it. `RunDetails` adds what is behind each run: the mail as it came in, how it
+was read and the model's own reasoning (`email_readings.reasoning`, `answers.reasoning`), the sources cited and the
+ones found but left out (`answers.considered`), statements with their verdict, contradictions of a document, the
+reply, and, for super-admins only, the model calls per step and what they cost. Nobody else sees anything of the AI
+behind a run: errors that tell of it read "Processing failed." (`RunError`). Runs moved over from before runs
+existed have their result, not their steps or reasoning. The prompts themselves stay in the super-admins' log. A
+thread and a document's _Processing_ tab show their own runs to everyone who sees them. Open pages follow the `runs`
+topic.
+
+**A thread is a timeline** (`emails/show`, `resources/js/lib/thread-timeline.ts`): the emails in full size, and in
+between, as small lines, what Howy did with each (`ThreadRuns::runs()`), what it left alone, and the feedback on an
+answer at the time it was given (`ThreadRuns::feedback()`). Feedback will be a run of its own, and stands where a run
+would. Oldest first, or newest first as whoever looks prefers (kept in their browser).
+
+**A reply of Howy's is an email of the thread** (`emails.sent_mail_id`, `EmailSource::Sent`). `HowyMailer` hands it to
+`SentMails` as it goes out, made from the mail log in the words of its text part, without the links that are for the
+recipient alone. Fetched from Gmail later, an import finds it by its Gmail id and it stays one email. It is never
+read (`EmailSkipReason::OwnMail`) and is no source. Howy's own mails (welcome and the like) stay out of the inbox.

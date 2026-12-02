@@ -1,8 +1,7 @@
 import { Check, Minus } from 'lucide-react';
 import { EmailSourceChip } from '@/components/knowledge/source-chip';
 import { useTranslations } from '@/hooks/use-translations';
-import { cn } from '@/lib/utils';
-import type { Interpretation, ReadingDecision } from '@/types';
+import type { ReadingDecision } from '@/types';
 
 /** English source strings, translated where they are rendered. */
 const actionLabels: Record<ReadingDecision['action'], string> = {
@@ -17,11 +16,11 @@ const actionLabels: Record<ReadingDecision['action'], string> = {
  */
 export function ReadingReasons({
     reading,
-    dark = false,
 }: {
-    reading: Interpretation;
-    /** On the dark panel of a thread rather than a light page. */
-    dark?: boolean;
+    reading: {
+        decisions: ReadingDecision[];
+        context: { id: number; subject: string | null }[];
+    };
 }) {
     const t = useTranslations();
 
@@ -37,28 +36,14 @@ export function ReadingReasons({
                         <li key={decision.action} className="flex gap-2">
                             {decision.taken ? (
                                 <Check
-                                    className={cn(
-                                        'mt-0.5 size-3.5 shrink-0',
-                                        dark
-                                            ? 'text-cc-accent'
-                                            : 'text-cc-accent-deep',
-                                    )}
+                                    className="mt-0.5 size-3.5 shrink-0 text-cc-accent-deep"
                                     strokeWidth={2.5}
                                 />
                             ) : (
                                 <Minus className="mt-0.5 size-3.5 shrink-0 text-cc-faint" />
                             )}
-                            <span
-                                className={
-                                    dark ? 'text-cc-dark-text' : 'text-cc-muted'
-                                }
-                            >
-                                <span
-                                    className={cn(
-                                        'font-semibold',
-                                        dark ? 'text-cc-bg' : 'text-cc-ink',
-                                    )}
-                                >
+                            <span className="text-cc-muted">
+                                <span className="font-semibold text-cc-ink">
                                     {t(actionLabels[decision.action])}
                                 </span>
                                 {': '}
@@ -70,7 +55,7 @@ export function ReadingReasons({
             )}
             {reading.context.length > 0 && (
                 <div className="flex flex-col gap-1.5">
-                    <span className="text-[12px] text-cc-faint">
+                    <span className="text-[12px] text-cc-subtle">
                         {t('Read with earlier emails')}
                     </span>
                     <ul className="flex flex-wrap gap-1.5">

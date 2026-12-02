@@ -266,7 +266,10 @@
     .cc-email-body :where(ol) {
         @apply list-decimal pl-6;
     }
-    .cc-email-body :where(a) {
+    .cc-email-body :where(img) {
+        @apply inline-block h-auto max-w-full align-middle;
+    }
+    .cc-email-body :where(a[href]) {
         @apply font-medium underline underline-offset-[3px] hover:text-cc-accent-deep;
     }
     .cc-email-body :where(h1, h2, h3, h4) {

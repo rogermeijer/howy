@@ -20,7 +20,7 @@ const metaLabels: Record<string, string> = {
     reused_chunks: 'Reused chunks',
     contextualized: 'Context lines written',
     embedded: 'Chunks embedded',
-    scanned_pages: 'Pages read by AI',
+    scanned_pages: 'Pages read as images',
     unread_pages: 'Pages without text',
     requests: 'Requests',
     facts: 'Facts',

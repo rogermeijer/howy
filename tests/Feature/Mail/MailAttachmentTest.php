@@ -92,6 +92,7 @@ class MailAttachmentTest extends TestCase
 
             $attachment = $email->attachmentDecisions()->sole();
             $this->assertSame(AttachmentDecision::New, $attachment->decision);
+            $this->assertSame('De nieuwe verlofregeling.', $attachment->reason);
             $this->assertSame($version->id, $attachment->document_version_id);
 
             // Learned from in a run of its own, set off by the mail's, which
@@ -241,6 +242,60 @@ class MailAttachmentTest extends TestCase
 
         $this->actingAs($member)->post(route('emails.attachments.store', [$email, 0]))->assertForbidden();
         $this->actingAs(User::factory()->withAccount($this->account)->create())->post(route('emails.attachments.store', [$email, 9]))->assertNotFound();
+    }
+
+    public function test_an_attachment_opens_or_downloads_for_everyone_in_the_account(): void
+    {
+        $email = $this->email('m1', [
+            $this->pdf(),
+            ['filename' => 'pagina.html', 'mime_type' => 'text/html', 'size' => 90, 'attachment_id' => 'att-html', 'part_id' => '2', 'content_id' => null, 'is_inline' => false],
+        ]);
+        $member = User::factory()->withAccount($this->account, isAdmin: false)->create();
+
+        $shown = $this->actingAs($member)->get(route('emails.attachments.show', [$email, 0]))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertStringStartsWith('inline', (string) $shown->headers->get('Content-Disposition'));
+        $this->assertSame(self::PDF, $shown->streamedContent());
+
+        $downloaded = $this->get(route('emails.attachments.show', [$email, 0, 'download' => 1]))->assertOk();
+        $this->assertStringStartsWith('attachment', (string) $downloaded->headers->get('Content-Disposition'));
+
+        // What a sender made up never runs here.
+        $page = $this->get(route('emails.attachments.show', [$email, 1]))->assertOk()->assertHeader('Content-Type', 'application/octet-stream');
+        $this->assertStringStartsWith('attachment', (string) $page->headers->get('Content-Disposition'));
+
+        $this->get(route('emails.attachments.show', [$email, 9]))->assertNotFound();
+        $this->actingAs(User::factory()->withAccount()->create())->get(route('emails.attachments.show', [$email, 0]))->assertNotFound();
+    }
+
+    public function test_an_attachment_of_a_mailbox_that_is_gone_cannot_be_fetched(): void
+    {
+        $email = $this->email('m1', [$this->pdf()], ['mailbox_id' => null]);
+
+        $this->actingAs(User::factory()->withAccount($this->account)->create())
+            ->get(route('emails.attachments.show', [$email, 0]))
+            ->assertNotFound();
+        Http::assertNothingSent();
+    }
+
+    public function test_an_image_the_mail_carries_stands_in_the_mail_and_not_under_it(): void
+    {
+        $image = fn (string $name, string $id): array => ['filename' => $name, 'mime_type' => 'image/png', 'size' => 4_000, 'attachment_id' => 'att-'.$id, 'part_id' => $id, 'content_id' => $id, 'is_inline' => false];
+        $email = $this->email('m1', [$image('icon.png', 'icon@x'), $this->pdf(), $image('los.png', 'los')], [
+            'content_html' => '<p>Kijk <img src="cid:icon%40x" alt="Icoon" /> en <img src="cid:weg" alt="Weg" /></p>',
+        ]);
+
+        $this->actingAs(User::factory()->withAccount($this->account)->create())
+            ->get(route('emails.show', $email))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('messages.0.contentHtml', '<p>Kijk <img src="'.route('emails.attachments.show', [$email, 0]).'" alt="Icoon" /> en </p>')
+                ->has('messages.0.attachments', 2)
+                ->where('messages.0.attachments.0.index', 1)
+                ->where('messages.0.attachments.0.canView', true)
+                ->where('messages.0.attachments.0.canFetch', true)
+                ->where('messages.0.attachments.1.filename', 'los.png'));
     }
 
     /**

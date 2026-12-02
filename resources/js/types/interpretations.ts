@@ -1,12 +1,9 @@
-import type { SenderAccess } from './mailboxes';
-import type { RunOutcome, RunStatus, RunView } from './runs';
+import type { RunOutcome, RunStatus } from './runs';
 
 /** Where a mail's run is, or that Howy left the mail alone. */
 export type InterpretationStatus = RunStatus | 'skipped';
 
 export type EmailIntent = 'question' | 'information' | 'other';
-
-export type InterpretationMode = 'addressed' | 'copied';
 
 export type ReplyStatus = 'none' | 'sent' | 'waiting' | 'blocked' | 'failed';
 
@@ -61,40 +58,6 @@ export type InterpretedStatement = {
     } | null;
 };
 
-export type Interpretation = InterpretationBrief & {
-    /** Null until the mail was read. */
-    mode: InterpretationMode | null;
-    modeLabel: string | null;
-    /** What the mailbox's rules let Howy do with the sender when it arrived. */
-    senderAccess: SenderAccess | null;
-    senderAccessLabel: string | null;
-    /** Why nothing followed, when the rules for the sender are the reason. */
-    note: string | null;
-    confidence: number | null;
-    answerConfidence: number | null;
-    answerGaps: string | null;
-    summary: string | null;
-    question: string | null;
-    answer: string | null;
-    citations: InterpretationSource[];
-    statements: InterpretedStatement[];
-    /** What followed from the mail or not, and why. */
-    decisions: ReadingDecision[];
-    /** Earlier mails of the thread that were read along. */
-    context: { id: number; subject: string | null }[];
-    replyStatus: ReplyStatus;
-    replyStatusLabel: string;
-    replyText: string | null;
-    replyRecipients: string[];
-    repliedAt: string | null;
-    ratingNote: string | null;
-    ratedAt: string | null;
-    error: string | null;
-    processedAt: string | null;
-    /** Its reading, what that set off and the documents that came with it. */
-    runs: RunView[];
-};
-
 export type ReadingDecision = {
     action: 'answer' | 'learn' | 'history';
     taken: boolean;
@@ -107,6 +70,10 @@ export type MailAttachment = {
     index: number;
     filename: string;
     size: number;
+    /** Can still be fetched from the mailbox. */
+    canFetch: boolean;
+    /** Opens in the browser: a PDF or an image. */
+    canView: boolean;
     decision: string | null;
     reason: string | null;
     canAdd: boolean;

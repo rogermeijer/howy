@@ -44,7 +44,7 @@ export function TopicFolderCard({
                     )}
                     {topic.isNew && (
                         <span className="rounded-md bg-cc-accent-tint px-1.5 py-0.5 text-[11px] font-semibold text-cc-accent-deep">
-                            {t('new (AI)')}
+                            {t('new')}
                         </span>
                     )}
                 </span>

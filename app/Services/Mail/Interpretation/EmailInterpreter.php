@@ -223,6 +223,7 @@ class EmailInterpreter
                 'intent' => $intent,
                 'intent_confidence' => max(0, min(1, (float) ($reading['confidence'] ?? 0))),
                 'summary' => $summary,
+                'reasoning' => trim((string) ($reading['reasoning'] ?? '')) ?: null,
                 'language' => $language !== '' ? $language : null,
                 'context_email_ids' => $thread->emailIds !== [] ? $thread->emailIds : null,
                 'decisions' => $decisions,

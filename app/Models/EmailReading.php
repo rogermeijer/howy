@@ -28,6 +28,7 @@ use Illuminate\Support\Carbon;
  * @property EmailIntent|null $intent
  * @property float|null $intent_confidence
  * @property string|null $summary
+ * @property string|null $reasoning why the model read it so, in its own words
  * @property string|null $language
  * @property list<int>|null $context_email_ids
  * @property list<Decision>|null $decisions
@@ -40,7 +41,7 @@ use Illuminate\Support\Carbon;
  * @property-read DocumentVersion|null $historyVersion
  */
 #[Fillable([
-    'run_id', 'email_id', 'mode', 'sender_access', 'intent', 'intent_confidence', 'summary', 'language',
+    'run_id', 'email_id', 'mode', 'sender_access', 'intent', 'intent_confidence', 'summary', 'reasoning', 'language',
     'context_email_ids', 'decisions', 'history_version_id',
 ])]
 class EmailReading extends Model

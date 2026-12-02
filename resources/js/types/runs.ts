@@ -1,3 +1,12 @@
+import type {
+    AnswerRating,
+    EmailIntent,
+    InterpretationSource,
+    InterpretedStatement,
+    ReadingDecision,
+    ReplyStatus,
+} from './interpretations';
+
 /** Mirrors App\Enums\RunKind. */
 export type RunKind = 'read' | 'answer' | 'learn';
 
@@ -81,6 +90,89 @@ export type RunView = RunState & {
     canRerun: boolean;
     steps: RunStepView[];
 };
+
+/** Behind a run's steps: App\Services\Runs\RunDetails. */
+export type RunDetails = {
+    reading: {
+        from: string | null;
+        receivedAt: string | null;
+        text: string | null;
+        intent: EmailIntent | null;
+        intentLabel: string | null;
+        confidence: number | null;
+        modeLabel: string;
+        senderAccessLabel: string;
+        language: string | null;
+        summary: string | null;
+        /** Why the model read it so; null from before it was kept. */
+        reasoning: string | null;
+        decisions: ReadingDecision[];
+        context: { id: number; subject: string | null }[];
+        attachments: {
+            index: number;
+            filename: string;
+            decision: string | null;
+            decisionLabel: string | null;
+            reason: string | null;
+            documentId: number | null;
+        }[];
+    } | null;
+    answer: {
+        question: string;
+        answer: string | null;
+        language: string | null;
+        confidence: number | null;
+        minConfidence: number;
+        gaps: string | null;
+        reasoning: string | null;
+        citations: InterpretationSource[];
+        /** Found but not cited; null from before it was kept. */
+        leftOut: InterpretationSource[] | null;
+        rating: AnswerRating | null;
+        ratingLabel: string | null;
+        ratingNote: string | null;
+        ratedAt: string | null;
+    } | null;
+    statements: InterpretedStatement[];
+    document: {
+        summary: string | null;
+        pages: number | null;
+        sections: number;
+        facts: number;
+        conflicts: {
+            id: number;
+            statement: string;
+            existing: string | null;
+            explanation: string | null;
+        }[];
+    } | null;
+    reply: {
+        status: ReplyStatus;
+        statusLabel: string;
+        skipReason: string | null;
+        error: string | null;
+        recipients: string[];
+        sentAt: string | null;
+        text: string;
+    } | null;
+    /** Model calls, taken together per step and model; super-admins only. */
+    calls: {
+        /** The one call, for its page in the super-admins' log. */
+        id: number | null;
+        step: string;
+        label: string;
+        model: string;
+        calls: number;
+        failed: number;
+        inputTokens: number;
+        outputTokens: number;
+        costMicros: number;
+        latencyMs: number | null;
+    }[];
+};
+
+/** A run on its own page. */
+export type DetailedRun = RunView & { details: RunDetails };
 
 /** A run on the activity page, with what it set off. */
 export type RunRow = RunView & {

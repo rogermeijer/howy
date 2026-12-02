@@ -1,13 +1,12 @@
-import { Head, Link, router } from '@inertiajs/react';
-import { Check, FileText, Mail, Upload, X } from 'lucide-react';
-import { useState } from 'react';
-import EmailStatementController from '@/actions/App/Http/Controllers/EmailStatementController';
+import { Head, Link } from '@inertiajs/react';
+import { FileText, Mail, Upload } from 'lucide-react';
 import { WithHowy } from '@/components/brand/howy-name';
 import { PageHeader } from '@/components/cc/page-header';
 import { Tag } from '@/components/cc/tag';
 import { EmailSourceChip } from '@/components/knowledge/source-chip';
 import { SenderRequestNote } from '@/components/mail/sender-request';
 import { StatementCard } from '@/components/mail/statement-card';
+import { StatementDecision } from '@/components/mail/statement-decision';
 import { Button } from '@/components/ui/button';
 import { useFormatDate } from '@/hooks/use-format-date';
 import { useAccountUpdates } from '@/hooks/use-account-updates';
@@ -15,11 +14,7 @@ import { useTranslations } from '@/hooks/use-translations';
 import { knowledge } from '@/routes';
 import emailRoutes from '@/routes/emails';
 import documentRoutes from '@/routes/knowledge/documents';
-import type {
-    ApprovalDocument,
-    ApprovalGroup,
-    InterpretedStatement,
-} from '@/types';
+import type { ApprovalDocument, ApprovalGroup } from '@/types';
 
 type Props = {
     groups: ApprovalGroup[];
@@ -255,13 +250,9 @@ function MailCard({
             {group.statements.length > 0 && (
                 <ul className="flex flex-col gap-3">
                     {group.statements.map((statement) => (
-                        <StatementCard
-                            key={statement.id}
-                            statement={statement}
-                            light
-                        >
+                        <StatementCard key={statement.id} statement={statement}>
                             <SenderRequestNote statement={statement} />
-                            <Decision
+                            <StatementDecision
                                 emailId={mail.emailId}
                                 statement={statement}
                             />
@@ -270,72 +261,5 @@ function MailCard({
                 </ul>
             )}
         </article>
-    );
-}
-
-function Decision({
-    emailId,
-    statement,
-}: {
-    emailId: number;
-    statement: InterpretedStatement;
-}) {
-    const t = useTranslations();
-    const [busy, setBusy] = useState(false);
-
-    const decide = (action: 'approve' | 'reject' | 'handled') =>
-        router.post(
-            EmailStatementController[action].url({
-                email: emailId,
-                statement: statement.id,
-            }),
-            {},
-            {
-                preserveScroll: true,
-                onStart: () => setBusy(true),
-                onFinish: () => setBusy(false),
-            },
-        );
-
-    // In the knowledge base already: the sender's request is for an admin to
-    // deal with by hand, and then to mark done.
-    if (statement.review !== 'pending') {
-        return (
-            <div className="flex flex-wrap gap-2 pt-1">
-                <Button
-                    variant="outline"
-                    className="h-10"
-                    disabled={busy}
-                    onClick={() => decide('handled')}
-                >
-                    <Check />
-                    {t('Mark as done')}
-                </Button>
-            </div>
-        );
-    }
-
-    return (
-        <div className="flex flex-wrap gap-2 pt-1">
-            <Button
-                className="h-10"
-                disabled={busy}
-                onClick={() => decide('approve')}
-            >
-                <Check />
-                {statement.verdict === 'conflict'
-                    ? t('Approve change')
-                    : t('Add to knowledge base')}
-            </Button>
-            <Button
-                variant="outline"
-                className="h-10"
-                disabled={busy}
-                onClick={() => decide('reject')}
-            >
-                <X />
-                {t('Reject')}
-            </Button>
-        </div>
     );
 }

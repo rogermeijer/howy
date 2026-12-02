@@ -3,21 +3,15 @@
 namespace App\Services\Mail\Interpretation;
 
 use App\Enums\DecisionReason;
-use App\Enums\EmailIntent;
 use App\Enums\EmailSkipReason;
-use App\Enums\InterpretationMode;
-use App\Enums\OutboundMailKind;
-use App\Enums\ReplyStatus;
 use App\Enums\RunOutcome;
 use App\Enums\RunStatus;
 use App\Models\Answer;
 use App\Models\Email;
 use App\Models\EmailReading;
 use App\Models\KnowledgeFact;
-use App\Models\OutboundMail;
 use App\Models\Run;
 use App\Models\Statement;
-use App\Services\Runs\RunPresenter;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
@@ -28,8 +22,6 @@ use Illuminate\Database\Eloquent\Collection;
  */
 class InterpretationPresenter
 {
-    public function __construct(private readonly RunPresenter $runs) {}
-
     /**
      * What brief() needs loaded.
      *
@@ -98,108 +90,36 @@ class InterpretationPresenter
     }
 
     /**
-     * Everything Howy did with it.
+     * Why Howy left a mail alone, and where it was read already; null when it
+     * was read, is to be read or never was Howy's to read.
      *
-     * @return array<string, mixed>|null
+     * @return array{label: string, emails: list<array{id: int, subject: string|null}>}|null
      */
-    public function full(Email $email): ?array
+    public function leftAlone(Email $email): ?array
     {
-        $brief = $this->brief($email);
+        $reason = $email->skip_reason;
 
-        if ($brief === null) {
+        if ($email->readRun !== null || $reason === null || in_array($reason, [EmailSkipReason::OwnMail, EmailSkipReason::Automated, EmailSkipReason::NotRead], true)) {
             return null;
         }
 
-        $run = $email->readRun;
-        $reading = $run?->reading;
-        $answer = $email->answerRun?->answer;
-        $reply = $this->reply($email);
-
         return [
-            ...$brief,
-            'mode' => $reading?->mode->value,
-            'modeLabel' => $reading?->mode->label(),
-            'senderAccess' => $reading?->sender_access->value,
-            'senderAccessLabel' => $reading?->sender_access->label(),
-            'note' => $reading === null ? null : $this->note($reading),
-            'confidence' => $reading?->intent_confidence,
-            'answerConfidence' => $answer?->confidence,
-            'answerGaps' => $answer?->gaps,
-            'summary' => $reading->summary ?? ($email->skip_reason === EmailSkipReason::NothingNew ? EmailSkipReason::NothingNew->label() : null),
-            'question' => $answer?->question,
-            'answer' => $answer?->answer,
-            'citations' => array_map($this->citation(...), $answer->citations ?? $this->readBefore($email)),
-            'statements' => $this->statements($email->learnRun),
-            'decisions' => array_map(fn (array $decision): array => [
-                ...$decision,
-                'reasonLabel' => DecisionReason::tryFrom($decision['reason'])?->label() ?? $decision['reason'],
-            ], $reading->decisions ?? []),
-            // Earlier mails of the thread that were read along.
-            'context' => $this->emails($reading->context_email_ids ?? []),
-            'replyStatus' => ReplyStatus::of($reply)->value,
-            'replyStatusLabel' => ReplyStatus::of($reply)->label(),
-            'replyText' => $reply?->text,
-            'replyRecipients' => $reply === null ? [] : array_values(array_filter([$reply->recipient, ...($reply->cc ?? [])])),
-            'repliedAt' => $reply?->sent_at?->toIso8601String(),
-            'ratingNote' => $answer?->rating_note,
-            'ratedAt' => $answer?->rated_at?->toIso8601String(),
-            'error' => $this->error($email),
-            'processedAt' => ($run->worked_at ?? null)?->toIso8601String(),
-            'runs' => $this->runsOf($email),
+            'label' => $reason === EmailSkipReason::ReadElsewhere ? $this->readElsewhere($email) : $reason->label(),
+            'emails' => $reason === EmailSkipReason::NothingNew ? $this->emails($email->skip_reference_ids ?? []) : [],
         ];
     }
 
     /**
-     * The runs of a mail: its reading, what that set off and the documents
-     * that came with it. What an earlier reading learned still stands until
-     * something takes its place, so it shows as well.
+     * What followed from a reading or not, with why.
      *
      * @return list<array<string, mixed>>
      */
-    private function runsOf(Email $email): array
+    public function decisions(EmailReading $reading): array
     {
-        $read = $email->readRun;
-
-        if ($read === null) {
-            return [];
-        }
-
-        $runs = Run::query()
-            ->with(RunPresenter::loads())
-            ->current()
-            ->where(fn ($query) => $query
-                ->whereKey($read->id)
-                ->orWhere('root_id', $read->id)
-                ->orWhere('email_id', $email->id))
-            ->orderBy('id')
-            ->get();
-
-        return array_values($runs->map(fn (Run $run): array => $this->runs->run($run))->all());
-    }
-
-    /**
-     * The latest reply in its thread, of those this mail was answered with.
-     */
-    private function reply(Email $email): ?OutboundMail
-    {
-        return OutboundMail::query()
-            ->where('email_id', $email->id)
-            ->whereIn('kind', [OutboundMailKind::Answer, OutboundMailKind::NotFound, OutboundMailKind::Conflict])
-            ->latest('id')
-            ->first();
-    }
-
-    private function error(Email $email): ?string
-    {
-        if ($email->readRun === null) {
-            return match ($email->skip_reason) {
-                null, EmailSkipReason::NothingNew => null,
-                EmailSkipReason::ReadElsewhere => $this->readElsewhere($email),
-                default => $email->skip_reason->label(),
-            };
-        }
-
-        return $email->readRun->error ?? $email->answerRun->error ?? $email->learnRun?->error;
+        return array_map(fn (array $decision): array => [
+            ...$decision,
+            'reasonLabel' => DecisionReason::tryFrom($decision['reason'])?->label() ?? $decision['reason'],
+        ], $reading->decisions ?? []);
     }
 
     private function readElsewhere(Email $email): string
@@ -212,23 +132,10 @@ class InterpretationPresenter
     }
 
     /**
-     * Where a mail with nothing new in it was read first.
-     *
-     * @return list<Citation>
-     */
-    private function readBefore(Email $email): array
-    {
-        return array_map(
-            fn (array $known): array => ['type' => 'email', 'id' => $known['id'], 'title' => (string) $known['subject'], 'section_id' => null, 'heading_path' => null, 'page' => null],
-            $email->readRun === null && $email->skip_reason === EmailSkipReason::NothingNew ? $this->emails($email->skip_reference_ids ?? []) : [],
-        );
-    }
-
-    /**
      * @param  list<int>  $ids
      * @return list<array{id: int, subject: string|null}>
      */
-    private function emails(array $ids): array
+    public function emails(array $ids): array
     {
         return $ids === [] ? [] : array_values(Email::query()
             ->whereKey($ids)
@@ -236,22 +143,6 @@ class InterpretationPresenter
             ->get(['id', 'subject'])
             ->map(fn (Email $email): array => ['id' => $email->id, 'subject' => $email->subject])
             ->all());
-    }
-
-    /**
-     * Why nothing followed a mail Howy read, when the mailbox's rules for its
-     * sender are the reason.
-     */
-    private function note(EmailReading $reading): ?string
-    {
-        return match (true) {
-            $reading->intent === EmailIntent::Question
-                && $reading->mode === InterpretationMode::Addressed
-                && ! $reading->sender_access->answers() => (string) __('Not answered: Howy only learns from this sender.'),
-            $reading->intent === EmailIntent::Information
-                && ! $reading->sender_access->learns() => (string) __('Not learned: Howy only answers this sender.'),
-            default => null,
-        };
     }
 
     /**
@@ -299,7 +190,7 @@ class InterpretationPresenter
      * @param  Citation  $citation
      * @return array{type: string, id: int, title: string, sectionId: int|null, headingPath: string|null, page: int|null}
      */
-    private function citation(array $citation): array
+    public function citation(array $citation): array
     {
         return [
             'type' => $citation['type'],

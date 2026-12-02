@@ -129,6 +129,27 @@ class EmailContentExtractorTest extends TestCase
         $this->assertStringContainsString('target="_blank"', $content);
     }
 
+    public function test_only_images_the_mail_carries_itself_are_kept(): void
+    {
+        $content = (string) (new EmailContentExtractor)->extract(
+            '<p>Zie het plaatje.</p><img src="cid:plan@noordkade" width="72" alt="Plan" onerror="steal()"><img src="https://tracker.example/p.gif" alt="Pixel"><img src="data:image/svg+xml;base64,AAAA"><img src="/lokaal.png"><img src="https://embedded.invalid/x"><video src="https://tracker.example/v.mp4"></video>',
+            null,
+        )['content_html'];
+
+        $this->assertSame(1, substr_count($content, '<img'));
+        $this->assertStringContainsString('<img src="cid:plan%40noordkade" width="72" alt="Plan"', $content);
+        $this->assertStringNotContainsString('tracker.example', $content);
+        $this->assertStringNotContainsString('onerror', $content);
+    }
+
+    public function test_a_mail_that_is_only_a_picture_is_shown(): void
+    {
+        $result = (new EmailContentExtractor)->extract('<div><img src="cid:foto"></div>', null);
+
+        $this->assertStringContainsString('cid:foto', (string) $result['content_html']);
+        $this->assertNull($result['content_text']);
+    }
+
     public function test_mail_without_a_quote_keeps_all_its_content(): void
     {
         $result = (new EmailContentExtractor)->extract('<p>Eerste bericht.</p><ul><li>een</li><li>twee</li><li>drie</li></ul>', null);

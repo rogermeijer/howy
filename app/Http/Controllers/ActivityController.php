@@ -7,8 +7,8 @@ use App\Enums\RunOutcome;
 use App\Enums\RunStatus;
 use App\Enums\RunTrigger;
 use App\Models\Run;
-use App\Services\Mail\Interpretation\InterpretationPresenter;
 use App\Services\Runs\RunAgain;
+use App\Services\Runs\RunDetails;
 use App\Services\Runs\RunPresenter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -85,18 +85,23 @@ class ActivityController extends Controller
      * A whole tree, from whichever of its runs was asked for, and the runs
      * that came before it.
      */
-    public function show(Run $run, RunPresenter $presenter, InterpretationPresenter $interpretation): Response
+    public function show(Request $request, Run $run, RunPresenter $presenter, RunDetails $details): Response
     {
         $root = $run->root ?? $run;
 
+        $loads = [...RunPresenter::loads(), 'reading', 'answer', 'documentVersion.summary'];
+        // Nobody else sees what AI is used, or what it costs.
+        $isSuperAdmin = $request->user()->isSuperAdmin();
+        $present = fn (Run $item): array => [...$presenter->run($item), 'details' => $details->of($item, $isSuperAdmin)];
+
         $tree = Run::query()
-            ->with(RunPresenter::loads())
+            ->with($loads)
             ->where(fn (Builder $query) => $query->whereKey($root->id)->orWhere('root_id', $root->id))
             ->orderBy('id')
             ->get();
 
         $earlier = Run::query()
-            ->with(RunPresenter::loads())
+            ->with($loads)
             ->whereNotNull('superseded_at')
             ->where('kind', $root->kind)
             ->whereKeyNot($root->id)
@@ -109,11 +114,10 @@ class ActivityController extends Controller
 
         return Inertia::render('activity/show', [
             'currentId' => $run->id,
-            'root' => $presenter->run($tree->firstWhere('id', $root->id) ?? $root),
-            'children' => $tree->where('id', '!=', $root->id)->map(fn (Run $item): array => $presenter->run($item))->values()->all(),
-            'earlier' => $earlier->map(fn (Run $item): array => $presenter->run($item))->values()->all(),
-            'reading' => $root->email !== null ? $interpretation->full($root->email) : null,
-            'cost' => $presenter->cost($tree->pluck('id')),
+            'root' => $present($tree->firstWhere('id', $root->id) ?? $root),
+            'children' => $tree->where('id', '!=', $root->id)->map($present)->values()->all(),
+            'earlier' => $earlier->map($present)->values()->all(),
+            'cost' => $isSuperAdmin ? $presenter->cost($tree->pluck('id')) : null,
         ]);
     }
 

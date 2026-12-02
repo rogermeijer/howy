@@ -40,6 +40,7 @@ class HowyMailer
         private readonly OutboundMime $mime,
         private readonly MailReferences $references,
         private readonly MailFingerprints $fingerprints,
+        private readonly SentMails $sentMails,
     ) {}
 
     /**
@@ -263,6 +264,12 @@ class HowyMailer
         // among them, quoted under a later reply is not news.
         if ($email !== null && ($outbound->kind->isReply() || $outbound->kind === OutboundMailKind::FirstSave)) {
             $this->fingerprints->record($email, $outbound->text, FingerprintUse::Reply);
+        }
+
+        // A reply is an email of its thread. Howy's own mails start a thread
+        // nobody is in yet: those stay out of the inbox.
+        if ($outbound->kind->isReply()) {
+            $this->sentMails->store($outbound);
         }
     }
 }

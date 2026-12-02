@@ -1,5 +1,7 @@
 import { Form, Link } from '@inertiajs/react';
-import { FileText, Plus } from 'lucide-react';
+import { BookOpen, Download, Eye, FileText, Plus } from 'lucide-react';
+import { cloneElement } from 'react';
+import type { ReactElement } from 'react';
 import EmailAttachmentController from '@/actions/App/Http/Controllers/EmailAttachmentController';
 import {
     Tooltip,
@@ -8,6 +10,7 @@ import {
 } from '@/components/ui/tooltip';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
+import attachmentRoutes from '@/routes/emails/attachments';
 import documentRoutes from '@/routes/knowledge/documents';
 import type { MailAttachment } from '@/types';
 
@@ -31,7 +34,8 @@ const decisionLabels: Record<string, string> = {
 
 /**
  * An attachment and what became of it: the document it is now (new, waiting
- * for approval, or already known), or why it was left out.
+ * for approval, or already known), or why it was left out. On its right
+ * what can be done with it: look at it, download it, add it.
  */
 export function AttachmentChip({ emailId, attachment, canAdd }: Props) {
     const t = useTranslations();
@@ -58,18 +62,13 @@ export function AttachmentChip({ emailId, attachment, canAdd }: Props) {
             ? `${(attachment.size / 1024 / 1024).toFixed(1)} MB`
             : `${Math.max(1, Math.round(attachment.size / 1024))} KB`;
 
-    const chip = (
-        <span
-            className={cn(
-                'flex items-center gap-2.5 rounded-[10px] border-[1.5px] px-3.5 py-2 text-[13px]',
-                document?.status === 'review'
-                    ? 'border-cc-pending-fg/40 bg-cc-pending-bg/50'
-                    : 'border-cc-border',
-            )}
-        >
-            <FileText className="size-4 text-cc-subtle" />
-            <span className="font-semibold">{attachment.filename}</span>
-            <span className="text-cc-faint">{size}</span>
+    const label = (
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 py-2 pl-3.5">
+            <FileText className="size-4 shrink-0 text-cc-subtle" />
+            <span className="font-semibold break-all">
+                {attachment.filename}
+            </span>
+            <span className="text-cc-subtle">{size}</span>
             {status && (
                 <span className="text-[12px] font-medium text-cc-muted">
                     · {status}
@@ -78,49 +77,130 @@ export function AttachmentChip({ emailId, attachment, canAdd }: Props) {
         </span>
     );
 
+    const fileUrl = attachmentRoutes.show.url([emailId, attachment.index]);
+    const addable = canAdd && attachment.canAdd && !document;
+    const actions =
+        attachment.canFetch || addable || document !== null ? (
+            <span className="flex shrink-0 items-center gap-0.5 border-l border-cc-border px-1">
+                {attachment.canFetch && attachment.canView && (
+                    <Action label={t('View')} name={attachment.filename}>
+                        <a
+                            href={fileUrl}
+                            target="_blank"
+                            rel="noopener"
+                            className={actionClass}
+                        >
+                            <Eye className="size-4" />
+                        </a>
+                    </Action>
+                )}
+                {attachment.canFetch && (
+                    <Action label={t('Download')} name={attachment.filename}>
+                        <a
+                            href={attachmentRoutes.show.url(
+                                [emailId, attachment.index],
+                                { query: { download: 1 } },
+                            )}
+                            download
+                            className={actionClass}
+                        >
+                            <Download className="size-4" />
+                        </a>
+                    </Action>
+                )}
+                {document && (
+                    <Action
+                        label={t('Open in the knowledge base')}
+                        name={attachment.filename}
+                    >
+                        <Link
+                            href={documentRoutes.show(document.id)}
+                            className={actionClass}
+                        >
+                            <BookOpen className="size-4" />
+                        </Link>
+                    </Action>
+                )}
+                {addable && (
+                    <Form
+                        {...EmailAttachmentController.store.form([
+                            emailId,
+                            attachment.index,
+                        ])}
+                        options={{ preserveScroll: true }}
+                        className="flex"
+                    >
+                        {({ processing }) => (
+                            <Action
+                                label={t('Add to knowledge base')}
+                                name={attachment.filename}
+                            >
+                                <button
+                                    type="submit"
+                                    disabled={processing}
+                                    className={cn(
+                                        actionClass,
+                                        'disabled:opacity-50',
+                                    )}
+                                >
+                                    <Plus
+                                        className="size-4"
+                                        strokeWidth={2.5}
+                                    />
+                                </button>
+                            </Action>
+                        )}
+                    </Form>
+                )}
+            </span>
+        ) : null;
+
     return (
-        <li className="flex items-center gap-1.5">
-            {document ? (
-                <Link
-                    href={documentRoutes.show(document.id)}
-                    className="transition-opacity hover:opacity-80"
-                >
-                    {chip}
-                </Link>
-            ) : attachment.reason ? (
+        <li
+            className={cn(
+                'flex max-w-full items-stretch rounded-[10px] border-[1.5px] bg-cc-panel text-[13px]',
+                actions === null && 'pr-3.5',
+                document?.status === 'review'
+                    ? 'border-cc-pending-fg/40 bg-cc-pending-bg/50'
+                    : 'border-cc-border',
+            )}
+        >
+            {attachment.reason ? (
                 <Tooltip>
-                    <TooltipTrigger asChild>{chip}</TooltipTrigger>
+                    <TooltipTrigger asChild>{label}</TooltipTrigger>
                     <TooltipContent className="max-w-[320px]">
                         {attachment.reason}
                     </TooltipContent>
                 </Tooltip>
             ) : (
-                chip
+                label
             )}
-
-            {canAdd && attachment.canAdd && (
-                <Form
-                    {...EmailAttachmentController.store.form([
-                        emailId,
-                        attachment.index,
-                    ])}
-                    options={{ preserveScroll: true }}
-                >
-                    {({ processing }) => (
-                        <button
-                            type="submit"
-                            disabled={processing}
-                            aria-label={t('Add :name to the knowledge base', {
-                                name: attachment.filename,
-                            })}
-                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border-[1.5px] border-cc-border bg-cc-panel px-3 text-[12px] font-semibold transition-colors hover:border-cc-border-strong disabled:opacity-50"
-                        >
-                            <Plus className="size-3.5" strokeWidth={2.5} />
-                            {t('Add to knowledge base')}
-                        </button>
-                    )}
-                </Form>
+            {actions !== null && (
+                <span className="ml-3 flex items-stretch">{actions}</span>
             )}
         </li>
+    );
+}
+
+const actionClass =
+    'flex size-10 cursor-pointer items-center justify-center rounded-lg text-cc-muted transition-colors hover:bg-cc-raised hover:text-cc-ink';
+
+/** One icon of an attachment, named for who cannot see what it means. */
+function Action({
+    label,
+    name,
+    children,
+}: {
+    label: string;
+    name: string;
+    children: ReactElement<{ 'aria-label'?: string }>;
+}) {
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                {cloneElement(children, { 'aria-label': `${label}: ${name}` })}
+            </TooltipTrigger>
+            <TooltipContent>{label}</TooltipContent>
+        </Tooltip>
     );
 }

@@ -8,3 +8,4 @@ export type * from './interpretations';
 export type * from './runs';
 export type * from './admin';
 export type * from './colleagues';
+export type * from './threads';

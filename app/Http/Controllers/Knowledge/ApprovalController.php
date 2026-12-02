@@ -9,6 +9,7 @@ use App\Models\DocumentVersion;
 use App\Models\Run;
 use App\Services\Knowledge\Review\ApprovalQueue;
 use App\Services\Mail\Interpretation\InterpretationPresenter;
+use App\Services\Runs\RunError;
 use Illuminate\Support\Collection;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -108,7 +109,7 @@ class ApprovalController extends Controller
                 'subject' => $source->email?->subject,
                 'from' => $source->email === null ? null : ($source->email->from_name ?? $source->email->from_email),
             ])->values()->all(),
-            'error' => $run->error,
+            'error' => RunError::shown($run->error),
             'processedAt' => ($version->processed_at ?? $version->updated_at)?->toIso8601String(),
         ];
     }

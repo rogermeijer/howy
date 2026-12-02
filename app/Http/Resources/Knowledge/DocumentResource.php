@@ -3,6 +3,7 @@
 namespace App\Http\Resources\Knowledge;
 
 use App\Models\Document;
+use App\Services\Runs\RunError;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -43,7 +44,7 @@ class DocumentResource extends JsonResource
                 'sizeBytes' => $version->size_bytes,
                 'pageCount' => $version->page_count,
                 'status' => $version->displayStatus()->value,
-                'error' => $version->isRejected() ? $version->rejection_reason : $version->currentRun?->error,
+                'error' => $version->isRejected() ? $version->rejection_reason : RunError::shown($version->currentRun?->error),
                 'isApproved' => $version->isApproved(),
                 'createdAt' => $version->created_at?->toIso8601String(),
             ],

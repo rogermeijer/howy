@@ -104,7 +104,7 @@ class DocumentFormatsTest extends TestCase
         Tenancy::for($this->account, function () {
             $version = DocumentVersion::query()->sole();
             $this->assertSame(ProcessingStatus::Failed, $version->displayStatus());
-            $this->assertSame(__('This image could not be read. Images are read by the AI provider, so one has to be configured.'), $version->currentRun?->error);
+            $this->assertSame(__('This image could not be read: reading images is not set up yet.'), $version->currentRun?->error);
         });
     }
 

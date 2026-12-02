@@ -168,7 +168,7 @@ export function KnowledgeLanguageSection({
                         <li>
                             <WithHowy
                                 text={t(
-                                    'Nothing is read again. Howy machine-translates what it already wrote (facts, summaries and folder names) into :language, in the background, using your AI provider.',
+                                    'Nothing is read again. Howy machine-translates what it already wrote (facts, summaries and folder names) into :language, in the background.',
                                     { language: label },
                                 )}
                             />

@@ -27,7 +27,9 @@ use Illuminate\Support\Carbon;
  * @property string|null $answer
  * @property float|null $confidence
  * @property string|null $gaps
+ * @property string|null $reasoning how the model got to it, in its own words
  * @property list<Citation>|null $citations
+ * @property list<Citation>|null $considered everything the search gave to answer from, cited or not
  * @property AnswerRating|null $rating how whoever asked rated the answer
  * @property string|null $rating_note
  * @property Carbon|null $rated_at
@@ -36,7 +38,7 @@ use Illuminate\Support\Carbon;
  * @property-read Account $account
  * @property-read Run $run
  */
-#[Fillable(['run_id', 'question', 'language', 'answer', 'confidence', 'gaps', 'citations', 'rating', 'rating_note', 'rated_at'])]
+#[Fillable(['run_id', 'question', 'language', 'answer', 'confidence', 'gaps', 'reasoning', 'citations', 'considered', 'rating', 'rating_note', 'rated_at'])]
 class Answer extends Model
 {
     use BelongsToAccount;
@@ -67,6 +69,7 @@ class Answer extends Model
         return [
             'confidence' => 'float',
             'citations' => 'array',
+            'considered' => 'array',
             'rating' => AnswerRating::class,
             'rated_at' => 'datetime',
         ];

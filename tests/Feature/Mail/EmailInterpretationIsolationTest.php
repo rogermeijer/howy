@@ -50,6 +50,7 @@ class EmailInterpretationIsolationTest extends TestCase
             OutboundMail::factory()->create([
                 'mailbox_id' => $email->mailbox_id,
                 'email_id' => $email->id,
+                'run_id' => $email->learnRun?->id,
                 'kind' => OutboundMailKind::Conflict,
                 'status' => OutboundMailStatus::Skipped,
                 'skip_reason' => OutboundSkipReason::NotAllowed,
@@ -68,13 +69,13 @@ class EmailInterpretationIsolationTest extends TestCase
         $this->actingAs($user)
             ->get(route('emails.show', $email))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('messages.0.interpretation.intent', 'information')
-                ->where('messages.0.interpretation.summary', 'Nieuwe verlofregel.')
-                ->where('messages.0.interpretation.statements.0.verdict', 'conflict')
+                ->where('messages.0.runs.0.details.reading.intent', 'information')
+                ->where('messages.0.runs.0.details.reading.summary', 'Nieuwe verlofregel.')
+                ->where('messages.0.runs.1.details.statements.0.verdict', 'conflict')
                 // The fact it was compared with is gone: no source, no error.
-                ->where('messages.0.interpretation.statements.0.existingSource', null)
-                ->where('messages.0.interpretation.replyStatus', 'blocked')
-                ->where('messages.0.interpretation.replyText', 'Dank voor de informatie.'));
+                ->where('messages.0.runs.1.details.statements.0.existingSource', null)
+                ->where('messages.0.runs.1.details.reply.status', 'blocked')
+                ->where('messages.0.runs.1.details.reply.text', 'Dank voor de informatie.'));
     }
 
     public function test_another_accounts_interpretations_stay_invisible(): void

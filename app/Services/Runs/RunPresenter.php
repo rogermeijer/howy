@@ -46,7 +46,7 @@ class RunPresenter
             'statusLabel' => $run->status->label(),
             'outcome' => $run->outcome?->value,
             'outcomeLabel' => $run->outcome?->label(),
-            'error' => $run->error,
+            'error' => RunError::shown($run->error),
             // What it waits for, when it waits for someone itself.
             'waitsFor' => $waiting?->step->label(),
             'isCurrent' => ! $run->isSuperseded(),
@@ -78,12 +78,28 @@ class RunPresenter
                 'attempts' => $step->attempts,
                 'startedAt' => $step->started_at?->toIso8601String(),
                 'finishedAt' => $step->finished_at?->toIso8601String(),
-                'error' => $step->error,
+                'error' => RunError::shown($step->error),
                 'resolution' => $step->resolution?->value,
                 'resolvedBy' => $step->resolvedBy?->name,
-                'meta' => $step->meta ?? (object) [],
+                'meta' => $this->meta($step),
             ])->all()),
         ];
+    }
+
+    /**
+     * @return array<string, mixed>|object
+     */
+    private function meta(RunStep $step): array|object
+    {
+        $meta = $step->meta ?? [];
+        $reason = $meta['reason'] ?? null;
+
+        // A step skipped for want of an AI provider was just skipped.
+        if (is_string($reason) && $step->status === StepStatus::Skipped && RunError::isHidden($reason)) {
+            unset($meta['reason']);
+        }
+
+        return $meta === [] ? (object) [] : $meta;
     }
 
     /**

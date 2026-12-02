@@ -20,6 +20,7 @@ use App\Models\KnowledgeTopicLink;
 use App\Models\Run;
 use App\Services\Knowledge\Enrichment\SectionEnrichment;
 use App\Services\Knowledge\Facts\FactSourcePresenter;
+use App\Services\Runs\RunError;
 use App\Services\Runs\RunPresenter;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
@@ -239,7 +240,7 @@ class DocumentInspectorController extends Controller
                 'createdAt' => $source->created_at?->toIso8601String(),
             ])->values()->all(),
             'summary' => $version->summary?->text,
-            'error' => $version->currentRun?->error,
+            'error' => RunError::shown($version->currentRun?->error),
             'sections' => [
                 'unchanged' => $sections->where('change_type', SectionChange::Unchanged)->count(),
                 'changed' => $sections->where('change_type', SectionChange::Changed)->count(),

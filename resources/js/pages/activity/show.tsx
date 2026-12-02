@@ -1,8 +1,9 @@
 import { Head, Link, usePage } from '@inertiajs/react';
+import { ChevronDown } from 'lucide-react';
 import { formatCost } from '@/components/admin/format';
 import { PageHeader } from '@/components/cc/page-header';
-import { ReadingReasons } from '@/components/runs/reading-reasons';
 import { RunCard } from '@/components/runs/run-card';
+import { RunDetails } from '@/components/runs/run-details';
 import { Button } from '@/components/ui/button';
 import { useAccountUpdates } from '@/hooks/use-account-updates';
 import { useTranslations } from '@/hooks/use-translations';
@@ -10,15 +11,15 @@ import activity from '@/routes/activity';
 import emailRoutes from '@/routes/emails';
 import knowledgeRoutes from '@/routes/knowledge';
 import documentRoutes from '@/routes/knowledge/documents';
-import type { Interpretation, LocalizationProps, RunView } from '@/types';
+import type { DetailedRun, LocalizationProps } from '@/types';
 
 type Props = {
     currentId: number;
-    root: RunView;
-    children: RunView[];
-    earlier: RunView[];
-    reading: Interpretation | null;
-    cost: { calls: number; tokens: number; costMicros: number };
+    root: DetailedRun;
+    children: DetailedRun[];
+    earlier: DetailedRun[];
+    /** For super-admins only. */
+    cost: { calls: number; tokens: number; costMicros: number } | null;
 };
 
 /**
@@ -29,19 +30,12 @@ export default function ActivityShow({
     root,
     children,
     earlier,
-    reading,
     cost,
 }: Props) {
     const t = useTranslations();
     const { locale } = usePage<LocalizationProps>().props;
 
-    useAccountUpdates('runs', [
-        'root',
-        'children',
-        'earlier',
-        'reading',
-        'cost',
-    ]);
+    useAccountUpdates('runs', ['root', 'children', 'earlier', 'cost']);
 
     const title =
         root.email?.subject ??
@@ -51,6 +45,9 @@ export default function ActivityShow({
     const current = children.filter((run) => run.isCurrent);
     const replaced = children.filter((run) => !run.isCurrent);
     const waits = root.status === 'action_required';
+    // A document takes a dozen steps, a mail a handful.
+    const opens = (run: DetailedRun) =>
+        run.id === currentId || run.steps.length <= 5;
 
     return (
         <>
@@ -74,18 +71,20 @@ export default function ActivityShow({
                         </div>
                     }
                     description={
-                        cost.calls > 0
-                            ? t(
-                                  'AI calls: :calls · tokens: :tokens · about :cost',
-                                  {
-                                      calls: cost.calls,
-                                      tokens: cost.tokens.toLocaleString(
-                                          locale,
-                                      ),
-                                      cost: formatCost(cost.costMicros),
-                                  },
-                              )
-                            : t('No AI was used.')
+                        cost === null
+                            ? undefined
+                            : cost.calls > 0
+                              ? t(
+                                    'AI calls: :calls · tokens: :tokens · about :cost',
+                                    {
+                                        calls: cost.calls,
+                                        tokens: cost.tokens.toLocaleString(
+                                            locale,
+                                        ),
+                                        cost: formatCost(cost.costMicros),
+                                    },
+                                )
+                              : t('No AI was used.')
                     }
                     actions={
                         <>
@@ -128,27 +127,21 @@ export default function ActivityShow({
                     }
                 />
 
-                {reading && (
-                    <section className="cc-panel flex flex-col gap-3 p-5">
-                        <h2 className="cc-label">{t('How it was read')}</h2>
-                        {reading.summary && (
-                            <p className="text-[15px] leading-[1.55]">
-                                {reading.summary}
-                            </p>
-                        )}
-                        <ReadingReasons reading={reading} />
-                    </section>
-                )}
-
                 <section className="flex flex-col gap-3">
-                    <RunCard run={root} open={root.id === currentId} />
+                    <RunCard run={root} open={opens(root)}>
+                        <RunDetails details={root.details} />
+                        <StepsNote run={root} />
+                    </RunCard>
                     {current.map((run) => (
                         <RunCard
                             key={run.id}
                             run={run}
                             nested
-                            open={run.id === currentId}
-                        />
+                            open={opens(run)}
+                        >
+                            <RunDetails details={run.details} />
+                            <StepsNote run={run} />
+                        </RunCard>
                     ))}
                 </section>
 
@@ -156,11 +149,36 @@ export default function ActivityShow({
                     <section className="flex flex-col gap-3">
                         <h2 className="cc-label">{t('Earlier runs')}</h2>
                         {[...replaced, ...earlier].map((run) => (
-                            <RunCard key={run.id} run={run} links={false} />
+                            <RunCard key={run.id} run={run} links={false}>
+                                <details className="group/past">
+                                    <summary className="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 text-[13px] font-semibold text-cc-muted hover:text-cc-ink">
+                                        {t('What came of it')}
+                                        <ChevronDown className="size-4 transition-transform group-open/past:rotate-180" />
+                                    </summary>
+                                    <div className="pt-3">
+                                        <RunDetails details={run.details} />
+                                    </div>
+                                </details>
+                            </RunCard>
                         ))}
                     </section>
                 )}
             </div>
         </>
+    );
+}
+
+/** Moved here from before runs were kept: its result is known, its steps not. */
+function StepsNote({ run }: { run: DetailedRun }) {
+    const t = useTranslations();
+
+    if (run.steps.length > 0 || run.status !== 'done') {
+        return null;
+    }
+
+    return (
+        <p className="cc-caption">
+            {t('This run is from before steps and reasoning were kept.')}
+        </p>
     );
 }

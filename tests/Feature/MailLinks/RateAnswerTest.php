@@ -105,8 +105,8 @@ class RateAnswerTest extends TestCase
         $this->actingAs($user)
             ->get(route('emails.show', Tenancy::for($this->account, fn () => $this->answer->run->email_id)))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('messages.0.interpretation.rating', 'valuable')
-                ->where('messages.0.interpretation.ratingNote', 'Precies wat ik zocht.'));
+                ->where('messages.0.feedback.0.rating', 'valuable')
+                ->where('messages.0.feedback.0.note', 'Precies wat ik zocht.'));
 
         $this->actingAs($user)
             ->get(route('inbox'))

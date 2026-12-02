@@ -28,12 +28,16 @@ use Throwable;
  * mail gets the same treatment from its "On … wrote:" and ">" lines.
  *
  * The new content is sanitised before it is stored: no scripts, styles, event
- * handlers or images (remote images are mostly tracking pixels), and links open
- * in a new tab.
+ * handlers or remote images (mostly tracking pixels), and links open in a new
+ * tab. An image the mail carries itself keeps its cid: address, for the page to
+ * point at the attachment.
  */
 class EmailContentExtractor
 {
     private const int MAX_DEPTH = 12;
+
+    /** Stands in for cid: while a mail is sanitised; resolves nowhere. */
+    private const string EMBEDDED_HOST = 'embedded.invalid';
 
     private const string QUOTE_MARKERS = "//*[contains(concat(' ', normalize-space(@class), ' '), ' gmail_quote ')]"
         ." | //blockquote[@type='cite']"
@@ -60,7 +64,11 @@ class EmailContentExtractor
                 ->allowSafeElements()
                 ->allowLinkSchemes(['http', 'https', 'mailto'])
                 ->allowRelativeLinks(false)
-                ->dropElement('img')
+                // Only images the mail carries itself: a cid: address has no
+                // host to allow, so it passes as one of ours (sanitise()).
+                ->allowElement('img', ['src', 'alt', 'width', 'height'])
+                ->allowMediaSchemes(['https'])
+                ->allowMediaHosts([self::EMBEDDED_HOST])
                 ->dropElement('style')
                 ->dropElement('script')
                 ->forceAttribute('a', 'rel', 'noopener noreferrer nofollow')
@@ -84,7 +92,7 @@ class EmailContentExtractor
             $contentText = $this->toText($content);
 
             return [
-                'content_html' => $contentText === '' ? null : trim($this->sanitizer->sanitize($content)),
+                'content_html' => $contentText === '' && ! str_contains($content, '<img') ? null : $this->sanitise($content),
                 'content_text' => $contentText === '' ? null : $contentText,
                 'quotes' => $quotes,
             ];
@@ -103,6 +111,18 @@ class EmailContentExtractor
         return ['content_html' => null, 'content_text' => null, 'quotes' => []];
     }
 
+    private function sanitise(string $html): string
+    {
+        $standIn = 'https://'.self::EMBEDDED_HOST.'/';
+        $marked = (string) preg_replace_callback(
+            '/(<img\b[^>]*\bsrc=")\s*cid:([^"]*)"/i',
+            fn (array $image): string => $image[1].$standIn.rawurlencode(rawurldecode(html_entity_decode(trim($image[2]), ENT_QUOTES | ENT_HTML5))).'"',
+            $html,
+        );
+
+        return trim(str_replace('src="'.$standIn, 'src="cid:', $this->sanitizer->sanitize($marked)));
+    }
+
     /**
      * @return array{0: string, 1: list<array{name: string|null, email: string|null, date: string|null, date_text: string|null, text: string}>}
      */
@@ -114,6 +134,12 @@ class EmailContentExtractor
         foreach (['script', 'style', 'title', 'head'] as $tag) {
             foreach (iterator_to_array($doc->getElementsByTagName($tag)) as $node) {
                 $node->parentNode?->removeChild($node);
+            }
+        }
+
+        foreach (iterator_to_array($doc->getElementsByTagName('img')) as $image) {
+            if (! str_starts_with(strtolower(trim($image->getAttribute('src'))), 'cid:')) {
+                $image->parentNode?->removeChild($image);
             }
         }
 

@@ -95,10 +95,13 @@ class MailNoveltyTest extends TestCase
         // Not read, so no run: the reason, and where it was read.
         $this->assertSame(EmailSkipReason::NothingNew, $interpretation->skip_reason);
         $this->assertNull($interpretation->run);
-        $presented = Tenancy::for($this->account, fn () => app(InterpretationPresenter::class)->full($interpretation->email->refresh()) ?? []);
-        $this->assertSame('duplicate', $presented['outcome']);
-        $this->assertSame(__('Nothing new: this mail only repeats what is already known.'), $presented['summary']);
-        $this->assertSame('email', $presented['citations'][0]['type'] ?? null);
+        [$brief, $left] = Tenancy::for($this->account, fn (): array => [
+            app(InterpretationPresenter::class)->brief($interpretation->email->refresh()),
+            app(InterpretationPresenter::class)->leftAlone($interpretation->email),
+        ]);
+        $this->assertSame('duplicate', $brief['outcome'] ?? null);
+        $this->assertSame(__('Nothing new: this mail only repeats what is already known.'), $left['label'] ?? null);
+        $this->assertSame('Vakantiedagen', $left['emails'][0]['subject'] ?? null);
         EmailClassifier::assertPromptedTimes(1);
     }
 
@@ -155,7 +158,7 @@ class MailNoveltyTest extends TestCase
         $this->assertNull($interpretation->run);
         $this->assertSame(
             __('This mail was already read through :mailbox.', ['mailbox' => 'kennis@noordkade.nl']),
-            Tenancy::for($this->account, fn () => app(InterpretationPresenter::class)->full($copy->refresh())['error'] ?? null),
+            Tenancy::for($this->account, fn () => app(InterpretationPresenter::class)->leftAlone($copy->refresh())['label'] ?? null),
         );
         EmailClassifier::assertPromptedTimes(1);
         $this->assertSame(0, Tenancy::for($this->account, fn () => KnowledgeFact::query()->count()));
