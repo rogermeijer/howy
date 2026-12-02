@@ -7,6 +7,7 @@ use App\Exceptions\MailboxNeedsReauthException;
 use App\Jobs\Mail\AddAttachmentToKnowledge;
 use App\Models\Email;
 use App\Services\Mail\MailAttachments;
+use App\Support\FileName;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\RedirectResponse;
@@ -44,12 +45,16 @@ class EmailAttachmentController extends Controller
 
         return response()->streamDownload(
             fn () => print ($bytes),
-            $file['filename'],
+            FileName::clean($file['filename']),
             [
                 'Content-Type' => $format?->opensInline() === true ? $format->mimeType() : 'application/octet-stream',
                 'Content-Length' => (string) strlen($bytes),
                 'X-Content-Type-Options' => 'nosniff',
-                'Cache-Control' => 'private, max-age=3600',
+                // An image is only ever an image, also opened by itself.
+                ...($format?->isImage() === true ? ['Content-Security-Policy' => "default-src 'none'; sandbox"] : []),
+                'Cross-Origin-Resource-Policy' => 'same-origin',
+                // Not left behind for whoever uses this browser next.
+                'Cache-Control' => 'private, no-store',
             ],
             $inline ? 'inline' : 'attachment',
         );

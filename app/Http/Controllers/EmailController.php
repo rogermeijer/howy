@@ -12,6 +12,7 @@ use App\Services\Mail\MailAttachments;
 use App\Services\Mail\MailNovelty;
 use App\Services\Mail\SentMails;
 use App\Services\Runs\ThreadRuns;
+use App\Support\FileName;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -178,7 +179,7 @@ class EmailController extends Controller
 
             return [
                 'index' => $index,
-                'filename' => $attachment['filename'],
+                'filename' => FileName::clean($attachment['filename']),
                 'size' => $attachment['size'],
                 'canFetch' => $this->canFetch($email, $attachment),
                 'canView' => DocumentFormat::detect($attachment['filename'], $attachment['mime_type'])?->opensInline() === true,

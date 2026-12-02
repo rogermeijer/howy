@@ -42,6 +42,8 @@ return [
         // Pages sent to the LLM fallback per request.
         'fallback_pages_per_request' => 20,
         'timeout_seconds' => 300,
+        // What an office file (a zip) may unpack to.
+        'max_unpacked_megabytes' => 300,
     ],
 
     'chunking' => [

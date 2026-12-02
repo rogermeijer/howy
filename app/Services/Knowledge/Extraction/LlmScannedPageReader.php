@@ -5,7 +5,6 @@ namespace App\Services\Knowledge\Extraction;
 use App\Models\DocumentVersion;
 use App\Services\Knowledge\Ai\Agents\ScanReader;
 use App\Services\Knowledge\Ai\AiGateway;
-use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Ai\Files\Document as AiDocument;
 use Throwable;
@@ -17,7 +16,10 @@ use Throwable;
  */
 class LlmScannedPageReader implements ScannedPageReader
 {
-    public function __construct(private readonly AiGateway $ai) {}
+    public function __construct(
+        private readonly AiGateway $ai,
+        private readonly ExternalTool $tool,
+    ) {}
 
     public function read(DocumentVersion $version, array $pages): array
     {
@@ -57,9 +59,9 @@ class LlmScannedPageReader implements ScannedPageReader
         $subset = $base.'.pdf';
 
         try {
-            Process::timeout(120)->run([
+            $this->tool->run([
                 (string) config('knowledge.binaries.qpdf'), '--empty', '--pages', $source, implode(',', $pages), '--', $subset,
-            ])->throw();
+            ], 120)->throw();
 
             $structured = $this->ai->structured(
                 new ScanReader,

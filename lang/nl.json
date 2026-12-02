@@ -2283,5 +2283,6 @@
     "Open in the knowledge base": "Openen in de kennisbank",
     "This attachment can no longer be fetched from the mailbox.": "Deze bijlage kan niet meer uit de mailbox worden opgehaald.",
     "and took in what came with it": "en opgenomen wat erbij zat",
-    "Email from :sender": "E-mail van :sender"
+    "Email from :sender": "E-mail van :sender",
+    "It unpacks to more than can be read.": "Het pakt uit tot meer dan er gelezen kan worden."
 }

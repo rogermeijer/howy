@@ -15,6 +15,7 @@ use App\Models\OutboundMail;
 use App\Models\Run;
 use App\Services\Mail\Interpretation\InterpretationPresenter;
 use App\Services\Mail\MailAttachments;
+use App\Support\FileName;
 use Illuminate\Support\Str;
 
 /**
@@ -101,7 +102,7 @@ class RunDetails
     {
         return [
             'index' => $index,
-            'filename' => $email->attachments[$index]['filename'] ?? '',
+            'filename' => FileName::clean($email->attachments[$index]['filename'] ?? ''),
             'decision' => $decision->decision?->value,
             'decisionLabel' => $decision->decision?->label(),
             'reason' => $decision->reason,

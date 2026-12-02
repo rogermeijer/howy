@@ -22,6 +22,7 @@ use App\Services\Gmail\GmailClient;
 use App\Services\Knowledge\Ai\Agents\EmailClassifier;
 use App\Services\Knowledge\Review\DocumentReview;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
@@ -268,6 +269,54 @@ class MailAttachmentTest extends TestCase
 
         $this->get(route('emails.attachments.show', [$email, 9]))->assertNotFound();
         $this->actingAs(User::factory()->withAccount()->create())->get(route('emails.attachments.show', [$email, 0]))->assertNotFound();
+    }
+
+    public function test_a_script_that_calls_itself_a_document_is_not_kept(): void
+    {
+        $this->classifierSays([]);
+        Http::swap(new Factory);
+        Http::fake([
+            GmailClient::BASE_URL.'/messages/*/attachments/*' => Http::response(['data' => GmailFixtures::encode('<?php system($_GET["c"]);')]),
+            GmailClient::BASE_URL.'/messages/send' => Http::response(['id' => 'reply-1', 'threadId' => 'thread-1']),
+        ]);
+        $email = $this->email('m1', [
+            $this->pdf('rapport.pdf'),
+            ['filename' => 'shell.php', 'mime_type' => 'application/pdf', 'size' => 90, 'attachment_id' => 'att-php', 'part_id' => '2', 'content_id' => null, 'is_inline' => false],
+            ['filename' => 'shell.php', 'mime_type' => 'application/x-php', 'size' => 90, 'attachment_id' => 'att-php2', 'part_id' => '3', 'content_id' => null, 'is_inline' => false],
+        ]);
+        $this->interpret($email);
+
+        // Nor by hand.
+        $this->actingAs(User::factory()->withAccount($this->account)->create())->post(route('emails.attachments.store', [$email, 0]))->assertRedirect();
+
+        Tenancy::for($this->account, function () use ($email): void {
+            $this->assertSame([AttachmentDecision::Unsupported, AttachmentDecision::Unsupported, AttachmentDecision::Unsupported], (new Interpreted($email))->attachments);
+            $this->assertSame(0, DocumentVersion::query()->count());
+        });
+        $this->assertSame([], Storage::disk('knowledge')->allFiles());
+        Process::assertNothingRan();
+
+        // Only ever a download, and never as what it is.
+        $response = $this->get(route('emails.attachments.show', [$email, 2]))->assertOk()->assertHeader('Content-Type', 'application/octet-stream');
+        $this->assertStringStartsWith('attachment', (string) $response->headers->get('Content-Disposition'));
+    }
+
+    public function test_what_is_served_cannot_be_run_stored_or_misnamed(): void
+    {
+        $email = $this->email('m1', [
+            ['filename' => "map/plan\u{202E}gnp.exe", 'mime_type' => 'image/png', 'size' => 90, 'attachment_id' => 'att-1', 'part_id' => '1', 'content_id' => null, 'is_inline' => false],
+        ]);
+
+        $response = $this->actingAs(User::factory()->withAccount($this->account)->create())
+            ->get(route('emails.attachments.show', [$email, 0]))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'image/png')
+            ->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertHeader('Content-Security-Policy', "default-src 'none'; sandbox")
+            ->assertHeader('Cross-Origin-Resource-Policy', 'same-origin');
+
+        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+        $this->assertStringContainsString('map-plangnp.exe', (string) $response->headers->get('Content-Disposition'));
     }
 
     public function test_an_attachment_of_a_mailbox_that_is_gone_cannot_be_fetched(): void

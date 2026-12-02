@@ -78,6 +78,14 @@ class MailAttachments
                 continue;
             }
 
+            // It is not what its name says: nothing to read, and not kept.
+            if (DocumentFormat::detect($attachment['filename'], $attachment['mime_type'])?->matches($file) !== true) {
+                $this->record($email, $index, $attachment, ['decision' => AttachmentDecision::Unsupported]);
+                @unlink($file);
+
+                continue;
+            }
+
             $sha256 = (string) hash_file('sha256', $file);
             $known = DocumentVersion::query()->where('sha256', $sha256)->first();
 
@@ -195,7 +203,9 @@ class MailAttachments
     {
         $attachment = ($email->attachments ?? [])[$index] ?? null;
 
-        if ($attachment === null || DocumentFormat::detect($attachment['filename'], $attachment['mime_type']) === null) {
+        $format = $attachment === null ? null : DocumentFormat::detect($attachment['filename'], $attachment['mime_type']);
+
+        if ($attachment === null || $format === null) {
             return null;
         }
 
@@ -203,6 +213,12 @@ class MailAttachments
         $read = $email->readRun;
 
         try {
+            if (! $format->matches($file)) {
+                $this->record($email, $index, $attachment, ['decision' => AttachmentDecision::Unsupported]);
+
+                return null;
+            }
+
             return DB::transaction(fn (): DocumentVersion => $this->takeIn($email, $index, $attachment, $file, null, $read?->reading?->language, $read));
         } finally {
             @unlink($file);
@@ -287,7 +303,8 @@ class MailAttachments
         $bytes = $this->contents($email, $attachment);
 
         $base = (string) tempnam(sys_get_temp_dir(), 'cc-attachment-');
-        $file = $base.'.'.Str::lower(pathinfo($attachment['filename'], PATHINFO_EXTENSION));
+        // Our extension for it, never the one the sender wrote.
+        $file = $base.'.'.(DocumentFormat::detect($attachment['filename'], $attachment['mime_type'])?->extension() ?? 'bin');
         file_put_contents($file, $bytes);
         @unlink($base);
 

@@ -3,6 +3,7 @@
 namespace App\Services\Gmail;
 
 use App\Models\Email;
+use App\Support\FileName;
 use Illuminate\Support\Carbon;
 use Throwable;
 
@@ -188,6 +189,7 @@ class GmailMessageParser
     {
         $mime = strtolower((string) ($part['mimeType'] ?? ''));
         $filename = (string) ($part['filename'] ?? '');
+        $filename = $filename === '' ? '' : FileName::clean($filename);
         /** @var array{data?: string, size?: int, attachmentId?: string} $body */
         $body = is_array($part['body'] ?? null) ? $part['body'] : [];
 

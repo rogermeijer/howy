@@ -348,6 +348,14 @@ links is split. AI-made folders are `review_status = new` until approved. Anythi
 
 ## Running it
 
+**Files of strangers.** What comes in is never run and never served by address. A file is kept only in a format the
+knowledge base reads and only when its content is that format (`DocumentFormat::matches()`), under its sha256 and our
+own extension, outside the web root. The tools that read it run without a shell, without our environment
+(`ExternalTool`), pandoc with `--sandbox` (an iframe in a HTML file makes it fetch addresses otherwise), and an office
+file that unpacks too far is turned away. A mail's attachment is fetched from Gmail when someone asks for it
+(`EmailAttachmentController`): PDF and images open, anything else is a download as `application/octet-stream`, nothing
+is cached, and names are cleaned (`FileName`).
+
 **Local (macOS):** `brew install postgresql@18 pgvector poppler pandoc qpdf redis`, create the `cc` and
 `howy_testing` databases, set `QUEUE_CONNECTION=redis` and the `KNOWLEDGE_*` binary paths if your PHP processes
 do not see `/opt/homebrew/bin`. `composer dev` starts Horizon, which works the `default` and `knowledge` queues, and `schedule:work`, which runs the scheduler every minute.
