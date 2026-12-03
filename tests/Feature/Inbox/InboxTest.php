@@ -8,13 +8,17 @@ use App\Enums\RunKind;
 use App\Enums\RunOutcome;
 use App\Enums\RunStatus;
 use App\Enums\RunTrigger;
+use App\Enums\StatementVerdict;
 use App\Facades\Tenancy;
 use App\Models\Account;
 use App\Models\DocumentVersion;
 use App\Models\Email;
 use App\Models\Entity;
+use App\Models\EntityMention;
+use App\Models\EntityMentionTarget;
 use App\Models\Mailbox;
 use App\Models\Run;
+use App\Models\Statement;
 use App\Models\User;
 use App\Services\Knowledge\Entities\EntityLinks;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -154,6 +158,45 @@ class InboxTest extends TestCase
         // Switched off, there is nothing to choose.
         $this->account->forceFill(['entity_awareness' => false])->save();
         $this->actingAs($this->admin)->get(route('inbox'))->assertInertia(fn (Assert $page) => $page->has('options.about', 0));
+    }
+
+    public function test_a_run_says_for_whom_it_learned_and_which_names_wait(): void
+    {
+        $this->account->forceFill(['entity_awareness' => true])->save();
+
+        $mail = Tenancy::for($this->account, function (): Email {
+            $acme = Entity::factory()->create(['name' => 'Acme']);
+            $mail = $this->mail('Terms');
+            $this->mailRead($mail, RunOutcome::Added, statements: [
+                ['statement' => 'Acme pays in 14 days.', 'verdict' => StatementVerdict::Exception],
+                ['statement' => 'Invoices are paid in 30 days.'],
+                ['statement' => 'Van Dijk starts in March.'],
+                ['statement' => 'The office is closed on Fridays.', 'verdict' => StatementVerdict::Duplicate],
+            ]);
+            $statements = Statement::query()->orderBy('position')->get();
+            app(EntityLinks::class)->link($acme, $statements[0], EntityOrigin::Manual, $this->admin);
+
+            $mention = EntityMention::create(['run_id' => $statements[2]->run_id, 'mention' => 'Van Dijk', 'normalized_mention' => 'van dijk', 'new_name' => 'Van Dijk Bouw']);
+            EntityMentionTarget::create(['entity_mention_id' => $mention->id, 'statement_id' => $statements[2]->id]);
+
+            return $mail;
+        });
+
+        $this->actingAs($this->admin)
+            ->get(route('inbox'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('conversations.data.0.runs.1.kind', 'learn')
+                ->where('conversations.data.0.runs.1.claims.about', [['names' => ['Acme'], 'count' => 1], ['names' => ['Van Dijk?'], 'count' => 1]])
+                ->where('conversations.data.0.runs.1.claims.organisation', 1)
+                ->where('conversations.data.0.runs.1.claims.exceptions', 1)
+                ->where('conversations.data.0.runs.1.claims.known', 1)
+                ->where('conversations.data.0.unplaced', [['name' => 'Van Dijk', 'guess' => 'Van Dijk Bouw']]));
+
+        $this->actingAs($this->admin)
+            ->get(route('emails.show', $mail))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('unplaced.0.name', 'Van Dijk')
+                ->where('messages.0.runs.1.claims.exceptions', 1));
     }
 
     public function test_everyone_in_the_account_sees_it(): void

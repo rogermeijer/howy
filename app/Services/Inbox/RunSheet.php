@@ -3,6 +3,7 @@
 namespace App\Services\Inbox;
 
 use App\Models\Run;
+use App\Services\Runs\RunClaims;
 use App\Services\Runs\RunDetails;
 use App\Services\Runs\RunPresenter;
 use Illuminate\Database\Eloquent\Builder;
@@ -18,6 +19,7 @@ class RunSheet
     public function __construct(
         private readonly RunPresenter $presenter,
         private readonly RunDetails $details,
+        private readonly RunClaims $claims,
     ) {}
 
     /**
@@ -35,7 +37,8 @@ class RunSheet
         }
 
         // Nobody else sees what AI is used, or what it costs.
-        $present = fn (Run $item): array => [...$this->presenter->run($item), 'details' => $this->details->of($item, $isSuperAdmin)];
+        $claims = $this->claims->of([$run]);
+        $present = fn (Run $item): array => [...$this->presenter->run($item), 'details' => $this->details->of($item, $isSuperAdmin), 'claims' => $claims[$item->id] ?? null];
 
         $before = array_filter([
             'email_id' => $run->email_id,

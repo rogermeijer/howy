@@ -125,10 +125,13 @@ its thread: one waiting to be read always, one Howy left alone (`emails.skip_rea
 nothing_, which also shows runs that came to nothing. The grouping selects from scoped builders, never from a tenant
 table. `InboxRows` says per card who it is from, what it is about (chips; none is the whole organisation; a correction
 underway shows from where to where), the latest run with what it set off plus anything else of it that waits or failed,
-and what to do: _Check_ (admins) or _Look at it_, _Run again_ (admins). Filters: status (with _Waits for you_ and
+and what to do: _Check_ (admins) or _Look at it_, _Run again_ (admins). `RunClaims` says for whom a run learned or
+answered ("5 for Acme, 1 for the whole organisation · 1 exception to a rule of the whole organisation") and which names
+nobody placed yet; those show as dashed chips on the card and the thread, until the check page settles them. Filters: status (with _Waits for you_ and
 _Failed_ as quick ones), kind, trigger, source and, while entity awareness is on, what it is about.
 
-**Everything about a run is in a sheet** (`RunSheet`, `components/runs/run-sheet.tsx`) over the timeline it belongs
+**A run in a timeline opens to the basics** (`RunBrief`): how a mail was read and what followed, what was answered, for
+whom something was learned, and what to do. **Everything about a run is in a sheet** (`RunSheet`, `components/runs/run-sheet.tsx`) over the timeline it belongs
 to, opened by _All details_ or by `?run=` in a link: the steps, what it cost and the runs before it. `RunDetails` adds
 what is behind each run: the mail as it came in, how it was read and the model's own reasoning
 (`email_readings.reasoning`, `answers.reasoning`), the sources cited and the ones found but left out

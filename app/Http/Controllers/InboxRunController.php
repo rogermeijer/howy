@@ -12,6 +12,7 @@ use App\Models\Run;
 use App\Services\Inbox\RunSheet;
 use App\Services\Knowledge\Entities\EntityLinks;
 use App\Services\Runs\RunAgain;
+use App\Services\Runs\RunClaims;
 use App\Services\Runs\RunDetails;
 use App\Services\Runs\RunPresenter;
 use Illuminate\Database\Eloquent\Builder;
@@ -31,7 +32,7 @@ use InvalidArgumentException;
  */
 class InboxRunController extends Controller
 {
-    public function show(Request $request, Run $run, RunPresenter $presenter, RunDetails $details, EntityLinks $links, RunSheet $sheet): Response|RedirectResponse
+    public function show(Request $request, Run $run, RunPresenter $presenter, RunDetails $details, RunClaims $claims, EntityLinks $links, RunSheet $sheet): Response|RedirectResponse
     {
         $root = $run->root ?? $run;
 
@@ -41,7 +42,8 @@ class InboxRunController extends Controller
 
         $roots = $this->conversation($root);
         $isSuperAdmin = $request->user()->isSuperAdmin();
-        $present = fn (Run $item): array => [...$presenter->run($item), 'details' => $details->of($item)];
+        $said = $claims->of($roots->flatMap(fn (Run $item): array => [$item, ...$item->currentChildren->all()]));
+        $present = fn (Run $item): array => [...$presenter->run($item), 'details' => $details->of($item), 'claims' => $said[$item->id] ?? null];
 
         $current = $roots->whereNull('superseded_at')->values();
         $latest = $current->last() ?? $root;

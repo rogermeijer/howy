@@ -13,6 +13,7 @@ use App\Models\KnowledgeCorrection;
 use App\Models\Run;
 use App\Services\Knowledge\Entities\EntityLinks;
 use App\Services\Mail\Interpretation\InterpretationPresenter;
+use App\Services\Runs\RunClaims;
 use App\Services\Runs\RunError;
 use App\Services\Runs\RunPresenter;
 use Illuminate\Database\Eloquent\Builder;
@@ -26,10 +27,14 @@ use Illuminate\Support\Str;
  */
 class InboxRows
 {
+    /** @var array<int, Run> the runs on the rows, to say for whom each learned or answered */
+    private array $shown = [];
+
     public function __construct(
         private readonly InterpretationPresenter $interpretations,
         private readonly RunPresenter $runs,
         private readonly EntityLinks $links,
+        private readonly RunClaims $claims,
     ) {}
 
     /**
@@ -48,7 +53,22 @@ class InboxRows
             ...$this->others($byPrefix->get('e', collect()), $byPrefix->get('k', collect()), $byPrefix->get('r', collect())),
         ];
 
-        return array_values(array_filter(array_map(fn (string $key): ?array => $rows[$key] ?? null, $keys)));
+        $claims = $this->claims->of($this->shown);
+        $this->shown = [];
+
+        return array_values(array_filter(array_map(function (string $key) use ($rows, $claims): ?array {
+            $row = $rows[$key] ?? null;
+
+            if ($row === null) {
+                return null;
+            }
+
+            $row['runs'] = array_map(fn (array $line): array => [...$line, 'claims' => $claims[$line['id']] ?? null], $row['runs']);
+            // Names that wait to be placed, once each.
+            $row['unplaced'] = array_values(collect($row['runs'])->flatMap(fn (array $line): array => $line['claims']['unplaced'] ?? [])->unique('name')->all());
+
+            return $row;
+        }, $keys)));
     }
 
     /**
@@ -283,6 +303,7 @@ class InboxRows
         foreach ($shown as $root) {
             foreach ([$root, ...$root->currentChildren->sortBy('id')->all()] as $run) {
                 $line = $this->runs->run($run);
+                $this->shown[$run->id] = $run;
 
                 $lines[] = [
                     'id' => $run->id,

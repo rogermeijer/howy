@@ -184,17 +184,27 @@ export type RunDetails = {
     }[];
 };
 
-/** A run on its own page. */
-export type DetailedRun = RunView & { details: RunDetails };
+/** For whom a run learned or answered: App\Services\Runs\RunClaims. */
+export type RunClaims = {
+    /** Claims about one or more clients or projects, most first; a name ending in ? waits to be placed. */
+    about: { names: string[]; count: number }[];
+    /** Claims about nothing in particular: the whole organisation. */
+    organisation: number;
+    /** Exceptions to a rule of the whole organisation. */
+    exceptions: number;
+    conflicts: number;
+    /** Already known, so they add nothing. */
+    known: number;
+    /** Whom an answer was for. */
+    for: string[];
+    /** Names nobody placed yet, with Howy's guess. */
+    unplaced: { name: string; guess: string | null }[];
+};
 
-/** A run on the activity page, with what it set off. */
-export type RunRow = RunView & {
-    children: (RunState & {
-        id: number;
-        kind: RunKind;
-        kindLabel: string;
-        title: string | null;
-    })[];
+/** A run on its own page. */
+export type DetailedRun = RunView & {
+    details: RunDetails;
+    claims?: RunClaims | null;
 };
 
 /** The sheet over a timeline for one run: App\Services\Inbox\RunSheet. */

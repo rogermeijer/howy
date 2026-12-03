@@ -13,6 +13,7 @@ import { PageHeader } from '@/components/cc/page-header';
 import { InterpretationTag } from '@/components/mail/interpretation-tag';
 import { RatingTag } from '@/components/mail/rating-tag';
 import { MailboxBanner } from '@/components/mailboxes/mailbox-banner';
+import { claimsText, UnplacedChips } from '@/components/runs/run-claims';
 import { RunIcon } from '@/components/runs/run-card';
 import { RunTag } from '@/components/runs/run-tag';
 import { Button } from '@/components/ui/button';
@@ -40,6 +41,7 @@ import type {
     InterpretationBrief,
     Option,
     Paginated,
+    RunClaims,
     RunKind,
     RunState,
 } from '@/types';
@@ -51,6 +53,7 @@ type InboxRun = RunState & {
     kindLabel: string;
     /** The document a run of a mail learns from. */
     title: string | null;
+    claims: RunClaims | null;
 };
 
 type InboxRow = {
@@ -79,6 +82,8 @@ type InboxRow = {
     /** Where a correction moves it, while that is judged or waits. */
     moving: { from: string | null; to: string | null } | null;
     runs: InboxRun[];
+    /** Names nobody placed yet. */
+    unplaced: RunClaims['unplaced'];
     waiting: { runId: number; step: string | null } | null;
     failed: { runId: number; error: string | null; canRerun: boolean } | null;
 };
@@ -516,16 +521,25 @@ function Card({
                     {row.runs.map((run) => (
                         <li
                             key={run.id}
-                            className="flex flex-wrap items-center gap-2 text-[13px] text-cc-muted"
+                            className="flex items-start gap-2 text-[13px] leading-[1.5] text-cc-muted"
                         >
-                            <RunIcon kind={run.kind} className="size-4" />
-                            <span>
+                            <RunIcon
+                                kind={run.kind}
+                                className="mt-[3px] size-4 shrink-0"
+                            />
+                            <span className="min-w-0 flex-1">
                                 <span className="font-semibold text-cc-ink">
                                     {run.kindLabel}
                                 </span>
-                                {run.title && ` · ${run.title}`}
+                                {[run.title, claimsText(run.claims, t)]
+                                    .filter(Boolean)
+                                    .map((part) => ` · ${part}`)
+                                    .join('')}
+                                <RunTag
+                                    run={run}
+                                    className="ml-2 align-middle"
+                                />
                             </span>
-                            <RunTag run={run} />
                         </li>
                     ))}
                 </ul>
@@ -605,7 +619,8 @@ function About({ row }: { row: InboxRow }) {
 
     return (
         <div className="flex flex-wrap gap-1.5 pt-1">
-            {row.about.length === 0 ? (
+            {row.about.length === 0 && row.unplaced.length > 0 ? null : row
+                  .about.length === 0 ? (
                 <span
                     className={cn(
                         chip,
@@ -646,6 +661,7 @@ function About({ row }: { row: InboxRow }) {
                     ),
                 )
             )}
+            <UnplacedChips names={row.unplaced} />
         </div>
     );
 }

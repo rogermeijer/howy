@@ -30,29 +30,13 @@ import type {
 /**
  * What a run was given, what it decided and why, and what came of it.
  */
-export function RunDetails({
-    details,
-    inThread = false,
-}: {
-    details: Details;
-    /** Between the emails of its thread: those are not repeated. */
-    inThread?: boolean;
-}) {
+export function RunDetails({ details }: { details: Details }) {
     const t = useTranslations();
-    const sent = details.reply?.status === 'sent';
 
     return (
         <div className="flex flex-col gap-5">
-            {details.reading && (
-                <Reading reading={details.reading} inThread={inThread} />
-            )}
-            {details.answer && (
-                <AnswerDetails
-                    answer={details.answer}
-                    inThread={inThread}
-                    sent={sent}
-                />
-            )}
+            {details.reading && <Reading reading={details.reading} />}
+            {details.answer && <AnswerDetails answer={details.answer} />}
             {details.statements.length > 0 && (
                 <Block title={t('Statements')}>
                     <ul className="flex flex-col gap-3">
@@ -72,21 +56,13 @@ export function RunDetails({
             {details.document && (
                 <DocumentDetails document={details.document} />
             )}
-            {details.reply && !(inThread && sent) && (
-                <Reply reply={details.reply} />
-            )}
+            {details.reply && <Reply reply={details.reply} />}
             {details.calls.length > 0 && <Calls calls={details.calls} />}
         </div>
     );
 }
 
-function Reading({
-    reading,
-    inThread,
-}: {
-    reading: NonNullable<Details['reading']>;
-    inThread: boolean;
-}) {
+function Reading({ reading }: { reading: NonNullable<Details['reading']> }) {
     const t = useTranslations();
     const formatDate = useFormatDate();
     const keptOut = useKeptOut();
@@ -94,7 +70,7 @@ function Reading({
 
     return (
         <>
-            {reading.text && !inThread && (
+            {reading.text && (
                 <Block title={t('What came in')}>
                     <div className="flex flex-col gap-2 rounded-xl border border-cc-border bg-cc-bg px-4 py-3">
                         <span className="cc-caption">
@@ -212,16 +188,7 @@ function Reading({
     );
 }
 
-function AnswerDetails({
-    answer,
-    inThread,
-    sent,
-}: {
-    answer: NonNullable<Details['answer']>;
-    inThread: boolean;
-    /** Went out as an email, which stands in the thread. */
-    sent: boolean;
-}) {
+function AnswerDetails({ answer }: { answer: NonNullable<Details['answer']> }) {
     const t = useTranslations();
     const formatDate = useFormatDate();
 
@@ -240,7 +207,7 @@ function AnswerDetails({
             </Block>
 
             <Block title={t('Answer')}>
-                {inThread && sent ? null : answer.answer ? (
+                {answer.answer ? (
                     <p className="rounded-xl border border-cc-border bg-cc-bg px-4 py-3 text-[14px] leading-[1.6] whitespace-pre-line">
                         {answer.answer}
                     </p>
@@ -274,7 +241,7 @@ function AnswerDetails({
                         </span>
                     </p>
                 )}
-                {!inThread && answer.rating && answer.ratingLabel && (
+                {answer.rating && answer.ratingLabel && (
                     <div className="flex flex-col gap-1.5">
                         <span className="flex flex-wrap items-center gap-2 text-[13px] text-cc-subtle">
                             <RatingTag

@@ -2658,5 +2658,14 @@
     "Failed · :count": "Mislukt · :count",
     "Every source": "Elke bron",
     "Anything": "Alles",
-    "Something waits for someone": "Er wacht iets op iemand"
+    "Something waits for someone": "Er wacht iets op iemand",
+    ":count for :name": ":count voor :name",
+    ":count for the whole organisation": ":count voor de hele organisatie",
+    "1 exception to a rule of the whole organisation": "1 uitzondering op een regel van de hele organisatie",
+    ":count exceptions to rules of the whole organisation": ":count uitzonderingen op regels van de hele organisatie",
+    "1 contradicts what is known": "1 spreekt tegen wat bekend is",
+    ":count contradict what is known": ":count spreken tegen wat bekend is",
+    "Who this is is asked on the check page.": "Wie dit is, wordt gevraagd op de controlepagina.",
+    "perhaps :name": "misschien :name",
+    "who is this?": "wie is dit?"
 }

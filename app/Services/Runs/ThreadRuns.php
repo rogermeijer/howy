@@ -17,6 +17,7 @@ class ThreadRuns
     public function __construct(
         private readonly RunPresenter $runs,
         private readonly RunDetails $details,
+        private readonly RunClaims $claims,
     ) {}
 
     /**
@@ -41,9 +42,10 @@ class ThreadRuns
             ->get();
 
         $byEmail = [];
+        $claims = $this->claims->of($runs);
 
         foreach ($runs as $run) {
-            $byEmail[(int) ($run->email_id ?? $run->root?->email_id)][] = [...$this->runs->run($run), 'details' => $this->details->of($run)];
+            $byEmail[(int) ($run->email_id ?? $run->root?->email_id)][] = [...$this->runs->run($run), 'details' => $this->details->of($run), 'claims' => $claims[$run->id] ?? null];
         }
 
         return $byEmail;

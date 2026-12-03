@@ -5,7 +5,7 @@ import { WithHowy } from '@/components/brand/howy-name';
 import type { NodeTone, TimelinePlace } from '@/components/mail/timeline';
 import { TimelineItem, TimelineNode } from '@/components/mail/timeline';
 import { RerunButton, RunIcon } from '@/components/runs/run-card';
-import { RunDetails } from '@/components/runs/run-details';
+import { RunBrief } from '@/components/runs/run-brief';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
 import contributionRoutes from '@/routes/knowledge/contributions';
@@ -104,7 +104,7 @@ export function RunLine({
                                 {run.error}
                             </p>
                         )}
-                        <RunDetails details={run.details} inThread />
+                        <RunBrief run={run} />
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] font-semibold">
                             {run.waitsFor && (
                                 <Link

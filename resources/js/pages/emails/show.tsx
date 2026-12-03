@@ -19,6 +19,7 @@ import {
     TimelineItem,
     TimelineNode,
 } from '@/components/mail/timeline';
+import { UnplacedChips } from '@/components/runs/run-claims';
 import { RunLine } from '@/components/runs/run-line';
 import { RunSheet, useRunSheet } from '@/components/runs/run-sheet';
 import { Button } from '@/components/ui/button';
@@ -35,6 +36,7 @@ import contributionRoutes from '@/routes/knowledge/contributions';
 import entityLinkRoutes from '@/routes/knowledge/entity-links';
 import type {
     EntityChip,
+    RunClaims,
     RunSheetData,
     ThreadFeedback,
     ThreadMessage as Message,
@@ -51,6 +53,8 @@ type Props = {
     entityAwareness: boolean;
     /** Oldest first. */
     messages: Message[];
+    /** Names in it nobody placed yet. */
+    unplaced: RunClaims['unplaced'];
     /** Everything about one run, when `?run=` asks for it. */
     sheet: RunSheetData | null;
 };
@@ -78,6 +82,7 @@ export default function EmailShow({
     entities,
     entityAwareness,
     messages,
+    unplaced,
     sheet,
 }: Props) {
     const t = useTranslations();
@@ -380,13 +385,19 @@ export default function EmailShow({
                         <p className="cc-caption break-words">
                             {meta.join(' · ')}
                         </p>
-                        <EntityChips
-                            target="thread"
-                            chips={entities}
-                            url={entityLinkRoutes.email.url(currentId)}
-                            canManage={canReview && entityAwareness}
-                            title={t('What is this conversation about?')}
-                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                            <EntityChips
+                                target="thread"
+                                chips={entities}
+                                url={entityLinkRoutes.email.url(currentId)}
+                                canManage={canReview && entityAwareness}
+                                title={t('What is this conversation about?')}
+                            />
+                            <UnplacedChips
+                                names={unplaced}
+                                className="min-h-9 text-[13px]"
+                            />
+                        </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2.5">
                         {waiting > 0 &&

@@ -100,6 +100,8 @@ class EmailController extends Controller
                     $item->quotes ?? [],
                 ),
             ])->values(),
+            // Names in it that wait to be placed, once each.
+            'unplaced' => collect($runsByEmail)->flatten(1)->flatMap(fn (array $run): array => $run['claims']['unplaced'] ?? [])->unique('name')->values()->all(),
             // Everything about one of its runs, in a sheet: `?run=`.
             'sheet' => fn (): ?array => $sheet->of($request, $request->user()->isSuperAdmin()),
         ]);
