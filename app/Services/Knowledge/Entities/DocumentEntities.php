@@ -5,6 +5,8 @@ namespace App\Services\Knowledge\Entities;
 use App\Enums\EntityOrigin;
 use App\Enums\FactStatus;
 use App\Enums\MentionAnswer;
+use App\Enums\RunStepType;
+use App\Enums\StepStatus;
 use App\Models\DocumentSection;
 use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
@@ -14,6 +16,7 @@ use App\Models\EntityMention;
 use App\Models\EntityMentionTarget;
 use App\Models\KnowledgeFact;
 use App\Models\Run;
+use App\Models\RunStep;
 use App\Services\Knowledge\Ai\Agents\EntityLinker;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\KnowledgeLanguage;
@@ -43,7 +46,12 @@ class DocumentEntities
     }
 
     /**
-     * @return array{mentions: int, facts: int}
+     * One request for the whole document: whose it is, and which sections are
+     * about someone else. A fact is about what its section is about, and that
+     * is what the document is about unless the section was named: asked fact
+     * by fact, not one ever came out elsewhere, at a line of output each.
+     *
+     * @return array<string, mixed>
      */
     public function recognise(DocumentVersion $version, Run $run): array
     {
@@ -62,41 +70,83 @@ class DocumentEntities
             return ['mentions' => 0, 'facts' => 0];
         }
 
+        $context = $this->context($version, $sections->all(), $prompt);
+        $ordinals = $sections->pluck('ordinal', 'id');
+        $hash = hash('sha256', implode("\n", [
+            (new EntityLinker)->instructions(),
+            $this->ai->modelFor('entity_link'),
+            // What a person filled in while it waited is not what is linked here.
+            $version->isApproved() ? 'published' : 'waiting',
+            $context,
+            $facts->map(fn (KnowledgeFact $fact): string => $fact->id.':'.($ordinals[$fact->section_id] ?? ''))->implode(','),
+        ]));
+
+        if ($version->isApproved() && ($kept = $this->readBefore($run, $hash)) !== null) {
+            return $kept;
+        }
+
         $this->forget($version);
 
-        $context = $this->context($version, $sections->all(), $prompt);
+        $result = $this->ai->structured(new EntityLinker, $context, 'entity_link', $version);
+
         /** @var array<string, MentionDraft|null> $drafts */
         $drafts = [];
-        $about = [];
-        $ofDocument = [];
+        $map = $this->merge($drafts, $this->reading->resolve((array) ($result['mentions'] ?? []), $prompt));
+        $name = fn (mixed $ids): array => array_values(array_unique(array_filter(array_map(fn (mixed $id): ?string => is_string($id) ? ($map[$id] ?? null) : null, (array) $ids))));
 
-        foreach ($facts->isEmpty() ? [$facts] : $facts->chunk(max(1, (int) config('knowledge.entities.link_group_size'))) as $group) {
-            $result = $this->ai->structured(
-                new EntityLinker,
-                $context.$this->found($drafts)."\n\n<facts>\n".$group->map(fn (KnowledgeFact $fact): string => "  <fact id=\"F{$fact->id}\">".EntityPrompt::mask($fact->statement).'</fact>')->implode("\n")."\n</facts>",
-                'entity_link',
-                $version,
-            );
+        $ofDocument = $name($result['document_about'] ?? []);
+        $ofSection = [];
 
-            $map = $this->merge($drafts, $this->reading->resolve((array) ($result['mentions'] ?? []), $prompt));
-            $name = fn (mixed $ids): array => array_values(array_unique(array_filter(array_map(fn (mixed $id): ?string => is_string($id) ? ($map[$id] ?? (array_key_exists($id, $drafts) ? $id : null)) : null, (array) $ids))));
+        foreach ((array) ($result['sections'] ?? []) as $item) {
+            $section = is_array($item) ? $sections->firstWhere('ordinal', (int) substr((string) ($item['id'] ?? ''), 1)) : null;
 
-            $ofDocument = [...$ofDocument, ...$name($result['document_about'] ?? [])];
-
-            foreach ((array) ($result['facts'] ?? []) as $item) {
-                $id = is_array($item) ? (int) substr((string) ($item['id'] ?? ''), 1) : 0;
-
-                if ($group->contains('id', $id)) {
-                    $about[$id] = $name($item['about'] ?? []);
-                }
+            if ($section !== null && preg_match('/^S\d+$/', (string) $item['id']) === 1) {
+                $ofSection[$section->id] = $name($item['about'] ?? []);
             }
         }
 
-        [$ofDocument, $about] = $this->withoutRoles($drafts, array_unique($ofDocument), $about);
+        $about = [];
 
-        return $version->isApproved()
-            ? $this->linkCertain($version, $facts->all(), $drafts, $ofDocument, $about)
-            : $this->write($version, $run, $facts->all(), $drafts, $ofDocument, $about);
+        foreach ($facts as $fact) {
+            $about[$fact->id] = $ofSection[(int) $fact->section_id] ?? $ofDocument;
+        }
+
+        [$ofDocument, $about] = $this->withoutRoles($drafts, $ofDocument, $about);
+
+        return [
+            ...($version->isApproved()
+                ? $this->linkCertain($version, $facts->all(), $drafts, $ofDocument, $about)
+                : $this->write($version, $run, $facts->all(), $drafts, $ofDocument, $about)),
+            'input_hash' => $hash,
+        ];
+    }
+
+    /**
+     * A published version processed again, with nothing changed that the
+     * answer depends on (its text, its facts, the mails, who is known): what
+     * the run before linked stands, and nothing is asked. One that waits is
+     * asked about every time: its names are put before a person per run.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function readBefore(Run $run, string $hash): ?array
+    {
+        $step = $run->previous_run_id === null ? null : RunStep::query()
+            ->where('run_id', $run->previous_run_id)
+            ->where('step', RunStepType::Entities)
+            ->where('status', StepStatus::Succeeded)
+            ->first();
+
+        if ($step === null || ($step->meta['input_hash'] ?? null) !== $hash) {
+            return null;
+        }
+
+        return [
+            'mentions' => (int) ($step->meta['mentions'] ?? 0),
+            'facts' => (int) ($step->meta['facts'] ?? 0),
+            'input_hash' => $hash,
+            'reason' => (string) __('Nothing changed since it was last looked at: what it is about stands.'),
+        ];
     }
 
     /**
@@ -232,7 +282,7 @@ class DocumentEntities
     }
 
     /**
-     * Found again under another id, or in an earlier part, a name is one.
+     * Named twice under different ids, a name is one.
      *
      * @param  array<string, MentionDraft|null>  $drafts
      * @param  array<string, MentionDraft|null>  $new
@@ -268,7 +318,9 @@ class DocumentEntities
      */
     private function context(DocumentVersion $version, array $sections, EntityPrompt $prompt): string
     {
-        $outline = implode("\n", array_map(fn (DocumentSection $section): string => '- '.($section->heading_path ?: '(introduction)').': '.($section->summary->text ?? ''), $sections));
+        // By their place in the document, not their id: processed again, the
+        // sections are new rows and the request is the same.
+        $outline = implode("\n", array_map(fn (DocumentSection $section): string => "- [S{$section->ordinal}] ".($section->heading_path ?: '(introduction)').': '.($section->summary->text ?? ''), $sections));
         $mails = $this->mails($version);
         $about = $this->profiles->text();
 
@@ -281,22 +333,6 @@ class DocumentEntities
                 .'Summary: '.EntityPrompt::mask($version->summary->text ?? '–')."\n\nSections:\n"
                 .EntityPrompt::mask(Str::limit($outline, (int) config('knowledge.fit.outline_max_chars'), '…'))."\n</document>",
         ]));
-    }
-
-    /**
-     * @param  array<string, MentionDraft|null>  $drafts
-     */
-    private function found(array $drafts): string
-    {
-        $lines = [];
-
-        foreach ($drafts as $id => $draft) {
-            if ($draft !== null) {
-                $lines[] = "  <mention id=\"{$id}\" text=\"".e($draft->mention).'"'.($draft->newName === null ? '' : ' name="'.e($draft->newName).'"').'/>';
-            }
-        }
-
-        return $lines === [] ? '' : "\n\n<found>\n".implode("\n", $lines)."\n</found>";
     }
 
     /**

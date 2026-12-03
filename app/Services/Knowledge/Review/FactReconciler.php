@@ -9,12 +9,14 @@ use App\Models\Email;
 use App\Models\KnowledgeFact;
 use App\Services\Knowledge\Ai\Agents\FactConflictChecker;
 use App\Services\Knowledge\Ai\AiGateway;
+use App\Services\Knowledge\Ai\Batch\BatchRequest;
 use App\Services\Knowledge\Enrichment\SectionEnrichment;
 use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\KnowledgeLanguage;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * Holds new claims against the facts already known, before anything is
@@ -50,10 +52,24 @@ class FactReconciler
     public function check(array $open, string $locale, Model $subject, string $step): array
     {
         $judged = [];
+        $groups = [];
+        $requests = [];
 
-        foreach (array_chunk($open, max(1, (int) config('knowledge.review.conflict_group_size')), true) as $group) {
+        foreach (array_chunk($open, max(1, (int) config('knowledge.review.conflict_group_size')), true) as $index => $group) {
             $entities = array_any($group, fn (array $claim): bool => ($claim['about'] ?? []) !== []);
-            $response = $this->ai->structured(new FactConflictChecker($entities), $this->prompt($group, $locale, $subject), $step, $subject);
+            $groups['group:'.$index] = $group;
+            $requests[] = new BatchRequest('group:'.$index, new FactConflictChecker($entities), $this->prompt($group, $locale, $subject), $step);
+        }
+
+        // No group needs another's verdicts: they are asked together.
+        $responses = $this->ai->structuredMany($requests, $subject);
+
+        foreach ($groups as $key => $group) {
+            $response = $responses[$key];
+
+            if ($response instanceof Throwable) {
+                throw $response;
+            }
 
             /** @var list<array{id?: string, verdict?: string, existing_fact_id?: int|null, explanation?: string, holds?: string}> $verdicts */
             $verdicts = is_array($response['verdicts'] ?? null) ? $response['verdicts'] : [];

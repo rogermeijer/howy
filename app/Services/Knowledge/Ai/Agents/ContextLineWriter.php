@@ -2,6 +2,7 @@
 
 namespace App\Services\Knowledge\Ai\Agents;
 
+use App\Services\Knowledge\Ai\Agents\Concerns\ThinksAsConfigured;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Attributes\Strict;
 use Laravel\Ai\Contracts\Agent;
@@ -16,12 +17,14 @@ use Laravel\Ai\Promptable;
  * voor parttimers." is still findable on its own.
  *
  * The prompt starts with the whole document, byte-identical for every group of
- * chunks, so the provider serves that prefix from its prompt cache.
+ * chunks and closed with a PromptCache::MARK, so the provider serves it from
+ * its prompt cache from the second request on.
  */
 #[Strict]
 class ContextLineWriter implements Agent, HasProviderOptions, HasStructuredOutput
 {
     use Promptable;
+    use ThinksAsConfigured;
 
     public function __construct(private readonly string $cacheKey) {}
 
@@ -58,7 +61,7 @@ class ContextLineWriter implements Agent, HasProviderOptions, HasStructuredOutpu
     public function providerOptions(Lab|string $provider): array
     {
         return $provider === Lab::OpenAI || $provider === 'openai'
-            ? ['prompt_cache_key' => $this->cacheKey, 'reasoning' => ['effort' => 'low']]
+            ? ['prompt_cache_key' => $this->cacheKey, ...$this->effortOptions($provider)]
             : [];
     }
 }

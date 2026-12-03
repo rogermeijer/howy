@@ -10,7 +10,9 @@ use App\Models\KnowledgeTopic;
 use App\Models\KnowledgeTopicLink;
 use App\Services\Knowledge\Ai\Agents\TopicSummarizer;
 use App\Services\Knowledge\Ai\AiGateway;
+use App\Services\Knowledge\Ai\Batch\BatchRequest;
 use App\Services\Knowledge\KnowledgeLanguage;
+use Throwable;
 
 /**
  * Rewrites the overviews of folders whose content changed, deepest first, so
@@ -23,28 +25,69 @@ class TopicSummaryWriter
 
     public function __construct(private readonly AiGateway $ai) {}
 
+    /**
+     * Rewrite the overviews of the stale folders, deepest first: a folder's
+     * overview is written from its subfolders', so one level is asked about
+     * together and the level above it after that. A folder whose material is
+     * what its overview was written from keeps it, unasked.
+     */
     public function refreshStale(): int
     {
         $refreshed = 0;
 
-        $topics = KnowledgeTopic::query()->where('summary_stale', true)->orderByDesc('depth')->get();
+        $levels = KnowledgeTopic::query()->where('summary_stale', true)->orderByDesc('depth')->get()->groupBy('depth');
 
-        foreach ($topics as $topic) {
-            $material = $this->material($topic);
+        foreach ($levels as $topics) {
+            $requests = [];
+            $hashes = [];
 
-            $summary = null;
+            foreach ($topics as $topic) {
+                $material = $this->material($topic);
+                $prompt = KnowledgeLanguage::instruction()."\nFolder: {$topic->name}".($topic->description ? " — {$topic->description}" : '')."\n\n{$material}";
+                $hash = hash('sha256', $prompt);
 
-            if ($material !== '') {
-                $summary = trim((string) ($this->ai->structured(
-                    new TopicSummarizer,
-                    KnowledgeLanguage::instruction()."\nFolder: {$topic->name}".($topic->description ? " — {$topic->description}" : '')."\n\n{$material}",
-                    'topic_summary',
-                    $topic,
-                )['summary'] ?? '')) ?: null;
+                if ($material === '') {
+                    $topic->update(['summary' => null, 'summary_stale' => false, 'summary_input_hash' => null]);
+                    $refreshed++;
+
+                    continue;
+                }
+
+                if ($topic->summary !== null && $topic->summary_input_hash === $hash) {
+                    $topic->update(['summary_stale' => false]);
+
+                    continue;
+                }
+
+                $hashes['topic:'.$topic->id] = $hash;
+                $requests[] = new BatchRequest('topic:'.$topic->id, new TopicSummarizer, $prompt, 'topic_summary', $topic);
             }
 
-            $topic->update(['summary' => $summary, 'summary_stale' => false]);
-            $refreshed++;
+            $results = $this->ai->structuredMany($requests);
+            $failure = null;
+
+            foreach ($topics as $topic) {
+                $result = $results['topic:'.$topic->id] ?? null;
+
+                if ($result === null) {
+                    continue;
+                }
+
+                if ($result instanceof Throwable) {
+                    $failure ??= $result;
+
+                    continue;
+                }
+
+                $summary = trim((string) ($result['summary'] ?? '')) ?: null;
+                $topic->update(['summary' => $summary, 'summary_stale' => false, 'summary_input_hash' => $summary === null ? null : $hashes['topic:'.$topic->id]]);
+                $refreshed++;
+            }
+
+            // The level above is written from this one: not from half of it.
+            if ($failure !== null) {
+                throw $failure;
+            }
         }
 
         return $refreshed;

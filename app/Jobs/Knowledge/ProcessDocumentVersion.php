@@ -29,8 +29,8 @@ class ProcessDocumentVersion extends KnowledgeJob
         // A version waiting for review is held against what is known first;
         // placing it starts the rest.
         $steps = $version->isApproved()
-            ? [new ExtractDocumentText($version->id, $run->id), ...self::afterPlacement($version->id, $run->id)]
-            : [new ExtractDocumentText($version->id, $run->id), new PlaceDocumentVersion($version->id, $run->id)];
+            ? [new ExtractDocumentText($version->id, $run->id), ...self::afterPlacement($version->id, $run->id, $this->afresh)]
+            : [new ExtractDocumentText($version->id, $run->id), (new PlaceDocumentVersion($version->id, $run->id))->afresh($this->afresh)];
 
         Bus::chain($steps)->onQueue((string) config('knowledge.queue'))->dispatch();
     }
@@ -38,10 +38,10 @@ class ProcessDocumentVersion extends KnowledgeJob
     /**
      * @return list<KnowledgeJob>
      */
-    public static function afterPlacement(int $versionId, int $runId): array
+    public static function afterPlacement(int $versionId, int $runId, bool $afresh = false): array
     {
         return [
-            new BuildDocumentStructure($versionId, $runId),
+            (new BuildDocumentStructure($versionId, $runId))->afresh($afresh),
             new ContextualizeChunks($versionId, $runId),
             new EmbedChunks($versionId, $runId),
             new EnrichDocumentVersion($versionId, $runId),

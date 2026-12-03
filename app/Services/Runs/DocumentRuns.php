@@ -19,7 +19,10 @@ class DocumentRuns
 {
     public function __construct(private readonly RunLedger $ledger) {}
 
-    public function start(DocumentVersion $version, RunTrigger $trigger, ?Run $parent = null, ?User $by = null): Run
+    /**
+     * @param  bool  $afresh  read everything anew, instead of keeping what reads the same (SectionReuse)
+     */
+    public function start(DocumentVersion $version, RunTrigger $trigger, ?Run $parent = null, ?User $by = null, bool $afresh = false): Run
     {
         $run = DB::transaction(function () use ($version, $trigger, $parent, $by): Run {
             $previous = $version->currentRun()->first();
@@ -43,7 +46,7 @@ class DocumentRuns
         });
 
         $version->unsetRelation('currentRun');
-        ProcessDocumentVersion::dispatch($version->id, $run->id)->afterCommit();
+        dispatch((new ProcessDocumentVersion($version->id, $run->id))->afresh($afresh))->afterCommit();
 
         return $run;
     }

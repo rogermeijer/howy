@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia as Assert;
+use RuntimeException;
 use Tests\Concerns\ChecksContributions;
 use Tests\Concerns\FakesKnowledgeAi;
 use Tests\TestCase;
@@ -209,7 +210,23 @@ class DocumentReviewTest extends TestCase
         $this->assertTrue($group['leftOut']);
     }
 
-    public function test_processing_a_waiting_version_again_replaces_what_it_proposed(): void
+    public function test_processing_a_waiting_version_again_keeps_what_it_proposed(): void
+    {
+        $document = $this->upload('v1');
+        $before = Tenancy::for($this->account, fn () => KnowledgeFact::query()->orderBy('id')->pluck('statement', 'id')->all());
+
+        // Nothing reads differently, so nothing is asked about.
+        SectionEnricher::fake(fn () => throw new RuntimeException('asked again'));
+
+        $this->actingAs($this->admin)->post(route('knowledge.documents.reprocess', $document))->assertRedirect();
+
+        Tenancy::for($this->account, function () use ($before) {
+            $this->assertSame($before, KnowledgeFact::query()->orderBy('id')->pluck('statement', 'id')->all());
+            $this->assertTrue(KnowledgeFact::query()->get()->every(fn (KnowledgeFact $fact) => $fact->status === FactStatus::Proposed && $fact->section_id !== null));
+        });
+    }
+
+    public function test_interpreting_a_waiting_version_again_replaces_what_it_proposed(): void
     {
         $document = $this->upload('v1');
         $count = Tenancy::for($this->account, fn () => KnowledgeFact::query()->count());
@@ -221,7 +238,7 @@ class DocumentReviewTest extends TestCase
             return ['summary' => 'Opnieuw.', 'facts' => [['statement' => 'Opnieuw gelezen: '.trim($section[1] ?? '').'.', 'subject' => 'x', 'valid_from' => null, 'confidence' => 0.9]]];
         });
 
-        $this->actingAs($this->admin)->post(route('knowledge.documents.reprocess', $document))->assertRedirect();
+        $this->actingAs($this->admin)->post(route('knowledge.documents.reprocess', $document), ['afresh' => true])->assertRedirect();
 
         Tenancy::for($this->account, function () use ($count) {
             $this->assertSame($count, KnowledgeFact::query()->count());

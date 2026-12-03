@@ -7,15 +7,17 @@ use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\Enrichment\TopicSummaryWriter;
 use App\Tenancy\Concerns\InteractsWithTenancy;
 use App\Tenancy\Contracts\TenantAware;
-use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
 /**
- * Rewrites the overviews of the account's stale folders. Unique per account:
- * several documents finishing at once lead to one refresh, not several.
+ * Rewrites the overviews of the account's stale folders. Unique per account,
+ * and a little later: several documents finishing, or one corrected and then
+ * processed again, lead to one refresh. Unique until it starts: a change
+ * while it runs is not lost.
  */
-class RefreshTopicSummaries implements ShouldBeUnique, ShouldQueue, TenantAware
+class RefreshTopicSummaries implements ShouldBeUniqueUntilProcessing, ShouldQueue, TenantAware
 {
     use DispatchesOnCommit, InteractsWithTenancy, Queueable;
 
@@ -25,6 +27,8 @@ class RefreshTopicSummaries implements ShouldBeUnique, ShouldQueue, TenantAware
     {
         $this->rememberTenant();
         $this->onQueue((string) config('knowledge.queue'));
+        // Documents finishing shortly after one another share one refresh.
+        $this->delay((int) config('knowledge.topics.summary_delay_seconds'));
     }
 
     public function uniqueId(): string

@@ -269,9 +269,15 @@ export default function AdminAiUsage({
                 <Stat
                     label={t('Input tokens')}
                     value={formatCompact(totals.input_tokens)}
-                    hint={t(':count cached', {
-                        count: formatCompact(totals.cached_input_tokens),
-                    })}
+                    hint={t(
+                        ':cached read from the cache, :written written to it',
+                        {
+                            cached: formatCompact(totals.cached_input_tokens),
+                            written: formatCompact(
+                                totals.cache_write_input_tokens,
+                            ),
+                        },
+                    )}
                 />
                 <Stat
                     label={t('Output tokens')}

@@ -953,6 +953,7 @@
     "Folders": "Mappen",
     "New folders": "Nieuwe mappen",
     "Summaries carried over": "Samenvattingen overgenomen",
+    "Short sections, their own summary": "Korte secties, hun eigen samenvatting",
     "Facts carried over": "Feiten overgenomen",
     "Facts expired": "Feiten vervallen",
     "Failed requests": "Mislukte verzoeken",
@@ -1257,7 +1258,7 @@
     "Apply": "Toepassen",
     "Reset": "Wissen",
     "Input tokens": "Input-tokens",
-    ":count cached": ":count uit cache",
+    ":cached read from the cache, :written written to it": ":cached uit de cache gelezen, :written ernaar geschreven",
     "Output tokens": "Output-tokens",
     "By account": "Per account",
     "By step": "Per stap",
@@ -1271,7 +1272,7 @@
     "No AI calls in this range.": "Geen AI-calls in deze periode.",
     "Batch": "Batch",
     "Thread": "Thread",
-    ":input in (:cached cached) · :output out": ":input in (:cached uit cache) · :output uit",
+    ":input in (:cached read from the cache, :written written to it) · :output out": ":input in (:cached uit de cache gelezen, :written ernaar geschreven) · :output uit",
     "Texts": "Teksten",
     "AI call #:id": "AI-call #:id",
     "Attachments": "Bijlagen",
@@ -2667,5 +2668,10 @@
     ":count contradict what is known": ":count spreken tegen wat bekend is",
     "Who this is is asked on the check page.": "Wie dit is, wordt gevraagd op de controlepagina.",
     "perhaps :name": "misschien :name",
-    "who is this?": "wie is dit?"
+    "who is this?": "wie is dit?",
+    "Interpret again": "Opnieuw interpreteren",
+    "Interpreting again: its summaries and facts are written anew.": "Wordt opnieuw geïnterpreteerd: de samenvattingen en feiten worden opnieuw geschreven.",
+    "Sections kept as they were": "Secties gehouden zoals ze waren",
+    "Sections read anew": "Secties opnieuw gelezen",
+    "Nothing changed since it was last looked at: what it is about stands.": "Er is niets veranderd sinds er voor het laatst naar gekeken is: waar het over gaat blijft staan."
 }

@@ -14,26 +14,38 @@ vision model, `ImageInterpreter`, step `image_read`). Old binary Office files (.
 
 Every file enters through `DocumentIntake` — an upload (`DocumentUploader`) and a mail attachment
 (`MailAttachments`) alike — which stores it and queues `ProcessDocumentVersion`, one chain on the `knowledge`
-queue. It is a run ([`runs.md`](runs.md)), and every step writes a `run_steps` row (the inspector's _Processing_
+queue (mail is read, answered and learned from on the `mail` queue, so it never waits behind a document). It is a run ([`runs.md`](runs.md)), and every step writes a `run_steps` row (the inspector's _Processing_
 tab).
 
-| Step                | Job                                                  | Does                                                                                                                                                                                                        | Without AI key                            |
-| ------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| extract             | `ExtractDocumentText`                                | poppler (`pdftohtml -xml`) / pandoc (`--to=json`) → blocks, stored as `*.extracted.json`; scanned pages cut out with qpdf and read by the LLM; an image read by the vision model; `text_sha256` of the text | scanned pages stay unread; an image fails |
-| place               | `PlaceDocumentVersion`                               | for a version waiting for approval: same text known → mapped (mail) or hinted (upload); a mailed file sharing sections or its name with a live document becomes its next version; decoration turned down    | same                                      |
-| structure           | `BuildDocumentStructure`                             | section tree, `SectionMatcher` against the previous version, `StructuralChunker`; reuses context + embedding of identical chunks                                                                            | same                                      |
-| contextualize       | `ContextualizeChunks`                                | one context line per chunk, groups of 16 with the whole document as cached prefix                                                                                                                           | skipped                                   |
-| embed               | `EmbedChunks`                                        | `text-embedding-3-large` @ 1024 dims; then swaps this version in (`is_current`) → **searchable**                                                                                                            | skipped, searchable by full text          |
-| enrich              | `EnrichDocumentVersion` (+ `CollectEnrichmentBatch`) | carries over unchanged sections; summary + facts per section via the Batch API (or sync)                                                                                                                    | skipped → ready                           |
-| topics, embed_facts | `FinishEnrichment`                                   | document summary, folder tree / filing, fact embeddings → **ready**; queues `RefreshTopicSummaries`                                                                                                         | —                                         |
-| entities            | `FinishEnrichment`                                   | what the document and each fact are about (`DocumentEntities`), when the account keeps track of that; before anything is compared                                                                           | skipped                                   |
-| reconcile           | `FinishEnrichment`                                   | waiting for approval: each new fact against other documents and mail (`FactReconciler`)                                                                                                                     | —                                         |
-| fit                 | `FinishEnrichment`                                   | waiting for approval: the document as a whole against what the knowledge base is about (`DocumentFit`) → **review**                                                                                         | —                                         |
+| Step                | Job                                                  | Does                                                                                                                                                                                                                                                            | Without AI key                            |
+| ------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| extract             | `ExtractDocumentText`                                | poppler (`pdftohtml -xml`) / pandoc (`--to=json`) → blocks, stored as `*.extracted.json`; scanned pages cut out with qpdf and read by the LLM (with `KNOWLEDGE_OCR=tesseract` by Tesseract first); an image read by the vision model; `text_sha256` of the text | scanned pages stay unread; an image fails |
+| place               | `PlaceDocumentVersion`                               | for a version waiting for approval: same text known → mapped (mail) or hinted (upload); a mailed file sharing sections or its name with a live document becomes its next version; decoration turned down                                                        | same                                      |
+| structure           | `BuildDocumentStructure`                             | section tree, `SectionMatcher` against the previous version, `StructuralChunker`; reuses context + embedding of identical chunks                                                                                                                                | same                                      |
+| contextualize       | `ContextualizeChunks`                                | one context line per chunk, groups of 16 sent together, with the whole document as cached prefix (`KNOWLEDGE_CONTEXT_LINES=off` leaves them out)                                                                                                                | skipped                                   |
+| embed               | `EmbedChunks`                                        | `text-embedding-3-large` @ 1024 dims; then swaps this version in (`is_current`) → **searchable**                                                                                                                                                                | skipped, searchable by full text          |
+| enrich              | `EnrichDocumentVersion` (+ `CollectEnrichmentBatch`) | carries over unchanged sections; a short section is its own summary; summary + facts per section, asked right away and several at a time (or via the Batch API)                                                                                                 | skipped → ready                           |
+| topics, embed_facts | `FinishEnrichment`                                   | document summary, folder tree / filing, fact embeddings → **ready**; queues `RefreshTopicSummaries`                                                                                                                                                             | —                                         |
+| entities            | `FinishEnrichment`                                   | what the document and each fact are about (`DocumentEntities`), when the account keeps track of that; before anything is compared                                                                                                                               | skipped                                   |
+| reconcile           | `FinishEnrichment`                                   | waiting for approval: each new fact against other documents and mail (`FactReconciler`)                                                                                                                                                                         | —                                         |
+| fit                 | `FinishEnrichment`                                   | waiting for approval: the document as a whole against what the knowledge base is about (`DocumentFit`) → **review**                                                                                                                                             | —                                         |
 
 A failing AI step never makes a document unfindable: context lines and embeddings give up after the last
 attempt and the chain continues; once a version is embedded, a later failure leaves it usable (searchable when it is
-published, reviewable when not) with the error on its run. _Process again_ is a new run that reuses everything the
-version already had.
+published, reviewable when not) with the error on its run.
+
+**Processing again** (`DocumentRuns::start()`) is a new run that pays only for what was not there yet. The sections
+are built anew, and one that reads the same as before (same `content_hash`) keeps its summary, its folders and its
+facts, as its chunks keep their context line and embedding (`SectionReuse`): a second reading would say the same in
+other words, next to what is there. Only a section that reads differently, or was never summarised, is asked about;
+what the version stated in a section that is gone, or in none (left by an earlier run), makes way
+(`FactSources::vacate()`: stated elsewhere too it stays, cited from there; else it expires; only proposed, it goes).
+A document marked as a core document since is read for its facts.
+
+**Interpreting again** (_Interpret again_ in a document's menu, `afresh` on `documents.reprocess`) is asked for on
+purpose: every section is read anew and what was there makes way in the same manner. A section with a fact a person
+set aside, tied to a client or project by hand or corrected keeps what it has, so nothing decided comes back
+undecided. It is a flag on the jobs, not on the run: a run that is resumed carries on with what is there.
 
 What the pages show (`DocumentVersion::displayStatus()`): `queued → extracting → structuring → contextualizing →
 embedding → enriching → ready` for a version that is already published (processed again), and `… → enriching →
@@ -243,8 +255,8 @@ From the terminal: `php artisan knowledge:search {account} "question" --tokens=1
 ## AI
 
 Everything goes through `App\Services\Knowledge\Ai\AiGateway` (laravel/ai): it checks a provider is
-configured, picks the model per step from `config('knowledge.llm.models')`, and records every call in
-`ai_usage_records` (tokens, cached tokens, estimated cost per account and step, plus the agent, latency,
+configured, picks the model and the provider per step from `config('knowledge.llm')`, and records every call in
+`ai_usage_records` (tokens, tokens read from and written to the prompt cache, estimated cost per account and step, plus the agent, latency,
 outcome — failed calls too — the run it was for and, for mail, the provider thread). What was sent and received goes, encrypted,
 into `ai_call_payloads`; `knowledge:prune-ai-payloads` (daily) deletes those after
 `AI_LOG_PAYLOAD_RETENTION_DAYS` (30), while the usage records stay for cost analysis. Super-admins read both
@@ -253,6 +265,50 @@ CLAUDE.md rule 5). Prices in `knowledge.pricing` also match dated snapshots (`gp
 `app/Services/Knowledge/Ai/Agents`. The Batch API runs through `OpenAiBatchRunner` (plain HTTP; laravel/ai has
 no batch support).
 
+**Several calls at once.** A document is mostly one call per section, per group of chunks and per group of
+facts, and none of those needs another's answer. `AiGateway::structuredMany()` sends them together,
+`KNOWLEDGE_LLM_CONCURRENCY` (8) at a time, through `OpenAiResponses` (the Responses API over plain HTTP, the same
+request laravel/ai would send); the results are applied in the order of the document. A request that is turned
+down for too many at once (429) or a fault on their side is asked once more, on its own; any other failure is
+that request's alone. With `KNOWLEDGE_LLM_CONCURRENCY=1`, or for a step at another provider, the same calls go
+one after another through laravel/ai.
+
+**Not asked per fact what a document already says.** What a document is about is one request for the whole of it
+(`EntityLinker`), without its facts: a fact is about what its section is about, and that is what the document is
+about unless the model named the section. Asked fact by fact it was five requests in a row and 13,000 tokens of
+answer for a document of 300 facts, and not one fact ever came out elsewhere than its document; see "Recognition" in
+[`entities.md`](entities.md).
+
+**A call that hangs.** One call gets `KNOWLEDGE_LLM_TIMEOUT` (90) seconds, where the slowest that ever answered took
+20; a page read as an image gets five minutes. A connection that never answers is asked once more by the gateway
+itself, and logged as failed, before the job starts over. A job that does start over does not pay twice:
+`FinishEnrichment` skips the steps of its run that succeeded and keeps a document summary whose input did not change.
+
+**The prompt cache** (`PromptCache`). From GPT-5.6 on OpenAI caches a prompt up to a _breakpoint_, and left alone
+it puts one at the end of every request: a write, at 1.25 times the input price, of a prompt no later request
+repeats, while a shared start _inside_ one message is never read back. So every request goes out in explicit
+mode, which writes nothing on its own, with a breakpoint only where the same text really returns: after
+instructions long enough to be cached (1,024 tokens: the mail classifier's), and wherever a prompt carries
+`PromptCache::MARK`: after the document every context-line request of a version starts with. Requests laravel/ai builds get the same treatment on their way out (a
+global HTTP middleware). Requests sent at the same moment all miss a cache none of them has written yet, so
+`structuredMany(sharedStart: true)` sends the first alone. `KNOWLEDGE_PROMPT_CACHE_EXPLICIT=false` turns it all
+off; a model that does not know breakpoints gets the text alone.
+
+**How much an agent thinks** is set per agent in `knowledge.llm.effort` (`low` for the ones that only rewrite
+what they are given: summaries, context lines, translation, sorting mail). Measured with `knowledge:replay`
+before it was set: a folder overview at `low` is as close to the kept one as at `medium` (0.93 against 0.94) for
+half the output tokens and half the time. The conflict check is left as it was: at `low` its verdicts stay
+(95% equal against 97% for a plain rerun) but its explanations do not.
+
+**Another provider for a step.** `KNOWLEDGE_PROVIDER_<STEP>` with `KNOWLEDGE_MODEL_<STEP>` moves one step to
+any provider in `config/ai.php`, e.g. `KNOWLEDGE_PROVIDER_CONTEXT=ollama` and `KNOWLEDGE_MODEL_CONTEXT=<a model
+Ollama serves>` (`OLLAMA_URL`), or `openai-compatible` for vLLM or a European host of open models. A provider on
+our own machines needs no key (`knowledge.llm.keyless_providers`). Every agent returns strict JSON by schema, so
+the model must be able to. Run `php artisan knowledge:replay <step> --provider=… --model=… --noise` first: it
+shows what the move does to the outcome, on calls that were really made. Embeddings move apart
+(`KNOWLEDGE_EMBEDDING_PROVIDER`, `KNOWLEDGE_EMBEDDING_MODEL`); a model of 1,024 dimensions fits the column, and
+every vector has to be made again (`knowledge:reembed`), since vectors of two models cannot be compared.
+
 What leaves the application: document text (and, for scanned pages, those pages), images shared as documents,
 attachment file names, what the knowledge base is about, earlier mails of a mail's thread as context, and the senders' names and dates of those and of
 quoted history (addresses masked), and, while it keeps track of clients and projects, the kinds with what the account wrote of them, the names, other names and
@@ -260,17 +316,27 @@ descriptions of the ones a text may be about with a few of their facts, what peo
 — never their mail domains, addresses or codes, account or
 user names, ids or addresses. `OPENAI_STORE=false` is the default.
 
-| Setting                                                  | Default                                            |
-| -------------------------------------------------------- | -------------------------------------------------- |
-| `OPENAI_API_KEY`                                         | — (without it: extraction + full-text search only) |
-| `KNOWLEDGE_ENRICHMENT_MODE`                              | `batch` (`sync` locally)                           |
-| `KNOWLEDGE_MODEL_*`                                      | `gpt-6-luna` for every LLM step                    |
-| `AI_LOG_PAYLOADS`                                        | `true` (keep what was sent, encrypted)             |
-| `AI_LOG_PAYLOAD_RETENTION_DAYS`                          | `30`                                               |
-| `KNOWLEDGE_PDFTOHTML`, `…_PDFINFO`, `…_QPDF`, `…_PANDOC` | the bare command name                              |
-| `KNOWLEDGE_MAIL_ATTACHMENTS`                             | `true` (read attachments of mail to a mailbox)     |
-| `KNOWLEDGE_MAIL_ATTACHMENT_MAX_KB`                       | `25600` (Gmail's own limit)                        |
-| `KNOWLEDGE_MAIL_ANSWER_MIN_CONFIDENCE`                   | `0.75` (answer a question only this sure)          |
+| Setting                                                  | Default                                             |
+| -------------------------------------------------------- | --------------------------------------------------- |
+| `OPENAI_API_KEY`                                         | — (without it: extraction + full-text search only)  |
+| `KNOWLEDGE_ENRICHMENT_MODE`                              | `sync` (`batch`: the Batch API, up to a day)        |
+| `KNOWLEDGE_ENRICHMENT_BATCH_FROM`                        | `0` (never; else from this many sections: batch)    |
+| `KNOWLEDGE_ENRICHMENT_VERBATIM_TOKENS`                   | `80` (a section this short is its own summary)      |
+| `KNOWLEDGE_LLM_CONCURRENCY`                              | `8` (calls of one step sent together)               |
+| `KNOWLEDGE_LLM_TIMEOUT`                                  | `90` (seconds one call may take)                    |
+| `KNOWLEDGE_SUMMARY_DELAY`                                | `180` (seconds the overviews wait for more changes) |
+| `KNOWLEDGE_PROVIDER_*`                                   | — (a step at another provider)                      |
+| `KNOWLEDGE_EFFORT_*`                                     | see `knowledge.llm.effort`                          |
+| `KNOWLEDGE_PROMPT_CACHE_EXPLICIT`                        | `true`                                              |
+| `KNOWLEDGE_CONTEXT_LINES`                                | `llm` (`off` leaves them out)                       |
+| `KNOWLEDGE_OCR`                                          | — (`tesseract`: read scans locally first)           |
+| `KNOWLEDGE_MODEL_*`                                      | `gpt-6-luna` for every LLM step                     |
+| `AI_LOG_PAYLOADS`                                        | `true` (keep what was sent, encrypted)              |
+| `AI_LOG_PAYLOAD_RETENTION_DAYS`                          | `30`                                                |
+| `KNOWLEDGE_PDFTOHTML`, `…_PDFINFO`, `…_QPDF`, `…_PANDOC` | the bare command name                               |
+| `KNOWLEDGE_MAIL_ATTACHMENTS`                             | `true` (read attachments of mail to a mailbox)      |
+| `KNOWLEDGE_MAIL_ATTACHMENT_MAX_KB`                       | `25600` (Gmail's own limit)                         |
+| `KNOWLEDGE_MAIL_ANSWER_MIN_CONFIDENCE`                   | `0.75` (answer a question only this sure)           |
 
 ## Mail to a mailbox
 
@@ -414,7 +480,10 @@ documents, then files sections into it; a proposed folder too similar to an exis
 (`topics.dedupe_similarity`, embedding cosine) is reused, and a folder past `topics.split_threshold` direct
 links is split. AI-made folders are `review_status = new` until approved. Anything with `origin = manual`
 (created, renamed, moved or linked by an admin) is never changed by AI. Overviews are rewritten bottom-up for
-`summary_stale` folders by `RefreshTopicSummaries`.
+`summary_stale` folders by `RefreshTopicSummaries`, `KNOWLEDGE_SUMMARY_DELAY` (180) seconds after the first change
+and once per account in that time: each overview is a call that reads its whole folder, and the profile follows it,
+so a correction and then its document processed again are written up together. A folder whose material did not
+change is skipped (`summary_input_hash`). The overviews of clients and projects (`RefreshEntitySummaries`) wait as long.
 
 ## Running it
 
@@ -428,7 +497,7 @@ is cached, and names are cleaned (`FileName`).
 
 **Local (macOS):** `brew install postgresql@18 pgvector poppler pandoc qpdf redis`, create the `cc` and
 `howy_testing` databases, set `QUEUE_CONNECTION=redis` and the `KNOWLEDGE_*` binary paths if your PHP processes
-do not see `/opt/homebrew/bin`. `composer dev` starts Horizon, which works the `default` and `knowledge` queues, and `schedule:work`, which runs the scheduler every minute.
+do not see `/opt/homebrew/bin`. `composer dev` starts Horizon, which works the `default`, `mail` and `knowledge` queues, and `schedule:work`, which runs the scheduler every minute.
 
 **Server (Ubuntu, Forge-like):** the full runbook is `docs/deployment.md`; in short:
 
@@ -440,7 +509,7 @@ sudo -u postgres psql -d cc -c 'CREATE EXTENSION IF NOT EXISTS vector; CREATE EX
 ```
 
 - Run Horizon as a daemon (`php artisan horizon`) and the scheduler (`schedule:run` every minute), which runs
-  `knowledge:poll-batches` every five minutes.
+  `knowledge:poll-batches` every five minutes (only documents sent to the Batch API wait for it).
 - `retry_after` on the queue connections is 960s, above the knowledge jobs' 900s timeout; keep it that way or a
   long job is picked up twice.
 - Store originals on an EU S3-compatible bucket with `KNOWLEDGE_DISK=s3` (configure the `s3` disk).
@@ -462,6 +531,13 @@ The directory is gitignored: snapshots contain the documents themselves and stay
 - `php artisan knowledge:eval {account} --set=database/eval/kennisbank.json --label=…` — hit@k, MRR, recall,
   fact rate, tokens and latency per category; reports land in `storage/app/private/eval/`. The bundled set
   covers the example handbook in `tests/Fixtures/Knowledge`; extend it with real documents per tenant.
+- `php artisan knowledge:replay <step> [--agent=] [--limit=20] [--model=] [--provider=] [--effort=] [--noise]` —
+  runs the calls that were kept again under other settings and holds the answers against the kept ones: choices
+  and numbers equal or not, written text by likeness, listed items (facts, statements) by how many are found
+  again, with tokens and time before and after. `--noise` also reruns them unchanged: two answers to one prompt
+  never agree fully, and that is the yardstick. It calls the provider for real, changes nothing in the knowledge
+  base, and its calls are recorded as `replay:<step>`. Use it before moving a step to another model or provider,
+  lowering its effort, or after rewriting a prompt.
 - `php artisan knowledge:usage --since=2026-10-01` — tokens and estimated cost per account, step and model.
   `/admin/ai` shows the same with filters, per thread and message, and every call with its payload.
 
@@ -471,5 +547,6 @@ The suite never calls a provider: `phpunit.xml` forces an empty `OPENAI_API_KEY`
 fakes embeddings (deterministic bag-of-words vectors) and every agent, `Process::fake()` stands in for the CLI
 tools (fixtures: `tests/Fixtures/Knowledge/*.pdf.xml`, `*.docx.json`, `*.pptx.json`, `*.xlsx.json`, `*.csv.json`),
 Gmail attachments and the Batch API are faked over HTTP, and `Tests\Concerns\ApprovesDocuments` approves what
-a test needs searchable.
+a test needs searchable. Calls go one at a time through the faked agents (`KNOWLEDGE_LLM_CONCURRENCY=1` in
+`phpunit.xml`); sending several together is tested over `Http::fake()` in `AiGatewayManyTest`.
 Isolation is covered per screen and for search.

@@ -8,6 +8,8 @@ use App\Models\KnowledgeChunk;
 use App\Models\Run;
 use App\Services\Knowledge\Ai\Agents\ContextLineWriter;
 use App\Services\Knowledge\Ai\AiGateway;
+use App\Services\Knowledge\Ai\Batch\BatchRequest;
+use App\Services\Knowledge\Ai\PromptCache;
 use App\Services\Knowledge\Extraction\Block;
 use App\Services\Knowledge\TokenEstimator;
 use App\Services\Runs\RunRecorder;
@@ -29,6 +31,12 @@ class ContextualizeChunks extends KnowledgeJob
 
         if (! $ai->enabled()) {
             $steps->skip($run, RunStepType::Contextualize, 'No AI provider configured.');
+
+            return;
+        }
+
+        if (config('knowledge.chunking.context_lines') === 'off') {
+            $steps->skip($run, RunStepType::Contextualize, 'Context lines are turned off.');
 
             return;
         }
@@ -62,12 +70,28 @@ class ContextualizeChunks extends KnowledgeJob
 
             $document = $this->documentText($version, $tokens);
             $agent = new ContextLineWriter('cc-doc-version-'.$version->id);
-            $written = 0;
-            $requests = 0;
+            $groups = [];
+            $requests = [];
 
-            foreach ($chunks->chunk((int) config('knowledge.chunking.context_group_size')) as $group) {
-                $result = $ai->structured($agent, $document.$this->fragments($group), 'context', $version);
-                $requests++;
+            foreach ($chunks->chunk((int) config('knowledge.chunking.context_group_size')) as $index => $group) {
+                $groups['group:'.$index] = $group;
+                $requests[] = new BatchRequest('group:'.$index, $agent, $document.$this->fragments($group), 'context');
+            }
+
+            // Every request starts with the document: the first one writes it
+            // to the provider's cache, the others read it from there.
+            $results = $ai->structuredMany($requests, $version, sharedStart: true);
+            $written = 0;
+            $failure = null;
+
+            foreach ($groups as $id => $group) {
+                $result = $results[$id];
+
+                if ($result instanceof Throwable) {
+                    $failure ??= $result;
+
+                    continue;
+                }
 
                 /** @var list<array{id: int, context: string}> $contexts */
                 $contexts = $result['contexts'] ?? [];
@@ -81,6 +105,13 @@ class ContextualizeChunks extends KnowledgeJob
                     }
                 }
             }
+
+            // What came back is kept; a retry asks for the rest only.
+            if ($failure !== null) {
+                throw $failure;
+            }
+
+            $requests = count($requests);
 
             return ['contextualized' => $written, 'requests' => $requests];
         });
@@ -105,7 +136,7 @@ class ContextualizeChunks extends KnowledgeJob
             ));
         }
 
-        return "<document title=\"{$version->document->title}\">\n{$text}\n</document>\n\n";
+        return "<document title=\"{$version->document->title}\">\n{$text}\n</document>\n\n".PromptCache::MARK;
     }
 
     /**

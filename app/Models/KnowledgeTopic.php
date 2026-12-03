@@ -36,6 +36,7 @@ use Illuminate\Support\Str;
  * @property string|null $description
  * @property string|null $summary
  * @property bool $summary_stale
+ * @property string|null $summary_input_hash
  * @property KnowledgeOrigin $origin
  * @property TopicReview $review_status
  * @property list<float>|null $embedding
@@ -51,7 +52,7 @@ use Illuminate\Support\Str;
  */
 #[Fillable([
     'parent_id', 'depth', 'path', 'name', 'slug', 'description', 'summary',
-    'summary_stale', 'origin', 'review_status', 'embedding',
+    'summary_stale', 'summary_input_hash', 'origin', 'review_status', 'embedding',
 ])]
 #[Hidden(['embedding'])]
 class KnowledgeTopic extends Model

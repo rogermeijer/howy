@@ -29,7 +29,7 @@ class KnowledgeUsage extends Command
             Tenancy::for($account, function () use ($account, $since, &$rows, &$total): void {
                 $usage = AiUsageRecord::query()
                     ->where('created_at', '>=', $since)
-                    ->selectRaw('step, model, COUNT(*) as calls, SUM(input_tokens) as input, SUM(cached_input_tokens) as cached, SUM(output_tokens) as output, SUM(estimated_cost_micros) as cost')
+                    ->selectRaw('step, model, COUNT(*) as calls, SUM(input_tokens) as input, SUM(cached_input_tokens) as cached, SUM(cache_write_input_tokens) as written, SUM(output_tokens) as output, SUM(estimated_cost_micros) as cost')
                     ->groupBy('step', 'model')
                     ->orderBy('step')
                     ->get();
@@ -45,6 +45,7 @@ class KnowledgeUsage extends Command
                         number_format((int) $row->getAttribute('calls')),
                         number_format((int) $row->getAttribute('input')),
                         number_format((int) $row->getAttribute('cached')),
+                        number_format((int) $row->getAttribute('written')),
                         number_format((int) $row->getAttribute('output')),
                         '$'.number_format($cost / 1_000_000, 4),
                     ];
@@ -52,7 +53,7 @@ class KnowledgeUsage extends Command
             });
         }
 
-        $this->table(['Account', 'Step', 'Model', 'Calls', 'Input', 'Cached', 'Output', 'Cost'], $rows);
+        $this->table(['Account', 'Step', 'Model', 'Calls', 'Input', 'Cached', 'Written', 'Output', 'Cost'], $rows);
         $this->components->info(sprintf('Since %s: $%s estimated.', $since->toDateString(), number_format($total / 1_000_000, 4)));
 
         return self::SUCCESS;

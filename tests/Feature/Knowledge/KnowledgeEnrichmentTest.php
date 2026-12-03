@@ -12,18 +12,23 @@ use App\Facades\Tenancy;
 use App\Models\Account;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
+use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeSummary;
 use App\Models\KnowledgeTopic;
 use App\Models\KnowledgeTopicLink;
 use App\Models\RunStep;
 use App\Models\User;
+use App\Services\Knowledge\Ai\Agents\ContextLineWriter;
 use App\Services\Knowledge\Ai\Agents\SectionEnricher;
+use App\Services\Knowledge\Ai\Agents\TopicSummarizer;
 use App\Services\Knowledge\Ai\Agents\TopicTreeProposer;
+use App\Services\Knowledge\Enrichment\TopicSummaryWriter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Tests\Concerns\ApprovesDocuments;
 use Tests\Concerns\FakesKnowledgeAi;
 use Tests\TestCase;
@@ -191,6 +196,104 @@ class KnowledgeEnrichmentTest extends TestCase
         ));
     }
 
+    public function test_a_short_section_is_its_own_summary_and_costs_no_call(): void
+    {
+        config(['knowledge.enrichment.verbatim_max_tokens' => 5000]);
+
+        // Facts are not taken from it, so there is nothing left to ask.
+        $this->upload($this->xml, 'manual', isCore: false);
+
+        SectionEnricher::assertNeverPrompted();
+
+        Tenancy::for($this->account, function () {
+            $section = DocumentSection::query()->with(['summary', 'chunks'])->where('heading', '3 Ziekmelding')->sole();
+
+            $this->assertSame($section->chunks->pluck('content')->implode("\n\n"), $section->summary?->text);
+            $this->assertSame('text', $section->summary?->model);
+            $this->assertSame(0, RunStep::query()->where('step', RunStepType::Enrich)->sole()->meta['requests']);
+            $this->assertGreaterThan(0, RunStep::query()->where('step', RunStepType::Enrich)->sole()->meta['own_summaries']);
+        });
+    }
+
+    public function test_a_short_section_of_a_core_document_is_asked_for_its_facts_only(): void
+    {
+        config(['knowledge.enrichment.verbatim_max_tokens' => 5000]);
+
+        $this->upload($this->xml, 'v1');
+
+        SectionEnricher::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'return an empty summary'));
+
+        Tenancy::for($this->account, function () {
+            $section = DocumentSection::query()->with(['summary', 'chunks'])->where('heading', '3 Ziekmelding')->sole();
+
+            $this->assertSame($section->chunks->pluck('content')->implode("\n\n"), $section->summary?->text);
+            $this->assertSame('Regel uit 3 Ziekmelding.', KnowledgeFact::query()->where('section_id', $section->id)->sole()->statement);
+        });
+    }
+
+    public function test_a_document_in_another_language_is_summarised_however_short(): void
+    {
+        config(['knowledge.enrichment.verbatim_max_tokens' => 5000]);
+
+        $this->upload($this->xml, 'manual', isCore: false, language: 'en');
+
+        // Its own words are not in the language summaries are written in.
+        Tenancy::for($this->account, fn () => $this->assertSame(
+            'Samenvatting van 3 Ziekmelding.',
+            DocumentSection::query()->where('heading', '3 Ziekmelding')->sole()->summary?->text,
+        ));
+    }
+
+    public function test_a_folder_keeps_its_overview_while_its_material_is_the_same(): void
+    {
+        $this->upload($this->xml, 'v1');
+
+        $asked = 0;
+        TopicSummarizer::fake(function () use (&$asked): array {
+            $asked++;
+
+            return ['summary' => 'Opnieuw geschreven.'];
+        });
+
+        Tenancy::for($this->account, function () use (&$asked) {
+            $writer = app(TopicSummaryWriter::class);
+            $ziekte = KnowledgeTopic::query()->where('name', 'Ziekte')->sole();
+            $before = $ziekte->summary;
+
+            // Stale, but nothing it is written from changed: no call.
+            KnowledgeTopic::query()->update(['summary_stale' => true]);
+            $writer->refreshStale();
+
+            $this->assertSame(0, $asked);
+            $this->assertSame(0, KnowledgeTopic::query()->where('summary_stale', true)->count());
+            $this->assertSame($before, $ziekte->refresh()->summary);
+
+            // A fact of it changes: that folder is written again, and the one
+            // above it, whose material is its subfolders' overviews.
+            KnowledgeFact::query()->whereHas('section', fn ($q) => $q->where('heading', '3 Ziekmelding'))->sole()->update(['statement' => 'Ziekmelden gebeurt vóór 08:30 uur.']);
+            KnowledgeTopic::query()->update(['summary_stale' => true]);
+            $writer->refreshStale();
+
+            $this->assertSame(2, $asked);
+            $this->assertSame('Opnieuw geschreven.', $ziekte->refresh()->summary);
+        });
+    }
+
+    public function test_context_lines_can_be_left_out(): void
+    {
+        config(['knowledge.chunking.context_lines' => 'off']);
+
+        $this->upload($this->xml, 'v1');
+
+        ContextLineWriter::assertNeverPrompted();
+
+        Tenancy::for($this->account, function () {
+            $this->assertSame(StepStatus::Skipped, RunStep::query()->where('step', RunStepType::Contextualize)->sole()->status);
+            $this->assertSame(0, KnowledgeChunk::query()->whereNotNull('context')->count());
+            $this->assertSame(0, KnowledgeChunk::query()->whereNull('embedding')->count());
+        });
+    }
+
     private function fakePoppler(string $xml): void
     {
         Process::fake([
@@ -199,7 +302,7 @@ class KnowledgeEnrichmentTest extends TestCase
         ]);
     }
 
-    private function upload(string $xml, string $body, bool $isCore = true): void
+    private function upload(string $xml, string $body, bool $isCore = true, string $language = 'nl'): void
     {
         $this->fakePoppler($xml);
 
@@ -207,7 +310,7 @@ class KnowledgeEnrichmentTest extends TestCase
             'file' => UploadedFile::fake()->createWithContent('handboek.pdf', '%PDF-1.4 '.$body),
             'type' => 'handbook',
             'is_core' => $isCore,
-            'language' => 'nl',
+            'language' => $language,
         ])->assertSessionHasNoErrors();
 
         $this->approvePending($this->account, $this->admin);

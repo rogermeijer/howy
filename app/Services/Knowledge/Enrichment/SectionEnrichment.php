@@ -57,6 +57,11 @@ class SectionEnrichment
             foreach ($this->unchangedSections($version) as $section) {
                 $old = (int) $section->previous_section_id;
 
+                // Processed again, it has them from its own earlier run (SectionReuse).
+                if (KnowledgeSummary::query()->where('summarizable_type', 'document_section')->where('summarizable_id', $section->id)->exists()) {
+                    continue;
+                }
+
                 $summary = KnowledgeSummary::query()->where('summarizable_type', 'document_section')->where('summarizable_id', $old)->first();
 
                 if ($summary !== null) {
@@ -65,7 +70,10 @@ class SectionEnrichment
                 }
 
                 foreach (KnowledgeTopicLink::query()->where('linkable_type', 'document_section')->where('linkable_id', $old)->get() as $link) {
-                    $link->replicate(['account_id'])->fill(['linkable_id' => $section->id])->save();
+                    KnowledgeTopicLink::query()->firstOrCreate(
+                        ['topic_id' => $link->topic_id, 'linkable_type' => 'document_section', 'linkable_id' => $section->id],
+                        $link->only(['relevance', 'origin']),
+                    );
                     $counts['links']++;
                 }
             }
@@ -194,10 +202,35 @@ class SectionEnrichment
             ->get();
     }
 
+    /**
+     * Sections that need no request: short ones of a document facts are not
+     * taken from. Their text is their summary, written here; what is left is
+     * asked about.
+     *
+     * @param  Collection<int, DocumentSection>  $pending
+     * @return Collection<int, DocumentSection>
+     */
+    public function settle(DocumentVersion $version, Collection $pending): Collection
+    {
+        if ($this->extractsFacts($version)) {
+            return $pending;
+        }
+
+        return $pending->reject(function (DocumentSection $section) use ($version): bool {
+            if (! $this->standsAsSummary($section, $version)) {
+                return false;
+            }
+
+            $this->summarise($section, $this->text($section), 'text');
+
+            return true;
+        })->values();
+    }
+
     public function request(DocumentSection $section, DocumentVersion $version): BatchRequest
     {
         $document = $version->document;
-        $text = $section->chunks->pluck('content')->implode("\n\n");
+        $text = $this->text($section);
 
         $prompt = implode("\n", array_filter([
             KnowledgeLanguage::instruction(),
@@ -207,11 +240,41 @@ class SectionEnrichment
             $this->extractsFacts($version)
                 ? 'Extract the facts of this section.'
                 : 'This is not a core document: do not extract facts, return an empty list.',
+            $this->standsAsSummary($section, $version)
+                ? 'The section is short enough to be its own summary: return an empty summary.'
+                : null,
             '',
             "<section>\n{$text}\n</section>",
         ], fn (?string $line): bool => $line !== null));
 
         return new BatchRequest('section:'.$section->id, new SectionEnricher, $prompt, 'summary');
+    }
+
+    /**
+     * A section so short that a summary of two to four sentences would only
+     * repeat it, in the language summaries are written in: its own text says
+     * it best, and costs nothing.
+     */
+    public function standsAsSummary(DocumentSection $section, DocumentVersion $version): bool
+    {
+        $max = (int) config('knowledge.enrichment.verbatim_max_tokens');
+
+        return $max > 0
+            && $section->token_count <= $max
+            && $version->document->language === KnowledgeLanguage::locale();
+    }
+
+    private function text(DocumentSection $section): string
+    {
+        return $section->chunks->pluck('content')->implode("\n\n");
+    }
+
+    private function summarise(DocumentSection $section, string $summary, string $model): void
+    {
+        KnowledgeSummary::query()->updateOrCreate(
+            ['summarizable_type' => 'document_section', 'summarizable_id' => $section->id],
+            ['text' => $summary, 'token_count' => $this->tokens->count($summary), 'input_hash' => $section->content_hash, 'model' => $model],
+        );
     }
 
     /**
@@ -221,11 +284,10 @@ class SectionEnrichment
     {
         $summary = trim((string) ($result['summary'] ?? ''));
 
-        if ($summary !== '') {
-            KnowledgeSummary::query()->updateOrCreate(
-                ['summarizable_type' => 'document_section', 'summarizable_id' => $section->id],
-                ['text' => $summary, 'token_count' => $this->tokens->count($summary), 'input_hash' => $section->content_hash, 'model' => $model],
-            );
+        if ($this->standsAsSummary($section, $version)) {
+            $this->summarise($section, $this->text($section), 'text');
+        } elseif ($summary !== '') {
+            $this->summarise($section, $summary, $model);
         }
 
         // A section left out of a published version stays out.
@@ -291,7 +353,7 @@ class SectionEnrichment
      * Facts are taken from core documents, and from what was shared by mail:
      * like a mail's statements, those are proposed and then supplementary.
      */
-    private function extractsFacts(DocumentVersion $version): bool
+    public function extractsFacts(DocumentVersion $version): bool
     {
         return $version->document->is_core || $version->isFromMail();
     }

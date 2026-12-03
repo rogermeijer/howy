@@ -15,11 +15,14 @@ use App\Models\User;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\Ai\Batch\BatchRunner;
 use App\Services\Knowledge\Ai\Batch\OpenAiBatchRunner;
+use App\Services\Knowledge\Ai\PromptCache;
+use App\Services\Knowledge\Extraction\ExternalTool;
 use App\Services\Knowledge\Extraction\ImageReader;
 use App\Services\Knowledge\Extraction\LlmImageReader;
 use App\Services\Knowledge\Extraction\LlmScannedPageReader;
 use App\Services\Knowledge\Extraction\NullImageReader;
 use App\Services\Knowledge\Extraction\NullScannedPageReader;
+use App\Services\Knowledge\Extraction\OcrScannedPageReader;
 use App\Services\Knowledge\Extraction\ScannedPageReader;
 use App\Services\Knowledge\Search\HybridKnowledgeSearch;
 use App\Services\Knowledge\Search\KnowledgeSearch;
@@ -31,6 +34,7 @@ use Illuminate\Foundation\DevCommands;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 
@@ -49,10 +53,15 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(KnowledgeSearch::class, HybridKnowledgeSearch::class);
         $this->app->bind(BatchRunner::class, OpenAiBatchRunner::class);
 
-        // Scanned pages go to the LLM only when a provider is configured.
-        $this->app->bind(ScannedPageReader::class, fn ($app) => $app->make(AiGateway::class)->enabled()
-            ? $app->make(LlmScannedPageReader::class)
-            : new NullScannedPageReader);
+        // Scanned pages go to the LLM only when a provider is configured, and
+        // with OCR turned on only the ones Tesseract could not read as text.
+        $this->app->bind(ScannedPageReader::class, function ($app) {
+            $llm = $app->make(AiGateway::class)->enabled() ? $app->make(LlmScannedPageReader::class) : new NullScannedPageReader;
+
+            return config('knowledge.extraction.ocr') === 'tesseract'
+                ? new OcrScannedPageReader($app->make(ExternalTool::class), $llm)
+                : $llm;
+        });
 
         // So do images: without a provider they cannot be read at all.
         $this->app->bind(ImageReader::class, fn ($app) => $app->make(AiGateway::class)->enabled()
@@ -67,6 +76,10 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->configureDefaults();
         $this->registerDevCommands();
+
+        // Requests the laravel/ai package sends to OpenAI get their cache
+        // breakpoints here: it has no way to set them itself.
+        Http::globalRequestMiddleware(PromptCache::middleware(...));
     }
 
     /**

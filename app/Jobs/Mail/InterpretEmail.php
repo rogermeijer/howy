@@ -74,7 +74,7 @@ class InterpretEmail implements ShouldQueue, TenantAware
         $this->access = $access;
         $this->userId = $userId;
         $this->rememberTenant();
-        $this->onQueue((string) config('knowledge.queue'));
+        $this->onQueue((string) config('knowledge.mail_queue'));
         $this->messageKey = sha1((string) (Email::query()->whereKey($emailId)->value('message_id_header') ?? "email-{$emailId}"));
     }
 

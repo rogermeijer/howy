@@ -57,7 +57,7 @@ class AiUsageLog
     }
 
     /**
-     * @return array{calls: int, failed: int, input_tokens: int, cached_input_tokens: int, output_tokens: int, cost_micros: int, avg_latency_ms: int|null}
+     * @return array{calls: int, failed: int, input_tokens: int, cached_input_tokens: int, cache_write_input_tokens: int, output_tokens: int, cost_micros: int, avg_latency_ms: int|null}
      */
     public function totals(AiUsageFilters $filters): array
     {
@@ -68,6 +68,7 @@ class AiUsageLog
                 ->selectRaw('COUNT(*) FILTER (WHERE status = ?) as failed', [AiUsageRecord::FAILED])
                 ->selectRaw('COALESCE(SUM(input_tokens), 0) as input_tokens')
                 ->selectRaw('COALESCE(SUM(cached_input_tokens), 0) as cached_input_tokens')
+                ->selectRaw('COALESCE(SUM(cache_write_input_tokens), 0) as cache_write_input_tokens')
                 ->selectRaw('COALESCE(SUM(output_tokens), 0) as output_tokens')
                 ->selectRaw('COALESCE(SUM(estimated_cost_micros), 0) as cost_micros')
                 ->selectRaw('AVG(latency_ms) as avg_latency_ms')
@@ -78,6 +79,7 @@ class AiUsageLog
                 'failed' => (int) ($row->failed ?? 0),
                 'input_tokens' => (int) ($row->input_tokens ?? 0),
                 'cached_input_tokens' => (int) ($row->cached_input_tokens ?? 0),
+                'cache_write_input_tokens' => (int) ($row->cache_write_input_tokens ?? 0),
                 'output_tokens' => (int) ($row->output_tokens ?? 0),
                 'cost_micros' => (int) ($row->cost_micros ?? 0),
                 'avg_latency_ms' => isset($row->avg_latency_ms) ? (int) round((float) $row->avg_latency_ms) : null,
@@ -303,6 +305,7 @@ class AiUsageLog
             'input_count' => $record->input_count,
             'input_tokens' => $record->input_tokens,
             'cached_input_tokens' => $record->cached_input_tokens,
+            'cache_write_input_tokens' => $record->cache_write_input_tokens,
             'output_tokens' => $record->output_tokens,
             'cost_micros' => $record->estimated_cost_micros,
             'is_batch' => $record->is_batch,

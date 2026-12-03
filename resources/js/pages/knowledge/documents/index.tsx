@@ -6,6 +6,7 @@ import {
     MoreHorizontal,
     Plus,
     RefreshCw,
+    Sparkles,
     Trash2,
     Undo2,
 } from 'lucide-react';
@@ -362,6 +363,22 @@ export default function Documents({
                                                 >
                                                     <RefreshCw />
                                                     {t('Process again')}
+                                                </DropdownMenuItem>
+                                                <DropdownMenuItem
+                                                    onSelect={() =>
+                                                        router.post(
+                                                            documentRoutes.reprocess(
+                                                                document.id,
+                                                            ).url,
+                                                            { afresh: true },
+                                                            {
+                                                                preserveScroll: true,
+                                                            },
+                                                        )
+                                                    }
+                                                >
+                                                    <Sparkles />
+                                                    {t('Interpret again')}
                                                 </DropdownMenuItem>
                                                 {document.ignored ? (
                                                     <DropdownMenuItem

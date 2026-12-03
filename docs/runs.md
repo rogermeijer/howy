@@ -100,7 +100,9 @@ stays as history with its steps. What it changes:
 - Decisions stay decided: a statement that says the same (`content_hash`) keeps its approval or rejection and the
   sender's request about it. A file that was turned down is the exception: reading its mail again, or running its own
   run again, fetches it and puts it before a person once more.
-- A document: steps and batches of the old run stop (`WithinRun`, `PollKnowledgeBatches`).
+- A document: steps and batches of the old run stop (`WithinRun`, `PollKnowledgeBatches`). What reads the same keeps
+  its summary and facts, so it costs next to nothing; reading it anew is asked for on purpose, from the document's
+  menu (see "Processing again" in `docs/knowledge-base.md`).
 - A reply is sent once per mail (`ThreadReplier`, with the mail locked): one that went out, or waits for its
   mailbox, is never written again. One that was held back or failed may go.
 

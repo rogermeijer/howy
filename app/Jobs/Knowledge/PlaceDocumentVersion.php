@@ -116,7 +116,7 @@ class PlaceDocumentVersion extends KnowledgeJob
         });
 
         if ($continue) {
-            Bus::chain(ProcessDocumentVersion::afterPlacement($version->id, $run->id))->onQueue((string) config('knowledge.queue'))->dispatch();
+            Bus::chain(ProcessDocumentVersion::afterPlacement($version->id, $run->id, $this->afresh))->onQueue((string) config('knowledge.queue'))->dispatch();
         }
     }
 

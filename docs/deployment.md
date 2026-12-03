@@ -160,8 +160,9 @@ Forge → site → **Daemons** (or the Horizon toggle in the site's Laravel pane
 - User: `forge`
 - Stop wait: at least `900` seconds, so a running knowledge job can finish
 
-Horizon runs two supervisors (`config/horizon.php`): `default` for mail sync and imports, `knowledge` for
-document processing. Keep `retry_after` (960s, `config/queue.php`) above the knowledge jobs' 900s timeout.
+Horizon runs three supervisors (`config/horizon.php`): `default` for mail sync and imports, `mail` for reading,
+answering and learning from a mail, and `knowledge` for document processing. A new supervisor only starts with
+Horizon itself: `horizon:terminate` after the deploy that adds it (the deploy script does). Keep `retry_after` (960s, `config/queue.php`) above the knowledge jobs' 900s timeout.
 The dashboard at `/horizon` is open to super-admins only. The same applies to
 `/log-viewer` (opcodesio/log-viewer): enabled in production, session-authenticated,
 and gated on `users.is_admin`.

@@ -10,9 +10,11 @@ use App\Models\DocumentVersion;
 use App\Models\KnowledgeFact;
 use App\Services\Knowledge\Ai\Agents\DocumentFitJudge;
 use App\Services\Knowledge\Ai\AiGateway;
+use App\Services\Knowledge\Ai\Batch\BatchRequest;
 use App\Services\Knowledge\Entities\DocumentEntities;
 use App\Services\Knowledge\KnowledgeLanguage;
 use App\Services\Knowledge\Profile\KnowledgeProfileWriter;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -48,11 +50,28 @@ class DocumentFit
 
     public function judge(DocumentVersion $version): void
     {
+        [$request, $sections] = $this->request($version);
+
+        $this->apply($version, $sections, $this->ai->structured($request->agent, $request->prompt, $request->step, $version));
+    }
+
+    /**
+     * @return array{BatchRequest, Collection<int, DocumentSection>}
+     */
+    private function request(DocumentVersion $version): array
+    {
         $sections = DocumentSection::query()->with('summary')->where('document_version_id', $version->id)->orderBy('ordinal')->get();
-
         $ties = $this->entities->ties($version);
-        $result = $this->ai->structured(new DocumentFitJudge($ties !== []), $this->prompt($version, $sections->all(), $ties), 'document_fit', $version);
 
+        return [new BatchRequest('version:'.$version->id, new DocumentFitJudge($ties !== []), $this->prompt($version, $sections->all(), $ties), 'document_fit', $version), $sections];
+    }
+
+    /**
+     * @param  Collection<int, DocumentSection>  $sections
+     * @param  array<string, mixed>  $result
+     */
+    private function apply(DocumentVersion $version, Collection $sections, array $result): void
+    {
         $verdict = KnowledgeFit::tryFrom((string) ($result['verdict'] ?? ''));
         $reason = trim((string) ($result['reason'] ?? ''));
         $unfitting = $sections->whereIn('id', array_map(intval(...), (array) ($result['unfitting_section_ids'] ?? [])));
@@ -85,13 +104,27 @@ class DocumentFit
 
         $versions = $this->canJudge() ? $waiting->get() : collect();
 
+        $requests = [];
+        $sections = [];
+
         foreach ($versions as $version) {
-            try {
-                $this->judge($version);
-            } catch (Throwable $e) {
-                // It keeps the judgement it had; the others still get theirs.
-                report($e);
+            [$requests[], $sections[$version->id]] = $this->request($version);
+        }
+
+        // Every waiting version is held against the same, apart from the others.
+        $results = $this->ai->structuredMany($requests);
+
+        foreach ($versions as $version) {
+            $result = $results['version:'.$version->id];
+
+            // It keeps the judgement it had; the others still get theirs.
+            if ($result instanceof Throwable) {
+                report($result);
+
+                continue;
             }
+
+            $this->apply($version, $sections[$version->id], $result);
         }
 
         if ($versions->isNotEmpty()) {

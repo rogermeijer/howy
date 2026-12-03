@@ -32,6 +32,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $input_count
  * @property int $input_tokens
  * @property int $cached_input_tokens
+ * @property int $cache_write_input_tokens
  * @property int $output_tokens
  * @property bool $is_batch
  * @property int $estimated_cost_micros
@@ -43,7 +44,7 @@ use Illuminate\Support\Carbon;
  */
 #[Fillable([
     'subject_type', 'subject_id', 'thread_key', 'run_id', 'step', 'agent', 'provider', 'model', 'status', 'error',
-    'latency_ms', 'input_count', 'input_tokens', 'cached_input_tokens', 'output_tokens', 'is_batch',
+    'latency_ms', 'input_count', 'input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'is_batch',
     'estimated_cost_micros',
 ])]
 class AiUsageRecord extends Model
