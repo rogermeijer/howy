@@ -1,7 +1,6 @@
 <?php
 
 use App\Http\Controllers\AccountSwitcherController;
-use App\Http\Controllers\ActivityController;
 use App\Http\Controllers\Auth\RegistrationCodeController;
 use App\Http\Controllers\BetaAccessRequestController;
 use App\Http\Controllers\Colleagues\ColleagueController;
@@ -11,15 +10,23 @@ use App\Http\Controllers\EmailAttachmentController;
 use App\Http\Controllers\EmailController;
 use App\Http\Controllers\EmailStatementController;
 use App\Http\Controllers\InboxController;
+use App\Http\Controllers\InboxRunController;
 use App\Http\Controllers\Knowledge\ApprovalController;
+use App\Http\Controllers\Knowledge\ContributionController;
 use App\Http\Controllers\Knowledge\DocumentController;
 use App\Http\Controllers\Knowledge\DocumentFactSourceController;
 use App\Http\Controllers\Knowledge\DocumentInspectorController;
 use App\Http\Controllers\Knowledge\DocumentReviewController;
 use App\Http\Controllers\Knowledge\DocumentVersionController;
+use App\Http\Controllers\Knowledge\EntityController;
+use App\Http\Controllers\Knowledge\EntityIdentifierController;
+use App\Http\Controllers\Knowledge\EntityLinkController;
+use App\Http\Controllers\Knowledge\EntityRelationController;
+use App\Http\Controllers\Knowledge\IgnoredKnowledgeController;
 use App\Http\Controllers\Knowledge\KnowledgeController;
 use App\Http\Controllers\Knowledge\KnowledgeSearchController;
 use App\Http\Controllers\Knowledge\KnowledgeTopicController;
+use App\Http\Controllers\Knowledge\LinkRunController;
 use App\Http\Controllers\LocaleController;
 use App\Http\Controllers\MailLinks\MailLinkController;
 use App\Http\Controllers\MailLinks\RateAnswerController;
@@ -90,15 +97,9 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
         ->whereNumber('attachment')
         ->name('emails.attachments.show');
 
-    // What a mail would add to the knowledge base: its admins decide, as they
-    // curate it, from the knowledge base's approvals (knowledge.approvals).
+    // What a sender asked to change, and attachments that were left out: its
+    // admins deal with them, from the check page (knowledge.contributions.show).
     Route::middleware('account.admin')->group(function () {
-        Route::post('emails/{email}/statements/{statement}/approve', [EmailStatementController::class, 'approve'])
-            ->scopeBindings()
-            ->name('emails.statements.approve');
-        Route::post('emails/{email}/statements/{statement}/reject', [EmailStatementController::class, 'reject'])
-            ->scopeBindings()
-            ->name('emails.statements.reject');
         Route::post('emails/{email}/statements/{statement}/handled', [EmailStatementController::class, 'handled'])
             ->scopeBindings()
             ->name('emails.statements.handled');
@@ -107,12 +108,14 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
             ->name('emails.attachments.store');
     });
 
-    // What Howy does and did: every run, whatever set it off. Admins only.
-    Route::middleware('account.admin')->prefix('activity')->name('activity.')->group(function () {
-        Route::get('/', [ActivityController::class, 'index'])->name('index');
-        Route::get('{run}', [ActivityController::class, 'show'])->whereNumber('run')->name('show');
-        Route::post('{run}/rerun', [ActivityController::class, 'rerun'])->whereNumber('run')->name('rerun');
-    });
+    // A conversation that is not a thread: a document, finding what is known,
+    // a correction. Everyone reads; running again is for admins.
+    Route::get('inbox/runs/{run}', [InboxRunController::class, 'show'])->whereNumber('run')->name('inbox.runs.show');
+    Route::post('inbox/runs/{run}/rerun', [InboxRunController::class, 'rerun'])->whereNumber('run')->middleware('account.admin')->name('inbox.runs.rerun');
+
+    // Activity is part of the inbox now; old links still lead there.
+    Route::redirect('activity', '/inbox');
+    Route::get('activity/{run}', fn (int $run) => to_route('inbox.runs.show', $run))->whereNumber('run');
 
     // The people who mail Howy: what it may do with their mail, where their
     // Howy mails stand, and what they did. Admins only.
@@ -141,11 +144,23 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
         Route::get('documents/{document}/versions/{version}/file', [DocumentVersionController::class, 'file'])
             ->scopeBindings()
             ->name('documents.versions.file');
+        // What one mail or upload brought, checked on one page.
+        Route::get('approvals/{run}', [ContributionController::class, 'show'])->whereNumber('run')->name('contributions.show');
+
+        // Clients, projects and whatever else knowledge is about.
+        Route::get('entities', [EntityController::class, 'index'])->name('entities.index');
+        Route::get('entities/lookup', [EntityController::class, 'lookup'])->name('entities.lookup');
+        Route::get('entities/{entity}', [EntityController::class, 'show'])->whereNumber('entity')->name('entities.show');
 
         // Everyone in the account reads the knowledge base; its admins curate it.
         Route::middleware('account.admin')->group(function () {
             // Everything that waits for approval, documents and mail alike.
             Route::get('approvals', [ApprovalController::class, 'index'])->name('approvals');
+            Route::patch('approvals/{run}/choices', [ContributionController::class, 'choose'])->whereNumber('run')->name('contributions.choose');
+            Route::patch('approvals/{run}/mentions/{mention}', [ContributionController::class, 'answer'])->whereNumber('run')->name('contributions.answer');
+            Route::post('approvals/{run}/approve', [ContributionController::class, 'approve'])->whereNumber('run')->name('contributions.approve');
+            Route::post('approvals/{run}/reject', [ContributionController::class, 'reject'])->whereNumber('run')->name('contributions.reject');
+            Route::patch('approvals/{run}/correction', [ContributionController::class, 'correction'])->whereNumber('run')->name('contributions.correction');
 
             Route::post('documents', [DocumentController::class, 'store'])->name('documents.store');
             Route::patch('documents/{document}', [DocumentController::class, 'update'])->name('documents.update');
@@ -153,15 +168,38 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
             Route::delete('documents/{document}', [DocumentController::class, 'destroy'])->name('documents.destroy');
             Route::post('documents/{document}/reprocess', [DocumentController::class, 'reprocess'])->name('documents.reprocess');
             Route::post('documents/{document}/versions', [DocumentVersionController::class, 'store'])->name('documents.versions.store');
-            Route::post('documents/{document}/versions/{version}/approve', [DocumentReviewController::class, 'approve'])
-                ->scopeBindings()
-                ->name('documents.versions.approve');
             Route::post('documents/{document}/versions/{version}/reject', [DocumentReviewController::class, 'reject'])
                 ->scopeBindings()
                 ->name('documents.versions.reject');
-            Route::patch('documents/{document}/versions/{version}/facts/{fact}/choice', [DocumentReviewController::class, 'choose'])
-                ->scopeBindings()
-                ->name('documents.versions.facts.choice');
+
+            Route::post('entities', [EntityController::class, 'store'])->name('entities.store');
+            Route::patch('entities/{entity}', [EntityController::class, 'update'])->name('entities.update');
+            Route::post('entities/{entity}/archive', [EntityController::class, 'archive'])->name('entities.archive');
+            Route::post('entities/{entity}/restore', [EntityController::class, 'restore'])->name('entities.restore');
+            Route::post('entities/{entity}/merge', [EntityController::class, 'merge'])->name('entities.merge');
+            Route::post('entities/{entity}/identifiers', [EntityIdentifierController::class, 'store'])->name('entities.identifiers.store');
+            Route::delete('entities/{entity}/identifiers/{identifier}', [EntityIdentifierController::class, 'destroy'])->scopeBindings()->name('entities.identifiers.destroy');
+            Route::post('entities/{entity}/relations', [EntityRelationController::class, 'store'])->name('entities.relations.store');
+            Route::delete('entities/{entity}/relations/{relation}', [EntityRelationController::class, 'destroy'])->withoutScopedBindings()->name('entities.relations.destroy');
+
+            // Finding what is known already, and taking that back.
+            Route::post('entities/{entity}/find', [LinkRunController::class, 'entity'])->name('link-runs.entity');
+            Route::post('entity-types/{entityType}/find', [LinkRunController::class, 'type'])->name('link-runs.type');
+            Route::delete('link-runs/{run}', [LinkRunController::class, 'destroy'])->name('link-runs.destroy');
+
+            // What something is about.
+            Route::post('facts/{fact}/entities', [EntityLinkController::class, 'fact'])->name('entity-links.fact');
+            Route::post('documents/{document}/versions/{version}/entities', [EntityLinkController::class, 'document'])->scopeBindings()->name('entity-links.document');
+            Route::post('emails/{email}/entities', [EntityLinkController::class, 'email'])->name('entity-links.email');
+            Route::post('folders/{topic}/entities', [EntityLinkController::class, 'topic'])->name('entity-links.topic');
+            Route::delete('entity-links/{link}', [EntityLinkController::class, 'destroy'])->name('entity-links.destroy');
+            Route::post('entity-links/{link}/correct', [EntityLinkController::class, 'correct'])->name('entity-links.correct');
+
+            // What does not belong here, and putting it back.
+            Route::post('facts/{fact}/ignore', [IgnoredKnowledgeController::class, 'ignoreFact'])->name('facts.ignore');
+            Route::delete('facts/{fact}/ignore', [IgnoredKnowledgeController::class, 'restoreFact'])->name('facts.restore');
+            Route::post('documents/{document}/ignore', [IgnoredKnowledgeController::class, 'ignoreDocument'])->name('documents.ignore');
+            Route::delete('documents/{document}/ignore', [IgnoredKnowledgeController::class, 'restoreDocument'])->name('documents.restore');
 
             Route::post('folders', [KnowledgeTopicController::class, 'store'])->name('topics.store');
             Route::post('folders/approve', [KnowledgeTopicController::class, 'approveAll'])->name('topics.approve-all');

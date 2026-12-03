@@ -88,6 +88,10 @@ return [
             // What the knowledge base is about, and whether a document belongs in it.
             'knowledge_profile' => env('KNOWLEDGE_MODEL_PROFILE', 'gpt-6-luna'),
             'document_fit' => env('KNOWLEDGE_MODEL_DOCUMENT_FIT', 'gpt-6-luna'),
+            // What a document and its facts are about.
+            'entity_link' => env('KNOWLEDGE_MODEL_ENTITY_LINK', 'gpt-6-luna'),
+            'entity_backfill' => env('KNOWLEDGE_MODEL_ENTITY_BACKFILL', 'gpt-6-luna'),
+            'entity_summary' => env('KNOWLEDGE_MODEL_ENTITY_SUMMARY', 'gpt-6-luna'),
             // What was written in another language, into the knowledge base's.
             'translate' => env('KNOWLEDGE_MODEL_TRANSLATE', 'gpt-6-luna'),
         ],
@@ -182,6 +186,36 @@ return [
     'translation' => [
         // Entries put into the knowledge base's language per request.
         'group_size' => 25,
+    ],
+
+    /*
+    | Clients, projects and whatever else knowledge can be about.
+    */
+    'entities' => [
+        'min_alias_chars' => 2,
+        // Left off a name when names are compared.
+        'legal_suffixes' => ['bv', 'b v', 'nv', 'n v', 'vof', 'v o f', 'cv', 'gmbh', 'ag', 'ltd', 'limited', 'llc', 'inc', 'plc', 'sa', 'sarl', 'bvba', 'holding'],
+        // Suggested while searching for one to link to.
+        'lookup_limit' => 20,
+        // What the model is told of: the likeliest of each kind, with a few facts.
+        'candidates_per_type' => 15,
+        'candidate_facts' => 3,
+        'candidate_min_similarity' => 0.4,
+        'ngram_max_words' => 4,
+        // A proposed one whose name is this like an existing one is that one, as a guess.
+        'similar_entity' => 0.85,
+        // The overview of one: how many facts, and how long to wait for more changes.
+        'summary_max_facts' => 60,
+        'summary_delay_seconds' => 20,
+        // Finding what is known already: names per call, from where a match is
+        // linked, and from where someone is asked.
+        'backfill_group_size' => 40,
+        'backfill_min_confidence' => 0.7,
+        'backfill_ask_confidence' => 0.3,
+        // Facts of a document per call that says what they are about.
+        'link_group_size' => 60,
+        // What a source mail tells of what its document is.
+        'mail_context_chars' => 2000,
     ],
 
     'topics' => [

@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\ChecksContributions;
 use Tests\Concerns\FakesKnowledgeAi;
 use Tests\TestCase;
 
@@ -33,7 +34,7 @@ use Tests\TestCase;
  */
 class DocumentReviewTest extends TestCase
 {
-    use FakesKnowledgeAi, RefreshDatabase;
+    use ChecksContributions, FakesKnowledgeAi, RefreshDatabase;
 
     private Account $account;
 
@@ -68,20 +69,30 @@ class DocumentReviewTest extends TestCase
             $this->assertEmpty($this->search()->passages);
         });
 
+        // The document's page only says that it waits, and where.
         $this->actingAs($this->admin)
             ->get(route('knowledge.documents.show', $document))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('review.replaces', null)
-                ->where('review.firstVersion', true)
-                ->where('review.uploadedBy', $this->admin->name)
-                ->where('review.sections.added', 11)
-                // Every new fact is listed under its section, in document order.
-                ->where('review.newFacts.0.statement', 'Regel uit Personeelshandboek Noordkade.')
-                ->where('review.newFacts.0.heading', 'Personeelshandboek Noordkade')
-                ->has('review.uncheckedFacts', 0)
-                ->has('review.folders'));
+                ->where('waiting.runId', $this->runOf($document)->id)
+                ->missing('review'));
 
-        $this->approve($document)->assertRedirect(route('knowledge.documents.show', $document));
+        $this->actingAs($this->admin)
+            ->get(route('knowledge.contributions.show', $this->runOf($document)))
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('knowledge/contribution')
+                ->where('contribution.upload.by', $this->admin->name)
+                ->where('contribution.mail', null)
+                ->where('contribution.documents.0.replaces', null)
+                ->where('contribution.documents.0.firstVersion', true)
+                ->where('contribution.documents.0.sections.added', 11)
+                // Every new fact is listed under its section, in document order.
+                ->where('contribution.documents.0.groups.0.heading', 'Personeelshandboek Noordkade')
+                ->where('contribution.documents.0.groups.0.facts.0.statement', 'Regel uit Personeelshandboek Noordkade.')
+                ->where('contribution.documents.0.groups.0.facts.0.unchecked', false)
+                ->has('contribution.documents.0.folders')
+                ->where('canManage', true));
+
+        $this->approve($document)->assertRedirect(route('knowledge.contributions.show', $this->runOf($document)));
 
         Tenancy::for($this->account, function () use ($document) {
             $version = DocumentVersion::query()->sole();
@@ -113,20 +124,20 @@ class DocumentReviewTest extends TestCase
         });
 
         $this->actingAs($this->admin)
-            ->get(route('knowledge.documents.show', $document))
+            ->get(route('knowledge.contributions.show', $this->runOf($document)))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('version.version_number', 2)
-                ->where('review.replaces', 1)
-                ->where('review.firstVersion', false)
-                ->where('review.sections.changed', 1)
-                ->where('review.sections.unchanged', 10)
+                ->where('contribution.documents.0.versionNumber', 2)
+                ->where('contribution.documents.0.replaces', 1)
+                ->where('contribution.documents.0.firstVersion', false)
+                ->where('contribution.documents.0.sections.changed', 1)
+                ->where('contribution.documents.0.sections.unchanged', 10)
                 // The changed section states its rule word for word as before:
                 // that fact carries on, it is neither new nor expiring.
-                ->has('review.newFacts', 0)
-                ->where('review.facts.expire', 0)
-                ->has('review.carried', 1)
-                ->where('review.carried.0.statement', 'Regel uit 3 Ziekmelding.')
-                ->where('review.carried.0.heading', 'Personeelshandboek Noordkade › 3 Ziekmelding'));
+                ->where('contribution.counts.in', 0)
+                ->where('contribution.counts.expire', 0)
+                ->has('contribution.documents.0.carried', 1)
+                ->where('contribution.documents.0.carried.0.statement', 'Regel uit 3 Ziekmelding.')
+                ->where('contribution.documents.0.carried.0.heading', 'Personeelshandboek Noordkade › 3 Ziekmelding'));
 
         $carried = Tenancy::for($this->account, fn () => KnowledgeFact::query()->where('statement', 'Regel uit 3 Ziekmelding.')->where('status', FactStatus::Core)->sole());
 
@@ -153,14 +164,12 @@ class DocumentReviewTest extends TestCase
         $document = $this->upload('v1');
         [$left, $kept] = Tenancy::for($this->account, fn () => KnowledgeFact::query()->orderBy('id')->take(2)->get()->all());
 
-        $this->actingAs($this->admin)
-            ->patch(route('knowledge.documents.versions.facts.choice', [$document, $this->latest($document), $left->id]), ['choice' => 'omit'])
-            ->assertRedirect();
+        $this->chooseOnPage($this->admin, $this->runOf($document), ["f{$left->id}" => 'omit'])->assertSessionHasNoErrors();
 
         // Kept while the review goes on.
         $this->actingAs($this->admin)
-            ->get(route('knowledge.documents.show', $document))
-            ->assertInertia(fn (Assert $page) => $page->where('review.newFacts.0.omitted', true));
+            ->get(route('knowledge.contributions.show', $this->runOf($document)))
+            ->assertInertia(fn (Assert $page) => $page->where('contribution.documents.0.groups.0.facts.0.leftOut', true));
 
         $this->approve($document)->assertRedirect();
 
@@ -168,6 +177,36 @@ class DocumentReviewTest extends TestCase
             $this->assertFalse(KnowledgeFact::query()->whereKey($left->id)->exists());
             $this->assertSame(FactStatus::Core, $kept->refresh()->status);
         });
+    }
+
+    public function test_a_section_left_out_stays_out_when_processed_again_and_is_suggested_next_time(): void
+    {
+        $document = $this->upload('v1');
+        $fact = Tenancy::for($this->account, fn () => KnowledgeFact::query()->where('statement', 'Regel uit 3 Ziekmelding.')->sole());
+        $hash = Tenancy::for($this->account, fn () => (string) $fact->section?->content_hash);
+
+        $this->chooseOnPage($this->admin, $this->runOf($document), ["h{$fact->document_version_id}:{$hash}" => 'omit'])->assertSessionHasNoErrors();
+        $this->approve($document)->assertSessionHasNoErrors();
+
+        $out = fn () => Tenancy::for($this->account, function () use ($hash): void {
+            $this->assertSame(0, KnowledgeFact::query()->where('statement', 'Regel uit 3 Ziekmelding.')->count());
+            $this->assertNotEmpty(KnowledgeChunk::query()->where('is_current', true)->get());
+            $this->assertSame(0, KnowledgeChunk::query()->where('is_current', true)->whereHas('section', fn ($query) => $query->where('content_hash', $hash))->count());
+        });
+        $out();
+
+        $this->actingAs($this->admin)->post(route('knowledge.documents.reprocess', $document))->assertSessionHasNoErrors();
+        $out();
+
+        // The next version says it unchanged: left out again, unless someone takes it in.
+        $this->fakePoppler(str_replace('25 vakantiedagen', '27 vakantiedagen', $this->xml));
+        $this->actingAs($this->admin)->post(route('knowledge.documents.versions.store', $document), [
+            'file' => UploadedFile::fake()->createWithContent('handboek.pdf', '%PDF-1.4 v2'),
+        ])->assertSessionHasNoErrors();
+
+        $group = collect($this->checkPage($this->admin, $this->runOf($document))['documents'][0]['groups'])->firstWhere('key', "h{$this->latest($document)}:{$hash}");
+        $this->assertSame('omit', $group['suggestion'] ?? null);
+        $this->assertTrue($group['leftOut']);
     }
 
     public function test_processing_a_waiting_version_again_replaces_what_it_proposed(): void
@@ -195,9 +234,8 @@ class DocumentReviewTest extends TestCase
         $document = $this->upload('v1');
         $path = Tenancy::for($this->account, fn () => DocumentVersion::query()->sole()->path);
 
-        $this->actingAs($this->admin)
-            ->post(route('knowledge.documents.versions.reject', [$document, $this->latest($document)]))
-            ->assertRedirect(route('knowledge.documents.index'));
+        $run = $this->runOf($document);
+        $this->rejectOnPage($this->admin, $run)->assertRedirect(route('knowledge.contributions.show', $run));
 
         Tenancy::for($this->account, function () {
             // Only the row is left: no content, no file, not listed.
@@ -216,7 +254,7 @@ class DocumentReviewTest extends TestCase
     public function test_uploading_a_rejected_file_again_is_a_new_decision(): void
     {
         $document = $this->upload('v1');
-        $this->actingAs($this->admin)->post(route('knowledge.documents.versions.reject', [$document, $this->latest($document)]));
+        $this->rejectOnPage($this->admin, $this->runOf($document));
 
         $this->upload('v1');
 
@@ -238,9 +276,7 @@ class DocumentReviewTest extends TestCase
             'file' => UploadedFile::fake()->createWithContent('handboek.pdf', '%PDF-1.4 v2'),
         ]);
 
-        $this->actingAs($this->admin)
-            ->post(route('knowledge.documents.versions.reject', [$document, $this->latest($document)]))
-            ->assertRedirect(route('knowledge.documents.show', $document));
+        $this->rejectOnPage($this->admin, $this->runOf($document))->assertSessionHasNoErrors();
 
         Tenancy::for($this->account, function () use ($document, $facts) {
             $this->assertSame(ProcessingStatus::Rejected, DocumentVersion::query()->where('version_number', 2)->sole()->displayStatus());
@@ -253,11 +289,14 @@ class DocumentReviewTest extends TestCase
     public function test_a_decision_is_made_once(): void
     {
         $document = $this->upload('v1');
-        $version = $this->latest($document);
+        $run = $this->runOf($document);
+        $seen = $this->checkPage($this->admin, $run)['seen'];
 
-        $this->approve($document)->assertRedirect();
-        $this->actingAs($this->admin)->post(route('knowledge.documents.versions.approve', [$document, $version]))->assertStatus(409);
-        $this->actingAs($this->admin)->post(route('knowledge.documents.versions.reject', [$document, $version]))->assertStatus(409);
+        $this->approve($document)->assertSessionHasNoErrors();
+        $this->actingAs($this->admin)->post(route('knowledge.contributions.approve', $run), ['seen' => $seen])->assertSessionHasErrors('seen');
+        $this->actingAs($this->admin)->post(route('knowledge.contributions.reject', $run), ['seen' => $seen])->assertSessionHasErrors('seen');
+        // Not by itself either: that is for one that could not be processed.
+        $this->actingAs($this->admin)->post(route('knowledge.documents.versions.reject', [$document, $this->latest($document)]))->assertStatus(409);
     }
 
     public function test_members_who_are_not_admins_cannot_decide(): void
@@ -265,7 +304,11 @@ class DocumentReviewTest extends TestCase
         $document = $this->upload('v1');
         $member = User::factory()->withAccount($this->account, isAdmin: false)->create();
 
-        $this->actingAs($member)->post(route('knowledge.documents.versions.approve', [$document, $this->latest($document)]))->assertForbidden();
+        $run = $this->runOf($document);
+        $seen = $this->checkPage($member, $run)['seen'];
+
+        $this->actingAs($member)->post(route('knowledge.contributions.approve', $run), ['seen' => $seen])->assertForbidden();
+        $this->actingAs($member)->post(route('knowledge.contributions.reject', $run), ['seen' => $seen])->assertForbidden();
         $this->actingAs($member)->post(route('knowledge.documents.versions.reject', [$document, $this->latest($document)]))->assertForbidden();
 
         $this->assertSame(ProcessingStatus::Review, Tenancy::for($this->account, fn () => DocumentVersion::query()->sole()->displayStatus()));
@@ -299,7 +342,7 @@ class DocumentReviewTest extends TestCase
 
     private function approve(Document $document): TestResponse
     {
-        return $this->actingAs($this->admin)->post(route('knowledge.documents.versions.approve', [$document, $this->latest($document)]));
+        return $this->approveOnPage($this->admin, $this->runOf($document));
     }
 
     private function latest(Document $document): int

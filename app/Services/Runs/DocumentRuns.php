@@ -28,8 +28,9 @@ class DocumentRuns
                 $this->ledger->supersede($previous);
             }
 
-            // Judged anew at the end of it.
-            $version->update(['fit' => null]);
+            // Judged anew at the end of it, and chosen anew after that. What was
+            // left out of a published version stays out.
+            $version->update(['fit' => null, 'review_choice' => null, ...($version->isApproved() ? [] : ['left_out' => null])]);
 
             return $this->ledger->start(
                 RunKind::Learn,

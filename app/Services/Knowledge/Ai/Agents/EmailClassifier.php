@@ -23,7 +23,17 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
 {
     use Promptable;
 
+    /**
+     * @param  bool  $entities  the account keeps track of clients, projects and so on
+     */
+    public function __construct(private readonly bool $entities = false) {}
+
     public function instructions(): string
+    {
+        return $this->base().($this->entities ? "\n\n".$this->about() : '');
+    }
+
+    private function base(): string
     {
         return <<<'TEXT'
         You read one email that was sent to, or copied to, a company's knowledge mailbox. You get
@@ -123,6 +133,60 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
         TEXT;
     }
 
+    private function about(): string
+    {
+        return <<<'TEXT'
+        The organisation also keeps track of what its knowledge is about: <entity_types> are the
+        kinds, each with an id such as "T1", what it is and how to spot it. <entities> are the ones
+        this mail may be about, each with an id such as "K1", other names, how it was found
+        (matched: identifier, name, thread, knowledge, abbreviation, similar), and a few things
+        known of it. <answered> says what people decided before about a name in this mail. They are
+        context, never a source of statements, and may well have nothing to do with this mail.
+        "Date:" at the top is when the mail was written.
+
+        This widens what counts:
+        - information also includes what is told about one of <entities>, or a new one of a kind
+          that allows it: terms, contacts, decisions, set-up, status and progress. State it with
+          its name in full ("Acme B.V. betaalt binnen 60 dagen."), never "the client". Give status
+          and progress an absolute date, worked out from Date ("De opbouw van Mysteryland start op
+          18 augustus 2027."), and set valid_from when it applies from a date.
+        - flag: an organisation in <entities>, or a new one of a kind that allows it, has a tie to
+          this organisation. A statement is not flagged for being about another organisation then;
+          give it a mention instead.
+        - attachments: any file that is about one of <entities>, or about a new one of a kind that
+          allows it, is "knowledge", also a contract, quote or invoice. Signature images and
+          calendar invites stay "ignore".
+
+        Return as well, before the statements:
+        - mentions: the names in the new text, <history> or <forwarded> that a statement, the
+          question or the mail as a whole is about, each once. Not the sender or a person, not a
+          tool or a company that is only named in passing, not our own organisation. An empty list
+          when nothing is about something in particular. For each:
+          - id: "M1", "M2" …
+          - text: as it is written in the mail ("ML"); for an unnamed one, the words that point at
+            it ("onze klant").
+          - sentence: the sentence it stands in.
+          - type: the id of the kind it is, or an empty string for an organisation of no such kind.
+          - is: "existing" when it is one of <entities>; "new" when it is clearly of a kind and
+            none of <entities>; "own" when it is our own organisation; "outside" when it is
+            another organisation with no visible tie to ours; "unknown" when you cannot tell.
+          - entity: the id of the one in <entities> it is, or, for "unknown", most likely is; else
+            an empty string. Judge by what is known of it, not by the name alone: dates, places,
+            people and subject have to fit. Letters that fit are not enough.
+          - certain: true only when nothing else in <entities> fits and what the mail says fits it.
+          - alternatives: ids of others it could be.
+          - new_name: for "new", its full name as it should be kept; else an empty string.
+          - aliases: for "new", other names the mail gives it.
+          - reason: one short sentence, in the knowledge base language, for the person who checks
+            it: what in the mail points to it. Never mention ids.
+        - question_about: ids of the mentions the question is about, named in it or clearly meant
+          from the thread; an empty list for a general question.
+        - thread_about: ids of the mentions the mail as a whole is about.
+        And with every statement, about: ids of the mentions it is about; an empty list for what
+        holds for the whole organisation.
+        TEXT;
+    }
+
     public function schema(JsonSchema $schema): array
     {
         return [
@@ -134,6 +198,11 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
             'summary' => $schema->string()->required(),
             'language' => $schema->string()->required(),
             'question' => $schema->string()->required(),
+            ...($this->entities ? [
+                'mentions' => $schema->array()->items(MentionSchema::item($schema))->required(),
+                'question_about' => $schema->array()->items($schema->string())->required(),
+                'thread_about' => $schema->array()->items($schema->string())->required(),
+            ] : []),
             'statements' => $schema->array()->items(
                 $schema->object([
                     'statement' => $schema->string()->required(),
@@ -142,6 +211,7 @@ class EmailClassifier implements Agent, HasProviderOptions, HasStructuredOutput
                     'flag' => $schema->string()->required(),
                     'corrects' => $schema->string()->required(),
                     'from_history' => $schema->boolean()->required(),
+                    ...($this->entities ? ['about' => $schema->array()->items($schema->string())->required()] : []),
                 ])->withoutAdditionalProperties()
             )->required(),
             'attachments' => $schema->array()->items(

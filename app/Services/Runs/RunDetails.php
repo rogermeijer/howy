@@ -2,6 +2,7 @@
 
 namespace App\Services\Runs;
 
+use App\Enums\AttachmentDecision;
 use App\Enums\Locale;
 use App\Enums\ReplyStatus;
 use App\Models\AiUsageRecord;
@@ -10,6 +11,7 @@ use App\Models\DocumentVersion;
 use App\Models\Email;
 use App\Models\EmailAttachment;
 use App\Models\EmailReading;
+use App\Models\Entity;
 use App\Models\KnowledgeFact;
 use App\Models\OutboundMail;
 use App\Models\Run;
@@ -100,13 +102,22 @@ class RunDetails
      */
     private function attachment(Email $email, int $index, EmailAttachment $decision): array
     {
+        $version = $decision->documentVersion;
+        $unapproved = $decision->standing() === AttachmentDecision::Known && $version?->isApproved() === false;
+
         return [
             'index' => $index,
             'filename' => FileName::clean($email->attachments[$index]['filename'] ?? ''),
-            'decision' => $decision->decision?->value,
-            'decisionLabel' => $decision->decision?->label(),
+            'decision' => $decision->standing()?->value,
+            'decisionLabel' => $unapproved ? __('Known, not approved yet') : $decision->standing()?->label(),
             'reason' => $decision->reason,
-            'documentId' => $decision->documentVersion?->document_id,
+            'documentId' => $version?->document_id,
+            // Known, but not in the knowledge base.
+            'unapproved' => $unapproved,
+            'emailId' => $email->id,
+            // Who kept it out, or why Howy did.
+            'keptOut' => $version?->keptOut(),
+            'canAdd' => $version?->isRejected() === true && $email->canFetch($email->attachments[$index] ?? null),
         ];
     }
 
@@ -124,6 +135,8 @@ class RunDetails
             'question' => $answer->question,
             'answer' => $answer->answer,
             'language' => $this->language($answer->language),
+            // What it was answered for; none is everything.
+            'about' => array_values(Entity::query()->whereKey($answer->entity_ids ?? [])->orderBy('id')->get(['id', 'name'])->map(fn (Entity $entity): array => ['id' => $entity->id, 'name' => $entity->name])->all()),
             'confidence' => $answer->confidence,
             // From here on an answer is sent.
             'minConfidence' => (float) config('knowledge.mail.answer_min_confidence'),
@@ -253,6 +266,7 @@ class RunDetails
             'context' => __('Writing context lines'),
             'summary', 'facts' => __('Summaries and facts'),
             'topics', 'topic_summary' => __('Folders'),
+            'entity_link', 'entity_match', 'entity_summary', 'entity_backfill' => __('What it is about'),
             'extraction_fallback' => __('Reading scanned pages'),
             'image_read' => __('Reading the image'),
             'document_fit' => __('Judging whether it belongs here'),

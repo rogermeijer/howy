@@ -24,5 +24,7 @@ final readonly class FactHit
         public int $sourcesCount = 1,
         /** Its document was removed and the fact kept: named, not linked. */
         public bool $sourceRemoved = false,
+        /** @var array<int, string> what it is about, by entity id; none is the whole organisation */
+        public array $entities = [],
     ) {}
 }

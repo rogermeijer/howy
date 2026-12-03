@@ -3,8 +3,10 @@
 namespace App\Jobs\Knowledge;
 
 use App\Enums\AttachmentDecision;
+use App\Enums\InterpretationMode;
 use App\Enums\RunOutcome;
 use App\Enums\RunStepType;
+use App\Enums\RunTrigger;
 use App\Enums\SourceKind;
 use App\Models\Document;
 use App\Models\DocumentSource;
@@ -16,6 +18,7 @@ use App\Services\Knowledge\Extraction\TextLanguage;
 use App\Services\Knowledge\Placement\DocumentMatcher;
 use App\Services\Runs\RunLedger;
 use App\Services\Runs\RunRecorder;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -26,9 +29,10 @@ use Illuminate\Support\Facades\Storage;
  *
  * - Its text is already there in another file (saved or exported again):
  *   shared by mail, the mail becomes a source of the existing version and
- *   this copy goes; uploaded, the reviewer is told.
+ *   this copy goes; uploaded, the reviewer is told. A text a person turned
+ *   down is put before them again when someone means it to be looked at.
  * - An image that is only decoration, shared by mail, is turned down and
- *   remembered, so it is not read again.
+ *   remembered, so it is not read again; unless a person asked for it.
  * - It shares sections or its name with a live document: shared by mail, it
  *   becomes that document's next version, so only what changed is processed
  *   and reviewed; uploaded as a new document, the reviewer is told.
@@ -49,10 +53,15 @@ class PlaceDocumentVersion extends KnowledgeJob
             $fromMail = $version->sources->isNotEmpty() && $version->sources->every(fn (DocumentSource $source): bool => $source->kind === SourceKind::Mail);
             $alone = $version->document->versions()->count() === 1;
 
+            $asked = $this->isAskedFor($run);
+
             $same = $version->text_sha256 === null ? null : DocumentVersion::query()
                 ->with('document')
                 ->where('text_sha256', $version->text_sha256)
                 ->whereKeyNot($version->id)
+                // Turned down before, it is put before a person once more.
+                ->when($asked, fn (Builder $query) => $query->where(fn (Builder $query) => $query->whereNull('rejected_at')->orWhereNotNull('rejection_reason')))
+                ->orderByRaw('rejected_at is not null')
                 ->orderBy('id')
                 ->first();
 
@@ -63,7 +72,7 @@ class PlaceDocumentVersion extends KnowledgeJob
                 return ['kind' => 'same_content', 'version_id' => $same->id];
             }
 
-            if (! $extracted->worthKeeping && $fromMail) {
+            if (! $extracted->worthKeeping && $fromMail && $run->triggered_by_user_id === null) {
                 $this->turnDown($run, $version, $ledger);
                 $continue = false;
 
@@ -109,6 +118,17 @@ class PlaceDocumentVersion extends KnowledgeJob
         if ($continue) {
             Bus::chain(ProcessDocumentVersion::afterPlacement($version->id, $run->id))->onQueue((string) config('knowledge.queue'))->dispatch();
         }
+    }
+
+    /**
+     * Someone means it to be looked at: they added it by hand, sent it to
+     * Howy itself or had its mail read again.
+     */
+    private function isAskedFor(Run $run): bool
+    {
+        return $run->triggered_by_user_id !== null
+            || $run->parent?->trigger === RunTrigger::Manual
+            || $run->parent?->reading?->mode === InterpretationMode::Addressed;
     }
 
     /**

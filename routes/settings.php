@@ -4,6 +4,9 @@ use App\Http\Controllers\Mailboxes\GmailOAuthController;
 use App\Http\Controllers\Mailboxes\MailboxController;
 use App\Http\Controllers\Mailboxes\MailboxImportController;
 use App\Http\Controllers\Settings\AccountController;
+use App\Http\Controllers\Settings\EntityAwarenessController;
+use App\Http\Controllers\Settings\EntityRelationTypeController;
+use App\Http\Controllers\Settings\EntityTypeController;
 use App\Http\Controllers\Settings\KnowledgeProfileController;
 use App\Http\Controllers\Settings\LiveController;
 use App\Http\Controllers\Settings\ProfileController;
@@ -25,6 +28,17 @@ Route::middleware(['auth'])->group(function () {
         Route::middleware('account.admin')->group(function () {
             Route::patch('settings/knowledge-profile', [KnowledgeProfileController::class, 'update'])->name('account.knowledge-profile.update');
             Route::delete('settings/knowledge-profile', [KnowledgeProfileController::class, 'destroy'])->name('account.knowledge-profile.destroy');
+        });
+
+        // Which clients, projects and other kinds of things Howy keeps track of.
+        Route::middleware('account.admin')->prefix('settings')->group(function () {
+            Route::patch('entity-awareness', [EntityAwarenessController::class, 'update'])->name('account.entity-awareness.update');
+            Route::post('entity-types', [EntityTypeController::class, 'store'])->name('account.entity-types.store');
+            Route::patch('entity-types/{entityType}', [EntityTypeController::class, 'update'])->name('account.entity-types.update');
+            Route::delete('entity-types/{entityType}', [EntityTypeController::class, 'destroy'])->name('account.entity-types.destroy');
+            Route::post('relation-types', [EntityRelationTypeController::class, 'store'])->name('account.relation-types.store');
+            Route::patch('relation-types/{relationType}', [EntityRelationTypeController::class, 'update'])->name('account.relation-types.update');
+            Route::delete('relation-types/{relationType}', [EntityRelationTypeController::class, 'destroy'])->name('account.relation-types.destroy');
         });
 
         // The start signal for Howy's own mails to colleagues.

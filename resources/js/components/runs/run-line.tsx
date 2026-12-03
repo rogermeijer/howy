@@ -1,17 +1,16 @@
-import { Link, usePage } from '@inertiajs/react';
-import { ChevronDown } from 'lucide-react';
+import { Link } from '@inertiajs/react';
+import { ChevronDown, PanelRight } from 'lucide-react';
 import { useState } from 'react';
 import { WithHowy } from '@/components/brand/howy-name';
-import { StatementDecision } from '@/components/mail/statement-decision';
 import type { NodeTone, TimelinePlace } from '@/components/mail/timeline';
 import { TimelineItem, TimelineNode } from '@/components/mail/timeline';
 import { RerunButton, RunIcon } from '@/components/runs/run-card';
-import { RunDetails } from '@/components/runs/run-details';
+import { RunBrief } from '@/components/runs/run-brief';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
-import activity from '@/routes/activity';
+import contributionRoutes from '@/routes/knowledge/contributions';
 import documentRoutes from '@/routes/knowledge/documents';
-import type { Auth, DetailedRun } from '@/types';
+import type { DetailedRun } from '@/types';
 
 type Translate = ReturnType<typeof useTranslations>;
 
@@ -33,6 +32,7 @@ export function RunLine({
     place,
     time,
     canReview,
+    onDetails,
 }: {
     run: DetailedRun;
     /** Every run of the same email. */
@@ -40,9 +40,10 @@ export function RunLine({
     place: TimelinePlace;
     time: string | null;
     canReview: boolean;
+    /** Opens everything about it in a sheet over the timeline. */
+    onDetails: (run: DetailedRun) => void;
 }) {
     const t = useTranslations();
-    const { auth } = usePage<{ auth: Auth }>().props;
     const line = lineOf(run, siblings, t);
     // An answer Howy kept to itself is there for people to judge.
     const [open, setOpen] = useState(
@@ -103,44 +104,32 @@ export function RunLine({
                                 {run.error}
                             </p>
                         )}
-                        <RunDetails
-                            details={run.details}
-                            inThread
-                            decision={
-                                canReview && run.email
-                                    ? (statement) =>
-                                          (statement.review === 'pending' ||
-                                              (statement.senderRequest !==
-                                                  null &&
-                                                  !statement.senderRequest
-                                                      .handled)) && (
-                                              <StatementDecision
-                                                  emailId={run.email!.id}
-                                                  statement={statement}
-                                              />
-                                          )
-                                    : undefined
-                            }
-                        />
+                        <RunBrief run={run} />
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] font-semibold">
+                            {run.waitsFor && (
+                                <Link
+                                    href={contributionRoutes.show(run.id)}
+                                    className="inline-flex min-h-10 items-center underline underline-offset-4"
+                                >
+                                    {canReview ? t('Check') : t('Look at it')}
+                                </Link>
+                            )}
                             {run.document && (
                                 <Link
                                     href={documentRoutes.show(run.document.id)}
                                     className="inline-flex min-h-10 items-center underline underline-offset-4"
                                 >
-                                    {run.waitsFor && canReview
-                                        ? t('Review document')
-                                        : t('Open document')}
+                                    {t('Open document')}
                                 </Link>
                             )}
-                            {auth.isAccountAdmin && (
-                                <Link
-                                    href={activity.show(run.id)}
-                                    className="inline-flex min-h-10 items-center underline underline-offset-4"
-                                >
-                                    {t('See every step')}
-                                </Link>
-                            )}
+                            <button
+                                type="button"
+                                onClick={() => onDetails(run)}
+                                className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 underline underline-offset-4"
+                            >
+                                <PanelRight className="size-4" />
+                                {t('All details')}
+                            </button>
                             {failed && <RerunButton run={run} />}
                         </div>
                     </div>
@@ -157,7 +146,13 @@ function lineOf(run: DetailedRun, siblings: DetailedRun[], t: Translate): Line {
             ? readLine(run, siblings, t)
             : run.kind === 'answer'
               ? answerLine(run, t)
-              : learnLine(run, t);
+              : run.kind === 'link' || run.kind === 'correct'
+                ? ({
+                      lead: run.kindLabel,
+                      text: run.title ?? '',
+                      tone: 'quiet',
+                  } satisfies Line)
+                : learnLine(run, t);
 
     // Waiting for a document or a person further down the tree is theirs to say.
     if (run.status === 'queued' || isUnderway(run)) {
@@ -264,6 +259,13 @@ function answerLine(run: DetailedRun, t: Translate): Line {
             : {
                   lead: t('Answered'),
                   text: [
+                      answer !== null && answer.about.length > 0
+                          ? t('for :names', {
+                                names: answer.about
+                                    .map((entity) => entity.name)
+                                    .join(', '),
+                            })
+                          : null,
                       count === 1
                           ? t('from 1 source')
                           : t('from :count sources', { count }),

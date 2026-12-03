@@ -13,6 +13,7 @@ use App\Models\KnowledgeTopic;
 use App\Models\Statement;
 use App\Services\Knowledge\Ai\Agents\KnowledgeTranslator;
 use App\Services\Knowledge\Ai\AiGateway;
+use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Extraction\TextLanguage;
 use App\Services\Knowledge\Facts\FactSources;
 use App\Services\Knowledge\Facts\FactWriter;
@@ -65,7 +66,7 @@ class KnowledgeTranslation
         ];
 
         // What it is about, and whether what waits belongs, in the new language too.
-        RefreshKnowledgeProfile::dispatch(judgeAgain: $facts > 0);
+        RefreshKnowledgeProfile::dispatchOnCommit(judgeAgain: $facts > 0);
 
         return $result;
     }
@@ -78,7 +79,7 @@ class KnowledgeTranslation
     private function facts(Locale $target): int
     {
         $groups = KnowledgeFact::query()
-            ->where('status', '!=', FactStatus::Expired)
+            ->whereNot('status', FactStatus::Expired)
             ->orderBy('id')
             ->get()
             ->groupBy(fn (KnowledgeFact $fact): string => $fact->source_type === 'email' ? "mail:{$fact->source_id}" : 'document:'.($fact->document_id ?? 0));
@@ -246,13 +247,13 @@ class KnowledgeTranslation
     }
 
     /**
-     * Facts that now say the same thing word for word are one fact: the
-     * oldest keeps standing, the others become its sources.
+     * Facts that now say the same thing word for word, of the same, are one
+     * fact: the oldest keeps standing, the others become its sources.
      */
     private function mergeSame(): int
     {
         $hashes = KnowledgeFact::query()
-            ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
+            ->whereIn('status', FactStatus::live())
             ->groupBy('content_hash')
             ->havingRaw('count(*) > 1')
             ->pluck('content_hash');
@@ -260,22 +261,31 @@ class KnowledgeTranslation
         $merged = 0;
 
         foreach ($hashes as $hash) {
-            $facts = KnowledgeFact::query()->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])->where('content_hash', $hash)->orderBy('id')->get();
-            $known = $facts->shift();
+            $same = KnowledgeFact::query()
+                ->with(EntityScope::LOADS)
+                ->whereIn('status', FactStatus::live())
+                ->where('content_hash', $hash)
+                ->orderBy('id')
+                ->get()
+                ->groupBy(fn (KnowledgeFact $fact): string => implode(',', EntityScope::ids($fact)));
 
-            if ($known === null) {
-                continue;
-            }
+            foreach ($same as $facts) {
+                $known = $facts->shift();
 
-            foreach ($facts as $duplicate) {
-                DB::transaction(function () use ($known, $duplicate): void {
-                    if ($duplicate->status === FactStatus::Core) {
-                        $known->update(['status' => FactStatus::Core]);
-                    }
+                if ($known === null) {
+                    continue;
+                }
 
-                    $this->sources->confirm($known, $duplicate);
-                });
-                $merged++;
+                foreach ($facts as $duplicate) {
+                    DB::transaction(function () use ($known, $duplicate): void {
+                        if ($duplicate->status === FactStatus::Core) {
+                            $known->update(['status' => FactStatus::Core]);
+                        }
+
+                        $this->sources->confirm($known, $duplicate);
+                    });
+                    $merged++;
+                }
             }
         }
 
@@ -294,7 +304,7 @@ class KnowledgeTranslation
             KnowledgeFact::query()
                 ->where('document_version_id', $version->id)
                 ->where('status', FactStatus::Proposed)
-                ->update(['review_verdict' => null, 'related_fact_id' => null, 'review_explanation' => null]);
+                ->update(['review_verdict' => null, 'related_fact_id' => null, 'review_explanation' => null, 'review_holds' => null, 'review_choice' => null]);
 
             $this->reconciler->reconcile($version);
         }

@@ -10,6 +10,7 @@ import {
 import { useState } from 'react';
 import KnowledgeTopicController from '@/actions/App/Http/Controllers/Knowledge/KnowledgeTopicController';
 import { PageHeader } from '@/components/cc/page-header';
+import { EntityChips } from '@/components/knowledge/entities/entity-chips';
 import { FactList } from '@/components/knowledge/fact-list';
 import { SourceChip } from '@/components/knowledge/source-chip';
 import {
@@ -31,8 +32,10 @@ import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
 import { knowledge } from '@/routes';
 import knowledgeRoutes from '@/routes/knowledge';
+import entityLinkRoutes from '@/routes/knowledge/entity-links';
 import topicRoutes from '@/routes/knowledge/topics';
 import type {
+    EntityChip,
     FolderOption,
     TopicDetail,
     TopicFact,
@@ -46,6 +49,8 @@ type Props = {
     children: TopicFolder[];
     facts: TopicFact[];
     sources: TopicSource[];
+    entities: EntityChip[];
+    entityAwareness: boolean;
     includeSubfolders: boolean;
     folders: FolderOption[];
     maxDepth: number;
@@ -54,18 +59,14 @@ type Props = {
 
 type Dialog = 'rename' | 'move' | 'merge' | 'delete' | 'subfolder' | null;
 
-const kindLabels = {
-    theme: 'Theme',
-    project: 'Project',
-    party: 'Relation',
-} as const;
-
 export default function TopicPage({
     topic,
     ancestors,
     children,
     facts,
     sources,
+    entities,
+    entityAwareness,
     includeSubfolders,
     folders,
     maxDepth,
@@ -114,11 +115,6 @@ export default function TopicPage({
                     }
                     description={
                         <span className="flex flex-wrap items-center gap-2">
-                            {topic.kind !== 'theme' && (
-                                <span className="rounded-md bg-cc-raised px-2 py-0.5 text-[12px] font-semibold text-cc-muted">
-                                    {t(kindLabels[topic.kind])}
-                                </span>
-                            )}
                             {topic.isNew && (
                                 <span className="rounded-md bg-cc-accent-tint px-2 py-0.5 text-[12px] font-semibold text-cc-accent-deep">
                                     {t('new')}
@@ -127,6 +123,13 @@ export default function TopicPage({
                             {topic.description && (
                                 <span>{topic.description}</span>
                             )}
+                            <EntityChips
+                                target="folder"
+                                chips={entities}
+                                url={entityLinkRoutes.topic.url(topic.id)}
+                                canManage={canManage && entityAwareness}
+                                title={t('What is this folder about?')}
+                            />
                         </span>
                     }
                     actions={

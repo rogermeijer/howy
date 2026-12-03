@@ -15,6 +15,8 @@ const outcomeKinds: Record<RunOutcome, InterpretationKind> = {
     published: 'decision',
     rejected: 'noise',
     replaced: 'noise',
+    linked: 'knowledge',
+    corrected: 'knowledge',
     no_action: 'noise',
 };
 

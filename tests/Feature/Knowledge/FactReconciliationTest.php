@@ -20,6 +20,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\ChecksContributions;
 use Tests\Concerns\FakesKnowledgeAi;
 use Tests\TestCase;
 
@@ -31,7 +32,7 @@ use Tests\TestCase;
  */
 class FactReconciliationTest extends TestCase
 {
-    use FakesKnowledgeAi, RefreshDatabase;
+    use ChecksContributions, FakesKnowledgeAi, RefreshDatabase;
 
     private const string LEAVE = 'Medewerkers hebben recht op 25 vakantiedagen per jaar.';
 
@@ -95,13 +96,17 @@ class FactReconciliationTest extends TestCase
         FactConflictChecker::assertPrompted(fn ($prompt) => str_contains($prompt->prompt, self::SICK_NEW) && ! str_contains($prompt->prompt, self::LEAVE));
 
         $this->actingAs($this->admin)
-            ->get(route('knowledge.documents.show', $document))
+            ->get(route('knowledge.contributions.show', $this->runOf($document)))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('review.facts.duplicate', 1)
-                ->where('review.facts.conflict', 1)
-                ->where('review.conflicts.0.statement', self::SICK_NEW)
-                ->where('review.conflicts.0.existing.statement', self::SICK_OLD)
-                ->where('review.conflicts.0.existing.source.type', 'document'));
+                ->has('contribution.documents.0.known', 1)
+                ->has('contribution.conflicts', 1)
+                ->where('contribution.conflicts.0.claims.0.statement', self::SICK_NEW)
+                ->where('contribution.conflicts.0.known.statement', self::SICK_OLD)
+                ->where('contribution.conflicts.0.known.source.type', 'document')
+                ->where('contribution.conflicts.0.explanation', 'Het tijdstip is vervroegd van 09:00 naar 08:00.')
+                // Howy could not tell: someone has to choose.
+                ->where('contribution.conflicts.0.suggestion', null)
+                ->where('contribution.counts.open', 1));
 
         // Per section too, each waiting fact says how it compares.
         $section = Tenancy::for($this->account, fn () => KnowledgeFact::query()->where('statement', self::SICK_NEW)->value('section_id'));
@@ -114,16 +119,14 @@ class FactReconciliationTest extends TestCase
                 ->where('section.facts.0.explanation', 'Het tijdstip is vervroegd van 09:00 naar 08:00.'));
     }
 
-    public function test_approving_without_choosing_for_every_conflict_is_refused(): void
+    public function test_a_conflict_howy_has_no_idea_about_has_to_be_chosen(): void
     {
         [, $sick] = $this->knownFacts();
         $this->fakeConflictChecker($sick);
         $document = $this->upload();
 
         $version = Tenancy::for($this->account, fn () => $document->latestVersion()->value('id'));
-        $this->actingAs($this->admin)
-            ->post(route('knowledge.documents.versions.approve', [$document, $version]))
-            ->assertSessionHasErrors('conflicts');
+        $this->approveOnPage($this->admin, $this->runOf($document))->assertSessionHasErrors('open');
 
         Tenancy::for($this->account, fn () => $this->assertNull(DocumentVersion::query()->whereKey($version)->value('approved_at')));
     }
@@ -184,10 +187,10 @@ class FactReconciliationTest extends TestCase
         });
 
         $this->actingAs($this->admin)
-            ->get(route('knowledge.documents.show', $document))
+            ->get(route('knowledge.contributions.show', $this->runOf($document)))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('review.duplicates.0.existing.status', 'proposed')
-                ->where('review.duplicates.0.existing.source.type', 'email'));
+                ->where('contribution.documents.0.known.0.existing.status', 'proposed')
+                ->where('contribution.documents.0.known.0.existing.source.type', 'email'));
     }
 
     /**
@@ -212,14 +215,14 @@ class FactReconciliationTest extends TestCase
         });
     }
 
-    private function fakeConflictChecker(?KnowledgeFact $contradicted): void
+    private function fakeConflictChecker(?KnowledgeFact $contradicted, string $holds = 'unsure'): void
     {
-        FactConflictChecker::fake(function (string $prompt) use ($contradicted): array {
+        FactConflictChecker::fake(function (string $prompt) use ($contradicted, $holds): array {
             preg_match_all('/<statement id="(N\d+)"/', $prompt, $ids);
 
             return ['verdicts' => array_map(fn (string $id): array => $contradicted !== null && str_contains($prompt, '08:00')
-                ? ['id' => $id, 'verdict' => 'contradicts', 'existing_fact_id' => $contradicted->id, 'explanation' => 'Het tijdstip is vervroegd van 09:00 naar 08:00.']
-                : ['id' => $id, 'verdict' => 'new', 'existing_fact_id' => null, 'explanation' => ''], $ids[1])];
+                ? ['id' => $id, 'verdict' => 'contradicts', 'existing_fact_id' => $contradicted->id, 'explanation' => 'Het tijdstip is vervroegd van 09:00 naar 08:00.', 'holds' => $holds]
+                : ['id' => $id, 'verdict' => 'new', 'existing_fact_id' => null, 'explanation' => '', 'holds' => 'unsure'], $ids[1])];
         })->preventStrayPrompts();
     }
 
@@ -247,41 +250,32 @@ class FactReconciliationTest extends TestCase
 
         // Picked up later: the choice is there, nothing is approved yet.
         $this->actingAs($this->admin)
-            ->get(route('knowledge.documents.show', $document))
+            ->get(route('knowledge.contributions.show', $this->runOf($document)))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('review.conflicts.0.choice', 'keep'));
+                ->where('contribution.conflicts.0.choice', 'keep')
+                ->where('contribution.counts.open', 0));
 
         $this->assertSame(FactStatus::Proposed, Tenancy::for($this->account, fn () => KnowledgeFact::query()->whereKey($conflictId)->value('status')));
 
         // A choice that does not fit the fact is refused.
-        $version = Tenancy::for($this->account, fn () => $document->latestVersion()->value('id'));
-        $this->actingAs($this->admin)
-            ->patch(route('knowledge.documents.versions.facts.choice', [$document, $version, $conflictId]), ['choice' => 'omit'])
-            ->assertSessionHasErrors('choice');
+        $this->chooseOnPage($this->admin, $this->runOf($document), ["f{$conflictId}" => 'omit'])->assertSessionHasErrors('choices');
 
         // Only an administrator chooses.
         $member = User::factory()->withAccount($this->account, isAdmin: false)->create();
-        $this->actingAs($member)
-            ->patch(route('knowledge.documents.versions.facts.choice', [$document, $version, $conflictId]), ['choice' => 'new'])
-            ->assertForbidden();
+        $this->chooseOnPage($member, $this->runOf($document), ["k{$sick->id}" => 'new'])->assertForbidden();
     }
 
     private function choose(Document $document, int $factId, ?string $choice): void
     {
-        $version = Tenancy::for($this->account, fn () => $document->latestVersion()->value('id'));
+        $known = Tenancy::for($this->account, fn () => KnowledgeFact::query()->whereKey($factId)->value('related_fact_id'));
 
-        $this->actingAs($this->admin)
-            ->patch(route('knowledge.documents.versions.facts.choice', [$document, $version, $factId]), ['choice' => $choice])
+        $this->chooseOnPage($this->admin, $this->runOf($document), ["k{$known}" => $choice])
             ->assertSessionHasNoErrors()
             ->assertRedirect();
     }
 
     private function approve(Document $document): void
     {
-        $version = Tenancy::for($this->account, fn () => $document->latestVersion()->value('id'));
-
-        $this->actingAs($this->admin)
-            ->post(route('knowledge.documents.versions.approve', [$document, $version]))
-            ->assertRedirect();
+        $this->approveOnPage($this->admin, $this->runOf($document))->assertSessionHasNoErrors();
     }
 }

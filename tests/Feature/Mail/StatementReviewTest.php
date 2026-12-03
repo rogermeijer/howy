@@ -17,17 +17,18 @@ use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\KnowledgeProfiler;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Ai\Prompts\AgentPrompt;
+use Tests\Concerns\ChecksContributions;
 use Tests\Concerns\FakesKnowledgeAi;
 use Tests\Concerns\ReadsMail;
 use Tests\TestCase;
 
 /**
  * Nothing from mail reaches the knowledge base until an administrator of the
- * account approves it, in the knowledge base's approvals (ApprovalsTest).
+ * account approves it, on the check page (ContributionReviewTest).
  */
 class StatementReviewTest extends TestCase
 {
-    use FakesKnowledgeAi, ReadsMail, RefreshDatabase;
+    use ChecksContributions, FakesKnowledgeAi, ReadsMail, RefreshDatabase;
 
     private Account $account;
 
@@ -46,10 +47,13 @@ class StatementReviewTest extends TestCase
     {
         [$email, $statement, $proposed] = $this->waiting();
 
+        $run = $this->runOf($email);
+        $seen = $this->checkPage($this->admin, $run)['seen'];
+
         $this->actingAs($this->admin)
-            ->post(route('emails.statements.approve', [$email, $statement]))
-            ->assertRedirect()
-            ->assertInertiaFlash('toast.message', 'Toegevoegd aan de kennisbank.');
+            ->post(route('knowledge.contributions.approve', $run), ['seen' => $seen])
+            ->assertRedirect(route('knowledge.contributions.show', $run))
+            ->assertInertiaFlash('toast.message', 'Goedgekeurd: 1 feit staat nu in de kennisbank.');
 
         $statement->refresh();
         $this->assertSame(FactStatus::Supplementary, $proposed->refresh()->status);
@@ -62,8 +66,8 @@ class StatementReviewTest extends TestCase
 
         // Decided once: a second decision is refused.
         $this->actingAs($this->admin)
-            ->post(route('emails.statements.reject', [$email, $statement]))
-            ->assertStatus(409);
+            ->post(route('knowledge.contributions.reject', $run), ['seen' => $seen])
+            ->assertSessionHasErrors('seen');
     }
 
     public function test_approving_a_conflict_replaces_the_fact_it_contradicts(): void
@@ -75,11 +79,11 @@ class StatementReviewTest extends TestCase
             'fact_id' => null,
             'existing_fact_id' => $old->id,
             'existing_statement' => $old->statement,
+            'holds' => 'new',
         ]);
 
-        $this->actingAs($this->admin)
-            ->post(route('emails.statements.approve', [$email, $statement]))
-            ->assertRedirect();
+        // Howy's suggestion, approved as it is.
+        $this->approveOnPage($this->admin, $this->runOf($email))->assertSessionHasNoErrors();
 
         $new = Tenancy::for($this->account, fn () => KnowledgeFact::query()->where('source_type', 'email')->sole());
         $this->assertSame('Medewerkers hebben recht op 30 vakantiedagen.', $new->statement);
@@ -96,9 +100,7 @@ class StatementReviewTest extends TestCase
     {
         [$email, $statement, $proposed] = $this->waiting();
 
-        $this->actingAs($this->admin)
-            ->post(route('emails.statements.reject', [$email, $statement]))
-            ->assertRedirect();
+        $this->rejectOnPage($this->admin, $this->runOf($email))->assertSessionHasNoErrors();
 
         $this->assertFalse(Tenancy::for($this->account, fn () => KnowledgeFact::query()->whereKey($proposed->id)->exists()));
         $statement->refresh();
@@ -111,14 +113,17 @@ class StatementReviewTest extends TestCase
     {
         [$email, $statement] = $this->waiting();
 
+        $run = $this->runOf($email);
+        $seen = $this->checkPage($this->admin, $run)['seen'];
+
         $member = User::factory()->withAccount($this->account, isAdmin: false)->create();
         $this->actingAs($member)
-            ->post(route('emails.statements.approve', [$email, $statement]))
+            ->post(route('knowledge.contributions.approve', $run), ['seen' => $seen])
             ->assertForbidden();
 
         $outsider = User::factory()->withAccount()->create();
         $this->actingAs($outsider)
-            ->post(route('emails.statements.approve', [$email, $statement]))
+            ->post(route('knowledge.contributions.approve', $run), ['seen' => $seen])
             ->assertNotFound();
 
         $this->assertTrue($statement->refresh()->isPending());
@@ -129,11 +134,11 @@ class StatementReviewTest extends TestCase
         [, $statement] = $this->waiting();
         [$other] = $this->waiting();
 
-        $this->actingAs($this->admin)
-            ->post(route('emails.statements.approve', [$other, $statement]))
-            ->assertNotFound();
+        $this->chooseOnPage($this->admin, $this->runOf($other), ["s{$statement->id}" => 'omit'])->assertSessionHasErrors('choices');
 
+        $this->approveOnPage($this->admin, $this->runOf($other))->assertSessionHasNoErrors();
         $this->assertTrue($statement->refresh()->isPending());
+        $this->assertNull($statement->choice);
     }
 
     private function assertRun(RunStatus $status, RunOutcome $outcome, Statement $statement): void

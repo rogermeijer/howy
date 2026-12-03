@@ -58,8 +58,9 @@ class BuildDocumentStructure extends KnowledgeJob
             $wasCurrent = KnowledgeChunk::query()->where('source_type', 'document_version')->where('source_id', $version->id)->where('is_current', true)->exists();
 
             $searchConfig = $version->document->language->searchConfiguration();
+            $leftOut = $version->leftOutHashes();
 
-            return DB::transaction(function () use ($version, $drafts, $chunker, $reusable, $searchConfig, $wasCurrent): array {
+            return DB::transaction(function () use ($version, $drafts, $chunker, $reusable, $searchConfig, $wasCurrent, $leftOut): array {
                 // Idempotent: a retry or "process again" starts from scratch.
                 KnowledgeChunk::query()->where('source_type', 'document_version')->where('source_id', $version->id)->delete();
                 DocumentSection::query()->where('document_version_id', $version->id)->delete();
@@ -112,7 +113,8 @@ class BuildDocumentStructure extends KnowledgeJob
                             'content_hash' => $hash,
                             'embedding' => $previous?->embedding,
                             'embedding_model' => $previous?->embedding_model,
-                            'is_current' => $wasCurrent,
+                            // A section left out of a published version stays out.
+                            'is_current' => $wasCurrent && ! in_array($section->content_hash, $leftOut, true),
                             'search_config' => $searchConfig,
                         ]);
 

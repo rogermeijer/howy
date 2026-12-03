@@ -31,6 +31,7 @@ class DocumentResource extends JsonResource
             'effectiveDate' => $this->effective_date?->toDateString(),
             'updatedAt' => $this->updated_at?->toIso8601String(),
             'uploadedBy' => $this->uploadedBy?->name,
+            'ignored' => $this->ignored_at !== null,
             // The version that answers; null while the first one waits for approval.
             'publishedVersion' => $this->currentVersion === null ? null : [
                 'id' => $this->currentVersion->id,

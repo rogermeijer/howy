@@ -3,6 +3,9 @@
 namespace App\Services\Knowledge\Facts;
 
 use App\Enums\FactStatus;
+use App\Models\Entity;
+use App\Models\EntityLink;
+use App\Models\EntityMentionTarget;
 use App\Models\KnowledgeFact;
 use App\Models\Statement;
 use App\Services\Knowledge\Ai\AiGateway;
@@ -20,6 +23,8 @@ class FactWriter
     public function __construct(private readonly AiGateway $ai) {}
 
     /**
+     * What a statement is about, its fact is about too.
+     *
      * @param  list<Statement>  $statements
      * @param  string|null  $validFrom  from when, for a statement that does not say
      * @return list<KnowledgeFact> in the order given
@@ -29,16 +34,29 @@ class FactWriter
         // Statements are written in the knowledge base's language, whatever the source's.
         $searchConfig = KnowledgeLanguage::searchConfiguration();
 
-        return array_map(fn (Statement $statement): KnowledgeFact => KnowledgeFact::create([
-            'source_type' => $source->getMorphClass(),
-            'source_id' => $source->getKey(),
-            'statement' => $statement->statement,
-            'subject' => $statement->subject === null ? null : mb_substr($statement->subject, 0, 120),
-            'status' => $status,
-            'valid_from' => $statement->valid_from?->toDateString() ?? $validFrom,
-            'content_hash' => self::hash($statement->statement),
-            'search_config' => $searchConfig,
-        ]), $statements);
+        return array_map(function (Statement $statement) use ($source, $status, $validFrom, $searchConfig): KnowledgeFact {
+            $fact = KnowledgeFact::create([
+                'source_type' => $source->getMorphClass(),
+                'source_id' => $source->getKey(),
+                'statement' => $statement->statement,
+                'subject' => $statement->subject === null ? null : mb_substr($statement->subject, 0, 120),
+                'status' => $status,
+                'valid_from' => $statement->valid_from?->toDateString() ?? $validFrom,
+                'content_hash' => self::hash($statement->statement),
+                'search_config' => $searchConfig,
+            ]);
+
+            foreach ($statement->entityLinks as $link) {
+                EntityLink::create(['knowledge_fact_id' => $fact->id, ...$link->only(['entity_id', 'origin', 'confidence', 'created_by_user_id'])]);
+                Entity::query()->whereKey($link->entity_id)->update(['summary_stale' => true]);
+            }
+
+            foreach ($statement->mentionTargets as $target) {
+                EntityMentionTarget::create(['entity_mention_id' => $target->entity_mention_id, 'knowledge_fact_id' => $fact->id]);
+            }
+
+            return $fact;
+        }, $statements);
     }
 
     /**

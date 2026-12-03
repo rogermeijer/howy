@@ -23,6 +23,7 @@ use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Ai\Prompts\AgentPrompt;
 use RuntimeException;
+use Tests\Concerns\ChecksContributions;
 use Tests\Concerns\FakesKnowledgeAi;
 use Tests\TestCase;
 
@@ -32,7 +33,7 @@ use Tests\TestCase;
  */
 class DocumentFitTest extends TestCase
 {
-    use FakesKnowledgeAi, RefreshDatabase;
+    use ChecksContributions, FakesKnowledgeAi, RefreshDatabase;
 
     private Account $account;
 
@@ -77,19 +78,27 @@ class DocumentFitTest extends TestCase
             && str_contains($prompt->prompt, '9 new, 0 already known, 0 contradict')
             && ! str_contains($prompt->prompt, '<documents>'));
 
-        $this->actingAs($this->admin)->get(route('knowledge.documents.show', $document))
+        $this->actingAs($this->admin)->get(route('knowledge.contributions.show', $this->runOf($document)))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('review.misfit.verdict', 'misfit')
-                ->where('review.misfit.reason', 'Dit is van Noordkade; de kennisbank gaat over Wendel.')
-                ->where('review.misfit.sections', 11)
-                ->where('review.misfit.unfitting', 11)
-                ->has('review.misfit.headings', 10));
+                ->where('contribution.documents.0.misfit.verdict', 'misfit')
+                ->where('contribution.documents.0.misfit.reason', 'Dit is van Noordkade; de kennisbank gaat over Wendel.')
+                ->where('contribution.documents.0.misfit.sections', 11)
+                ->where('contribution.documents.0.misfit.unfitting', 11)
+                ->has('contribution.documents.0.misfit.headings', 10)
+                // Suggested to be left out, as a whole.
+                ->where('contribution.documents.0.suggestion', 'omit')
+                ->where('contribution.documents.0.leftOut', true)
+                ->where('contribution.counts.in', 0)
+                ->where('contribution.counts.documentsOut', 1));
+
+        $this->get(route('knowledge.documents.show', $document))
+            ->assertInertia(fn (Assert $page) => $page->where('waiting.misfit.verdict', 'misfit'));
 
         $this->get(route('knowledge.approvals'))
-            ->assertInertia(fn (Assert $page) => $page->where('groups.0.documents.0.misfit.verdict', 'misfit'));
+            ->assertInertia(fn (Assert $page) => $page->where('contributions.0.documents.0.misfit', KnowledgeFit::Misfit->label()));
 
         $run = Tenancy::for($this->account, fn () => DocumentVersion::query()->sole()->currentRun()->sole());
-        $this->get(route('activity.show', $run))
+        $this->get(route('inbox.runs.show', $run))
             ->assertOk()
             ->assertSee('Dit is van Noordkade');
     }
@@ -100,21 +109,37 @@ class DocumentFitTest extends TestCase
         $document = $this->upload('v1');
 
         $this->assertSame(KnowledgeFit::Fits, $this->version()->knowledgeFit());
-        $this->actingAs($this->admin)->get(route('knowledge.documents.show', $document))
-            ->assertInertia(fn (Assert $page) => $page->where('review.misfit', null));
+        $this->actingAs($this->admin)->get(route('knowledge.contributions.show', $this->runOf($document)))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('contribution.documents.0.misfit', null)
+                ->where('contribution.documents.0.suggestion', 'add'));
     }
 
-    public function test_a_document_that_does_not_belong_is_only_approved_on_purpose(): void
+    public function test_a_document_that_does_not_belong_is_left_out_unless_someone_takes_it_in(): void
     {
         $this->profile();
         $this->judgeSays('misfit', 'Van een ander bedrijf.');
         $document = $this->upload('v1');
 
-        $this->approve($document)->assertSessionHasErrors('confirm_misfit');
-        $this->assertNull($this->version()->approved_at);
+        // Leaving out a document cannot be undone, so that is confirmed.
+        $this->approve($document)->assertSessionHasErrors('confirmed');
+        $this->assertNull($this->version()->rejected_at);
 
-        $this->approve($document, ['confirm_misfit' => '1'])->assertSessionHasNoErrors();
+        $this->chooseOnPage($this->admin, $this->runOf($document), ["d{$this->version()->id}" => 'add'])->assertSessionHasNoErrors();
+        $this->approve($document)->assertSessionHasNoErrors();
         $this->assertNotNull($this->version()->approved_at);
+    }
+
+    public function test_left_out_as_suggested_it_is_turned_down(): void
+    {
+        $this->profile();
+        $this->judgeSays('misfit', 'Van een ander bedrijf.');
+        $document = $this->upload('v1');
+
+        $this->approve($document, ['confirmed' => true])->assertSessionHasNoErrors();
+
+        $this->assertNotNull($this->version()->rejected_at);
+        $this->assertNull($this->version()->approved_at);
     }
 
     public function test_a_doubt_is_a_warning_not_a_hurdle(): void
@@ -189,7 +214,7 @@ class DocumentFitTest extends TestCase
         $this->judgeSays('misfit', 'Van een ander bedrijf.', all: true);
         $document = $this->upload('v1');
 
-        $this->actingAs($this->admin)->post(route('knowledge.documents.versions.reject', [$document, $this->version()->id]))->assertSessionHasNoErrors();
+        $this->rejectOnPage($this->admin, $this->runOf($document))->assertSessionHasNoErrors();
 
         $this->assertSame('Van een ander bedrijf.', $this->version()->fit['reason'] ?? null);
         $this->assertSame(11, $this->version()->fit['unfitting'] ?? null);
@@ -215,7 +240,7 @@ class DocumentFitTest extends TestCase
 
         $waiting = Tenancy::for($theirs, fn () => DocumentVersion::factory()->awaitingReview()->create(['fit' => ['verdict' => 'misfit', 'reason' => 'Geheim.', 'sections' => 1, 'unfitting' => 1, 'headings' => []]]));
         $this->actingAs($this->admin)->get(route('knowledge.documents.show', $waiting->document_id))->assertNotFound();
-        $this->post(route('knowledge.documents.versions.approve', [$waiting->document_id, $waiting->id]), ['confirm_misfit' => '1'])->assertNotFound();
+        $this->get(route('knowledge.contributions.show', $this->runOf($waiting)))->assertNotFound();
     }
 
     private function judgeSays(string $verdict, string $reason, bool $all = false): void
@@ -248,13 +273,11 @@ class DocumentFitTest extends TestCase
     }
 
     /**
-     * @param  array<string, string>  $data
+     * @param  array<string, mixed>  $data
      */
     private function approve(Document $document, array $data = []): TestResponse
     {
-        $version = Tenancy::for($this->account, fn () => $document->latestVersion()->value('id'));
-
-        return $this->actingAs($this->admin)->post(route('knowledge.documents.versions.approve', [$document, $version]), $data);
+        return $this->approveOnPage($this->admin, $this->runOf($document), $data);
     }
 
     private function version(): DocumentVersion

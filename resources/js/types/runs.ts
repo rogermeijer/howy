@@ -4,12 +4,13 @@ import type {
     EmailIntent,
     InterpretationSource,
     InterpretedStatement,
+    KeptOut,
     ReadingDecision,
     ReplyStatus,
 } from './interpretations';
 
 /** Mirrors App\Enums\RunKind. */
-export type RunKind = 'read' | 'answer' | 'learn';
+export type RunKind = 'read' | 'answer' | 'learn' | 'link' | 'correct';
 
 /** Mirrors App\Enums\RunStatus. */
 export type RunStatus =
@@ -32,6 +33,8 @@ export type RunOutcome =
     | 'published'
     | 'rejected'
     | 'replaced'
+    | 'linked'
+    | 'corrected'
     | 'no_action';
 
 export type RunStepView = {
@@ -116,12 +119,20 @@ export type RunDetails = {
             decisionLabel: string | null;
             reason: string | null;
             documentId: number | null;
+            /** Known, but not in the knowledge base. */
+            unapproved: boolean;
+            emailId: number;
+            keptOut: KeptOut | null;
+            /** Can be fetched from the mailbox again. */
+            canAdd: boolean;
         }[];
     } | null;
     answer: {
         question: string;
         answer: string | null;
         language: string | null;
+        /** What it was answered for; nothing is everything. */
+        about: { id: number; name: string }[];
         confidence: number | null;
         minConfidence: number;
         gaps: string | null;
@@ -173,15 +184,33 @@ export type RunDetails = {
     }[];
 };
 
-/** A run on its own page. */
-export type DetailedRun = RunView & { details: RunDetails };
+/** For whom a run learned or answered: App\Services\Runs\RunClaims. */
+export type RunClaims = {
+    /** Claims about one or more clients or projects, most first; a name ending in ? waits to be placed. */
+    about: { names: string[]; count: number }[];
+    /** Claims about nothing in particular: the whole organisation. */
+    organisation: number;
+    /** Exceptions to a rule of the whole organisation. */
+    exceptions: number;
+    conflicts: number;
+    /** Already known, so they add nothing. */
+    known: number;
+    /** Whom an answer was for. */
+    for: string[];
+    /** Names nobody placed yet, with Howy's guess. */
+    unplaced: { name: string; guess: string | null }[];
+};
 
-/** A run on the activity page, with what it set off. */
-export type RunRow = RunView & {
-    children: (RunState & {
-        id: number;
-        kind: RunKind;
-        kindLabel: string;
-        title: string | null;
-    })[];
+/** A run on its own page. */
+export type DetailedRun = RunView & {
+    details: RunDetails;
+    claims?: RunClaims | null;
+};
+
+/** The sheet over a timeline for one run: App\Services\Inbox\RunSheet. */
+export type RunSheetData = {
+    run: DetailedRun;
+    earlier: DetailedRun[];
+    /** For super-admins only. */
+    cost: { calls: number; tokens: number; costMicros: number } | null;
 };

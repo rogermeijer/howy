@@ -22,6 +22,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $domain the domain the company mails from, never a public one
  * @property Locale $locale
  * @property Locale $knowledge_locale the language the knowledge base is built in
+ * @property bool $entity_awareness whether Howy keeps track of which client or project knowledge is about
  * @property string $timezone
  * @property Carbon|null $onboarded_at when an administrator finished the setup wizard
  * @property Carbon|null $live_at since when Howy sends its own mails to colleagues; null is paused
@@ -35,6 +36,13 @@ class Account extends Model
 {
     /** @use HasFactory<AccountFactory> */
     use HasFactory;
+
+    /**
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'entity_awareness' => false,
+    ];
 
     /**
      * The knowledge base starts out in the account's own language, and from
@@ -97,6 +105,7 @@ class Account extends Model
         return [
             'locale' => Locale::class,
             'knowledge_locale' => Locale::class,
+            'entity_awareness' => 'boolean',
             'onboarded_at' => 'datetime',
             'live_at' => 'datetime',
         ];

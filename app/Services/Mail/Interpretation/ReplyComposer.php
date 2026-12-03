@@ -99,7 +99,7 @@ class ReplyComposer
     {
         return $this->withLocale($locale, function () use ($statements, $sources): ComposedReply {
             $conflicts = array_values($statements->where('verdict', StatementVerdict::Conflict)->all());
-            $added = array_values($statements->where('verdict', StatementVerdict::New)->all());
+            $added = array_values($statements->whereIn('verdict', StatementVerdict::adding())->all());
 
             $heading = trans_choice('{1} Thank you. One point contradicts the knowledge base; that change is waiting for approval.|[2,*] Thank you. :count points contradict the knowledge base; those changes are waiting for approval.', count($conflicts));
             $addedLine = $added === [] ? null : trans_choice('{1} The other point from your email is in the knowledge base now.|[2,*] The other :count points from your email are in the knowledge base now.', count($added));

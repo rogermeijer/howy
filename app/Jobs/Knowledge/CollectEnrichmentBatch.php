@@ -4,6 +4,7 @@ namespace App\Jobs\Knowledge;
 
 use App\Enums\RunStepType;
 use App\Enums\StepStatus;
+use App\Jobs\Concerns\DispatchesOnCommit;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\RunStep;
@@ -23,6 +24,8 @@ use Illuminate\Contracts\Queue\ShouldBeUnique;
  */
 class CollectEnrichmentBatch extends KnowledgeJob implements ShouldBeUnique
 {
+    use DispatchesOnCommit;
+
     public function uniqueId(): string
     {
         return (string) ($this->runId ?? 'version-'.$this->versionId);

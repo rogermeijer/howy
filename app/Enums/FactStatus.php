@@ -15,6 +15,9 @@ enum FactStatus: string
     /** Taken from mail and waiting for someone to approve it; not searched. */
     case Proposed = 'proposed';
 
+    /** Someone said it does not belong here: kept and shown, counted nowhere, can be put back. */
+    case Ignored = 'ignored';
+
     public function label(): string
     {
         return match ($this) {
@@ -22,6 +25,27 @@ enum FactStatus: string
             self::Supplementary => 'Supplementary',
             self::Expired => 'Expired',
             self::Proposed => 'Proposed',
+            self::Ignored => 'Ignored',
         };
+    }
+
+    /**
+     * What counts: searched, answered from, held against what comes in.
+     *
+     * @return list<self>
+     */
+    public static function live(): array
+    {
+        return [self::Core, self::Supplementary];
+    }
+
+    /**
+     * Kept, but no longer counted: replaced, or set aside by a person.
+     *
+     * @return list<self>
+     */
+    public static function gone(): array
+    {
+        return [self::Expired, self::Ignored];
     }
 }

@@ -79,6 +79,7 @@ use Illuminate\Support\Carbon;
  * @property-read Run|null $answerRun
  * @property-read Run|null $learnRun
  * @property-read Collection<int, EmailAttachment> $attachmentDecisions
+ * @property-read Collection<int, EntityLink> $entityLinks
  */
 #[Fillable([
     'mailbox_id', 'provider_message_id', 'provider_thread_id', 'message_id_header',
@@ -190,6 +191,17 @@ class Email extends Model
     }
 
     /**
+     * Whether an attachment can still be fetched from the mailbox it came in
+     * on.
+     *
+     * @param  array{attachment_id: string|null, ...}|null  $attachment
+     */
+    public function canFetch(?array $attachment): bool
+    {
+        return ($attachment['attachment_id'] ?? null) !== null && $this->mailbox?->isActive() === true;
+    }
+
+    /**
      * What became of its attachments.
      *
      * @return HasMany<EmailAttachment, $this>
@@ -254,6 +266,16 @@ class Email extends Model
         }
 
         return null;
+    }
+
+    /**
+     * What it is about.
+     *
+     * @return HasMany<EntityLink, $this>
+     */
+    public function entityLinks(): HasMany
+    {
+        return $this->hasMany(EntityLink::class);
     }
 
     /**

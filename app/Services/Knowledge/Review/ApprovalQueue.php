@@ -5,7 +5,10 @@ namespace App\Services\Knowledge\Review;
 use App\Enums\RunStepType;
 use App\Enums\StepStatus;
 use App\Models\Run;
+use App\Services\Knowledge\Review\Contribution\Contribution;
+use App\Services\Knowledge\Review\Contribution\Contributions;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
 /**
  * Everything that waits for an administrator, in one place: the runs with a
@@ -15,6 +18,8 @@ use Illuminate\Database\Eloquent\Builder;
  */
 class ApprovalQueue
 {
+    public function __construct(private readonly Contributions $contributions) {}
+
     /**
      * Runs with a step that waits for the administrators.
      *
@@ -40,20 +45,30 @@ class ApprovalQueue
     }
 
     /**
-     * Mails with a statement to decide on, or a sender's request about one.
+     * Each mail or upload something of waits.
      *
-     * @return Builder<Run>
+     * @return Collection<int, Contribution>
      */
-    public function mails(): Builder
+    public function contributions(): Collection
     {
-        return $this->runs(RunStepType::ConfirmStatements, RunStepType::ConfirmSenderRequest)->whereNotNull('email_id');
+        return $this->contributions->among($this->runs()->with(['root.email.readRun', 'email.readRun', 'documentVersion.currentRun'])->get()->toBase());
     }
 
     /**
-     * What the top bar counts: each mail or upload something of waits.
+     * What the top bar counts: each mail or upload something of waits. A mail
+     * read again is one mail, also while its earlier statements still wait.
      */
     public function count(): int
     {
-        return (int) $this->runs()->toBase()->selectRaw('count(distinct coalesce(root_id, id)) as waiting')->value('waiting');
+        return $this->runs()
+            ->with('root:id,email_id')
+            ->get(['id', 'root_id', 'email_id'])
+            ->map(function (Run $run): string {
+                $email = $run->email_id ?? $run->root?->email_id;
+
+                return $email !== null ? 'mail '.$email : 'run '.$run->rootKey();
+            })
+            ->unique()
+            ->count();
     }
 }

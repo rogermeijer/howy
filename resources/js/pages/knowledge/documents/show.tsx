@@ -1,5 +1,11 @@
 import { Head, Link, router, usePoll } from '@inertiajs/react';
-import { ExternalLink, FileText, FolderOpen } from 'lucide-react';
+import {
+    ExternalLink,
+    EyeOff,
+    FileText,
+    FolderOpen,
+    Undo2,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/cc/page-header';
 import { ChunkCard } from '@/components/knowledge/chunk-card';
@@ -8,11 +14,8 @@ import { isProcessing } from '@/components/knowledge/labels';
 import { SectionTree, changeLabels } from '@/components/knowledge/section-tree';
 import { RunCard } from '@/components/runs/run-card';
 import { StatusPipeline } from '@/components/knowledge/status-pipeline';
-import {
-    ReviewDecision,
-    ReviewTab,
-    useReviewChoices,
-} from '@/components/knowledge/version-review';
+import { EntityChips } from '@/components/knowledge/entities/entity-chips';
+import { MisfitNotice } from '@/components/knowledge/misfit-notice';
 import { Button } from '@/components/ui/button';
 import {
     Select,
@@ -30,16 +33,20 @@ import {
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
 import { knowledge } from '@/routes';
+import contributionRoutes from '@/routes/knowledge/contributions';
 import documentRoutes from '@/routes/knowledge/documents';
+import entityLinkRoutes from '@/routes/knowledge/entity-links';
+import factRoutes from '@/routes/knowledge/facts';
 import topicRoutes from '@/routes/knowledge/topics';
 import type {
+    EntityChip,
     FactView,
     KnowledgeDocument,
     RunView,
     SectionDetail,
     SectionNode,
     VersionOption,
-    VersionReview,
+    Misfit,
 } from '@/types';
 
 type Props = {
@@ -50,17 +57,36 @@ type Props = {
     section: SectionDetail | null;
     /** Every time the version was processed, newest first. */
     runs: RunView[];
-    review: VersionReview | null;
+    /** What the document as a whole is about. */
+    entities: EntityChip[];
+    /** Its facts that count, per entity they are about. */
+    entityFacts: Record<number, number>;
+    /** Set aside as a whole: kept and shown, counted nowhere. */
+    ignored: { by: string | null; at: string | null } | null;
+    /** What it is about is being corrected. */
+    correction: {
+        runId: number | null;
+        waits: boolean;
+        restore: boolean;
+    } | null;
+    entityAwareness: boolean;
+    /** It waits for approval, with everything that came along with it. */
+    waiting: {
+        runId: number;
+        subject: string | null;
+        misfit: Misfit | null;
+    } | null;
     canManage: boolean;
 };
 
-type Tab = 'review' | 'structure' | 'processing';
+type Tab = 'structure' | 'processing';
 
 const factStatusStyles = {
     core: 'bg-cc-knowledge-bg text-cc-knowledge-fg',
     supplementary: 'bg-cc-question-bg text-cc-question-fg',
     expired: 'bg-cc-raised text-cc-muted line-through',
     proposed: 'bg-cc-pending-bg text-cc-pending-fg',
+    ignored: 'bg-cc-raised text-cc-muted line-through',
 } as const;
 
 const factStatusLabels = {
@@ -68,6 +94,7 @@ const factStatusLabels = {
     supplementary: 'Supplementary',
     expired: 'Expired',
     proposed: 'Proposed',
+    ignored: 'Ignored',
 } as const;
 
 // A fact waiting for approval is told by how it compares with what is known.
@@ -75,6 +102,7 @@ const verdictStyles = {
     new: 'bg-cc-knowledge-bg text-cc-knowledge-fg',
     duplicate: 'bg-cc-raised text-cc-muted',
     conflict: 'bg-cc-action-bg text-cc-action-fg',
+    exception: 'bg-cc-knowledge-bg text-cc-knowledge-fg',
     unchecked: 'bg-cc-pending-bg text-cc-pending-fg',
     carried: 'bg-cc-raised text-cc-muted',
 } as const;
@@ -83,6 +111,7 @@ const verdictLabels = {
     new: 'New fact',
     duplicate: 'Already known',
     conflict: 'Conflict',
+    exception: 'Exception',
     unchecked: 'Not checked',
     carried: 'Unchanged',
 } as const;
@@ -94,20 +123,17 @@ export default function DocumentInspector({
     sections,
     section,
     runs,
-    review,
+    entities,
+    entityFacts,
+    ignored,
+    correction,
+    entityAwareness,
+    waiting,
     canManage,
 }: Props) {
     const t = useTranslations();
     const formatDate = useFormatDate();
-    // A version waiting for approval opens on what there is to decide.
-    const [chosenTab, setTab] = useState<Tab>(review ? 'review' : 'structure');
-    const tab: Tab =
-        chosenTab === 'review' && !review ? 'structure' : chosenTab;
-    const choices = useReviewChoices(
-        review,
-        document.id,
-        review ? (version?.id ?? null) : null,
-    );
+    const [tab, setTab] = useState<Tab>('structure');
 
     const current = versions.find((item) => item.id === version?.id);
     const processing = isProcessing(current?.status);
@@ -121,7 +147,10 @@ export default function DocumentInspector({
                 'sections',
                 'section',
                 'runs',
-                'review',
+                'waiting',
+                'entities',
+                'entityFacts',
+                'correction',
             ],
         },
         { autoStart: false },
@@ -191,6 +220,19 @@ export default function DocumentInspector({
                                 isCore={document.isCore}
                             />
                             {current && (
+                                <EntityChips
+                                    target="document"
+                                    facts={entityFacts}
+                                    chips={entities}
+                                    url={entityLinkRoutes.document.url([
+                                        document.id,
+                                        current.id,
+                                    ])}
+                                    canManage={canManage && entityAwareness}
+                                    title={t('What is this document about?')}
+                                />
+                            )}
+                            {current && (
                                 <span>
                                     {current.filename}
                                     {current.createdAt &&
@@ -236,6 +278,26 @@ export default function DocumentInspector({
                                     </SelectContent>
                                 </Select>
                             )}
+                            {canManage &&
+                                !ignored &&
+                                document.publishedVersion && (
+                                    <Button
+                                        variant="outline"
+                                        className="h-10"
+                                        onClick={() =>
+                                            router.post(
+                                                documentRoutes.ignore.url(
+                                                    document.id,
+                                                ),
+                                                {},
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                    >
+                                        <EyeOff />
+                                        {t('Does not belong here')}
+                                    </Button>
+                                )}
                             {current && (
                                 <Button
                                     variant="outline"
@@ -256,35 +318,78 @@ export default function DocumentInspector({
                     }
                 />
 
-                {review && current && (
-                    <ReviewDecision
-                        documentId={document.id}
-                        versionId={current.id}
-                        versionNumber={current.number}
-                        review={review}
-                        choices={choices}
-                        canManage={canManage}
-                    />
+                {ignored && (
+                    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-2xl bg-cc-raised px-5 py-4">
+                        <p className="min-w-0 flex-[1_1_320px] text-[14px] leading-[1.55]">
+                            <strong className="font-bold">
+                                {t('Ignored: this document counts nowhere.')}
+                            </strong>{' '}
+                            {[
+                                ignored.by &&
+                                    t(':name said it does not belong here.', {
+                                        name: ignored.by,
+                                    }),
+                                ignored.at &&
+                                    formatDate(ignored.at, {
+                                        dateStyle: 'medium',
+                                    }),
+                            ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                        </p>
+                        {canManage && !correction && (
+                            <Button
+                                variant="outline"
+                                className="h-11"
+                                onClick={() =>
+                                    router.delete(
+                                        documentRoutes.restore.url(document.id),
+                                        { preserveScroll: true },
+                                    )
+                                }
+                            >
+                                <Undo2 />
+                                {t('Put back')}
+                            </Button>
+                        )}
+                    </div>
+                )}
+
+                {correction && <CorrectionNotice correction={correction} />}
+
+                {waiting && (
+                    <section className="flex flex-col gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-2xl bg-cc-pending-bg px-5 py-4">
+                            <p className="min-w-0 flex-[1_1_320px] text-[14px] leading-[1.55] text-cc-pending-fg">
+                                <strong className="font-bold">
+                                    {t('Waits for approval')}
+                                </strong>
+                                {waiting.subject &&
+                                    `, ${t('together with the email “:subject”.', { subject: waiting.subject })}`}
+                            </p>
+                            <Button className="h-11" asChild>
+                                <Link
+                                    href={contributionRoutes.show(
+                                        waiting.runId,
+                                    )}
+                                >
+                                    {canManage ? t('Check') : t('Look at it')}
+                                </Link>
+                            </Button>
+                        </div>
+                        {waiting.misfit && (
+                            <MisfitNotice
+                                misfit={waiting.misfit}
+                                conflicts={0}
+                            />
+                        )}
+                    </section>
                 )}
 
                 <div className="flex flex-wrap items-end justify-between gap-3 border-b border-cc-border">
                     <div className="flex flex-wrap gap-1.5" role="tablist">
                         {(
                             [
-                                ...(review
-                                    ? [
-                                          [
-                                              'review',
-                                              t('Review'),
-                                              t(':count to look at', {
-                                                  count:
-                                                      review.conflicts.length +
-                                                      review.newFacts.length +
-                                                      review.expiring.length,
-                                              }),
-                                          ] as const,
-                                      ]
-                                    : []),
                                 [
                                     'structure',
                                     t('Document'),
@@ -332,19 +437,7 @@ export default function DocumentInspector({
                     )}
                 </div>
 
-                {tab === 'review' && review ? (
-                    <ReviewTab
-                        documentId={document.id}
-                        review={review}
-                        choices={choices}
-                        canManage={canManage}
-                        fileUrl={fileUrl()}
-                        onOpenSection={(id) => {
-                            setTab('structure');
-                            visit({ section: id });
-                        }}
-                    />
-                ) : tab === 'processing' ? (
+                {tab === 'processing' ? (
                     <div className="flex flex-col gap-3">
                         {runs.length === 0 && (
                             <p className="cc-panel cc-caption px-6 py-10 text-center">
@@ -509,7 +602,13 @@ export default function DocumentInspector({
                                                                       ],
                                                             )}
                                                         </span>
-                                                        <span className="cc-body flex-1">
+                                                        <span
+                                                            className={cn(
+                                                                'cc-body min-w-[150px] flex-1 break-words',
+                                                                fact.ignored &&
+                                                                    'text-cc-muted',
+                                                            )}
+                                                        >
                                                             {fact.statement}
                                                         </span>
                                                         {fact.validFrom && (
@@ -522,6 +621,107 @@ export default function DocumentInspector({
                                                                         ),
                                                                     },
                                                                 )}
+                                                            </span>
+                                                        )}
+                                                        <EntityChips
+                                                            target="fact"
+                                                            chips={
+                                                                fact.entities
+                                                            }
+                                                            url={entityLinkRoutes.fact.url(
+                                                                fact.id,
+                                                            )}
+                                                            canManage={
+                                                                canManage &&
+                                                                entityAwareness
+                                                            }
+                                                            title={t(
+                                                                'What is this fact about?',
+                                                            )}
+                                                            compact
+                                                        />
+                                                        {canManage &&
+                                                            (fact.status ===
+                                                                'core' ||
+                                                                fact.status ===
+                                                                    'supplementary') && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        router.post(
+                                                                            factRoutes.ignore.url(
+                                                                                fact.id,
+                                                                            ),
+                                                                            {},
+                                                                            {
+                                                                                preserveScroll: true,
+                                                                            },
+                                                                        )
+                                                                    }
+                                                                    className="min-h-9 cursor-pointer text-[13px] font-semibold text-cc-subtle underline-offset-4 hover:text-cc-ink hover:underline"
+                                                                >
+                                                                    {t(
+                                                                        'Does not belong here',
+                                                                    )}
+                                                                </button>
+                                                            )}
+                                                        {fact.ignored && (
+                                                            <span className="cc-caption flex basis-full flex-wrap items-center gap-x-3">
+                                                                {[
+                                                                    fact.ignored
+                                                                        .withDocument
+                                                                        ? t(
+                                                                              'Ignored with the document',
+                                                                          )
+                                                                        : fact
+                                                                                .ignored
+                                                                                .by
+                                                                          ? t(
+                                                                                ':name said it does not belong here.',
+                                                                                {
+                                                                                    name: fact
+                                                                                        .ignored
+                                                                                        .by,
+                                                                                },
+                                                                            )
+                                                                          : null,
+                                                                    fact.ignored
+                                                                        .at &&
+                                                                        formatDate(
+                                                                            fact
+                                                                                .ignored
+                                                                                .at,
+                                                                        ),
+                                                                ]
+                                                                    .filter(
+                                                                        Boolean,
+                                                                    )
+                                                                    .join(
+                                                                        ' · ',
+                                                                    )}
+                                                                {canManage &&
+                                                                    !fact
+                                                                        .ignored
+                                                                        .withDocument && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() =>
+                                                                                router.delete(
+                                                                                    factRoutes.restore.url(
+                                                                                        fact.id,
+                                                                                    ),
+                                                                                    {
+                                                                                        preserveScroll: true,
+                                                                                    },
+                                                                                )
+                                                                            }
+                                                                            className="min-h-9 cursor-pointer font-semibold text-cc-ink underline underline-offset-4"
+                                                                        >
+                                                                            {t(
+                                                                                'Put back',
+                                                                            )}
+                                                                        </button>
+                                                                    )}
                                                             </span>
                                                         )}
                                                         {fact.known && (
@@ -630,5 +830,46 @@ function KnownFact({
             )}
             <span className="self-start">{source}</span>
         </span>
+    );
+}
+
+/**
+ * What it is about is being corrected: held against where it goes first, and
+ * where something contradicts it, decided on the check page.
+ */
+function CorrectionNotice({
+    correction,
+}: {
+    correction: { runId: number | null; waits: boolean; restore: boolean };
+}) {
+    const t = useTranslations();
+
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-2xl bg-cc-pending-bg px-5 py-4">
+            <p className="min-w-0 flex-[1_1_320px] text-[14px] leading-[1.55] text-cc-pending-fg">
+                {correction.restore
+                    ? correction.waits
+                        ? t(
+                              'This is being put back. Something contradicts what is known now: decide on the check page.',
+                          )
+                        : t(
+                              'This is being put back. Howy first holds it against what is known now.',
+                          )
+                    : correction.waits
+                      ? t(
+                            'What this is about is being corrected. Something contradicts it where it goes: decide on the check page.',
+                        )
+                      : t(
+                            'What this is about is being corrected. Howy first holds it against what is known there.',
+                        )}
+            </p>
+            {correction.waits && correction.runId !== null && (
+                <Button className="h-11" asChild>
+                    <Link href={contributionRoutes.show(correction.runId)}>
+                        {t('Check')}
+                    </Link>
+                </Button>
+            )}
+        </div>
     );
 }

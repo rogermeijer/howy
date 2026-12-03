@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Knowledge;
 
+use App\Jobs\Concerns\DispatchesOnCommit;
 use App\Services\Knowledge\Profile\KnowledgeProfileWriter;
 use App\Services\Knowledge\Review\DocumentFit;
 use App\Tenancy\Concerns\InteractsWithTenancy;
@@ -17,7 +18,7 @@ use Illuminate\Foundation\Queue\Queueable;
  */
 class RefreshKnowledgeProfile implements ShouldBeUniqueUntilProcessing, ShouldQueue, TenantAware
 {
-    use InteractsWithTenancy, Queueable;
+    use DispatchesOnCommit, InteractsWithTenancy, Queueable;
 
     public int $tries = 2;
 

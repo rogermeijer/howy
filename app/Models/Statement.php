@@ -9,9 +9,11 @@ use App\Enums\StatementVerdict;
 use App\Events\AccountChanged;
 use Database\Factories\StatementFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
@@ -34,6 +36,8 @@ use Illuminate\Support\Carbon;
  * @property int|null $existing_fact_id
  * @property string|null $existing_statement
  * @property string|null $explanation
+ * @property 'new'|'known'|null $holds which side of a conflict Howy thinks holds
+ * @property string|null $choice what a person chose while it waits: new or keep for a conflict, else add or omit
  * @property StatementReviewStatus|null $review
  * @property int|null $reviewed_by_user_id
  * @property Carbon|null $reviewed_at
@@ -53,10 +57,12 @@ use Illuminate\Support\Carbon;
  * @property-read User|null $reviewer
  * @property-read Statement|null $replacedBy
  * @property-read Statement|null $corrects
+ * @property-read Collection<int, EntityLink> $entityLinks
+ * @property-read Collection<int, EntityMentionTarget> $mentionTargets
  */
 #[Fillable([
     'run_id', 'position', 'statement', 'content_hash', 'subject', 'valid_from', 'flag', 'from_history', 'verdict',
-    'fact_id', 'existing_fact_id', 'existing_statement', 'explanation', 'review', 'reviewed_by_user_id', 'reviewed_at',
+    'fact_id', 'existing_fact_id', 'existing_statement', 'explanation', 'holds', 'choice', 'review', 'reviewed_by_user_id', 'reviewed_at',
     'by_sender', 'sender_choice', 'sender_correction', 'sender_requested_at', 'sender_handled_at', 'replaced_by_id', 'corrects_id',
 ])]
 class Statement extends Model
@@ -149,6 +155,26 @@ class Statement extends Model
     public function hasOpenRequest(): bool
     {
         return $this->sender_requested_at !== null && $this->sender_handled_at === null;
+    }
+
+    /**
+     * What it is about.
+     *
+     * @return HasMany<EntityLink, $this>
+     */
+    public function entityLinks(): HasMany
+    {
+        return $this->hasMany(EntityLink::class);
+    }
+
+    /**
+     * What it is about as long as it waits.
+     *
+     * @return HasMany<EntityMentionTarget, $this>
+     */
+    public function mentionTargets(): HasMany
+    {
+        return $this->hasMany(EntityMentionTarget::class);
     }
 
     /**

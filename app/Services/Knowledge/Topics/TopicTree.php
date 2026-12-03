@@ -33,7 +33,7 @@ class TopicTree
     }
 
     /**
-     * @param  array{name?: string, description?: string|null, kind?: string}  $attributes
+     * @param  array{name?: string, description?: string|null}  $attributes
      */
     public function update(KnowledgeTopic $topic, array $attributes): void
     {

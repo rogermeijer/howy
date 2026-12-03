@@ -11,6 +11,7 @@ use App\Models\Run;
 use App\Services\Knowledge\Ai\Agents\DocumentSummarizer;
 use App\Services\Knowledge\Ai\AiGateway;
 use App\Services\Knowledge\Enrichment\TopicOrganizer;
+use App\Services\Knowledge\Entities\DocumentEntities;
 use App\Services\Knowledge\KnowledgeLanguage;
 use App\Services\Knowledge\Review\DocumentFit;
 use App\Services\Knowledge\Review\FactReconciler;
@@ -29,7 +30,7 @@ use Throwable;
  */
 class FinishEnrichment extends KnowledgeJob
 {
-    public function handle(AiGateway $ai, TopicOrganizer $topics, RunRecorder $steps, TokenEstimator $tokens, FactReconciler $reconciler, DocumentFit $fit, LearnRunFinisher $finisher): void
+    public function handle(AiGateway $ai, TopicOrganizer $topics, RunRecorder $steps, TokenEstimator $tokens, FactReconciler $reconciler, DocumentFit $fit, DocumentEntities $entities, LearnRunFinisher $finisher): void
     {
         $version = DocumentVersion::query()->with('document')->findOrFail($this->versionId);
         $run = $this->currentRun();
@@ -54,6 +55,8 @@ class FinishEnrichment extends KnowledgeJob
             return ['embedded' => count($vectors)];
         });
 
+        $this->recognise($version, $run, $steps, $entities);
+
         if (! $version->isApproved()) {
             // What it would add, held against what is known, for the reviewer.
             try {
@@ -77,7 +80,29 @@ class FinishEnrichment extends KnowledgeJob
         $finisher->finish($run, $version);
         $version->document->touch();
 
-        RefreshTopicSummaries::dispatch();
+        RefreshTopicSummaries::dispatchOnCommit();
+    }
+
+    /**
+     * Which client, project and so on it is about, before it is held against
+     * anything: that decides what it is held against.
+     */
+    private function recognise(DocumentVersion $version, Run $run, RunRecorder $steps, DocumentEntities $entities): void
+    {
+        if (! $entities->enabled()) {
+            return;
+        }
+
+        try {
+            $steps->run($run, RunStepType::Entities, fn (): array => $entities->recognise($version, $run));
+        } catch (Throwable $e) {
+            if (! $this->isLastAttempt()) {
+                throw $e;
+            }
+
+            // It is taken to be about the whole organisation, as before.
+            report($e);
+        }
     }
 
     /**

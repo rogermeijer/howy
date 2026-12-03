@@ -40,6 +40,12 @@ enum RunOutcome: string
     /** A later mail of the thread corrected all of it before anyone decided. */
     case Replaced = 'replaced';
 
+    /** Something known already turned out to be about a client, a project and so on. */
+    case Linked = 'linked';
+
+    /** What something is about was corrected, or it was put back. */
+    case Corrected = 'corrected';
+
     /** Nothing to answer or add. */
     case NoAction = 'no_action';
 
@@ -56,6 +62,8 @@ enum RunOutcome: string
             self::Published => __('Added to the knowledge base'),
             self::Rejected => __('Kept out of the knowledge base'),
             self::Replaced => __('Corrected by a later email'),
+            self::Linked => __('Linked'),
+            self::Corrected => __('Corrected'),
             self::NoAction => __('No action'),
         };
     }

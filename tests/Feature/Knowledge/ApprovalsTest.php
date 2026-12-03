@@ -17,6 +17,8 @@ use App\Models\Mailbox;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\ChecksContributions;
+use Tests\Concerns\FakesKnowledgeAi;
 use Tests\Concerns\ReadsMail;
 use Tests\TestCase;
 
@@ -27,7 +29,7 @@ use Tests\TestCase;
  */
 class ApprovalsTest extends TestCase
 {
-    use ReadsMail, RefreshDatabase;
+    use ChecksContributions, FakesKnowledgeAi, ReadsMail, RefreshDatabase;
 
     private Account $account;
 
@@ -37,6 +39,7 @@ class ApprovalsTest extends TestCase
     {
         parent::setUp();
 
+        $this->fakeKnowledgeAi();
         $this->account = Account::factory()->create(['locale' => 'nl']);
         $this->admin = User::factory()->withAccount($this->account)->create();
     }
@@ -50,14 +53,13 @@ class ApprovalsTest extends TestCase
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('knowledge/approvals')
-                ->has('groups', 2)
-                ->where('groups.0.documents.0.versionId', $version->id)
-                ->where('groups.0.documents.0.title', 'Verlofregeling 2027')
-                ->where('groups.0.documents.0.replaces', null)
-                ->where('groups.0.documents.0.sources.0.kind', 'mail')
-                ->where('groups.0.documents.0.sources.0.subject', 'Verlof')
-                ->where('groups.1.mail.emailId', $email->id)
-                ->where('groups.1.statements.0.statement', 'Het kantoor is op 5 december gesloten.')
+                ->has('contributions', 2)
+                ->where('contributions.0.runId', $this->runOf($version)->id)
+                ->where('contributions.0.title', 'Verlofregeling 2027')
+                ->where('contributions.0.documents.0.replaces', null)
+                ->where('contributions.1.runId', $this->runOf($email)->id)
+                ->where('contributions.1.statements', 1)
+                ->where('contributions.1.open', 0)
                 ->where('knowledge.awaitingApproval', 2));
     }
 
@@ -76,10 +78,10 @@ class ApprovalsTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->has('groups', 1)
-                ->where('groups.0.mail.emailId', $email->id)
-                ->where('groups.0.documents.0.versionId', $version->id)
-                ->has('groups.0.statements', 1)
+                ->has('contributions', 1)
+                ->where('contributions.0.runId', $this->runOf($email)->id)
+                ->where('contributions.0.documents.0.title', $version->document->title)
+                ->where('contributions.0.statements', 1)
                 ->where('knowledge.awaitingApproval', 1));
     }
 
@@ -91,8 +93,7 @@ class ApprovalsTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('groups.0.documents.0.versionNumber', 2)
-                ->where('groups.0.documents.0.replaces', 1));
+                ->where('contributions.0.documents.0.replaces', 1));
     }
 
     public function test_only_what_still_waits_is_listed(): void
@@ -103,23 +104,20 @@ class ApprovalsTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->has('groups', 0)
+                ->has('contributions', 0)
                 ->where('knowledge.awaitingApproval', 0));
     }
 
-    public function test_deciding_a_statement_takes_the_mail_off_the_list(): void
+    public function test_approving_takes_the_mail_off_the_list(): void
     {
         $email = $this->mailWaiting('Het kantoor is op 5 december gesloten.');
 
-        $this->actingAs($this->admin)
-            ->from(route('knowledge.approvals'))
-            ->post(route('emails.statements.approve', [$email, Tenancy::for($this->account, fn () => $email->statements()->sole())]))
-            ->assertRedirect(route('knowledge.approvals'));
+        $this->approveOnPage($this->admin, $this->runOf($email))->assertSessionHasNoErrors();
 
         $this->actingAs($this->admin)
             ->get(route('knowledge.approvals'))
             ->assertInertia(fn (Assert $page) => $page
-                ->has('groups', 0)
+                ->has('contributions', 0)
                 ->where('knowledge.awaitingApproval', 0));
     }
 
@@ -143,8 +141,8 @@ class ApprovalsTest extends TestCase
             ->get(route('inbox'))
             ->assertInertia(fn (Assert $page) => $page
                 ->missing('inbox')
-                ->where('threads.data.0.id', $later->id)
-                ->missing('threads.data.0.interpretation.needsReview'));
+                ->where('conversations.data.0.emailId', $later->id)
+                ->missing('conversations.data.0.interpretation.needsReview'));
     }
 
     public function test_only_administrators_approve(): void

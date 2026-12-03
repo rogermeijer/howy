@@ -2,27 +2,27 @@
 
 namespace App\Http\Controllers\Knowledge;
 
+use App\Enums\CorrectionAnswer;
+use App\Enums\CorrectionStatus;
 use App\Enums\FactStatus;
-use App\Enums\SectionChange;
-use App\Enums\TopicReview;
 use App\Facades\Tenancy;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Knowledge\DocumentResource;
 use App\Models\Document;
 use App\Models\DocumentSection;
-use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
-use App\Models\Email;
+use App\Models\EntityLink;
 use App\Models\KnowledgeChunk;
+use App\Models\KnowledgeCorrection;
 use App\Models\KnowledgeFact;
-use App\Models\KnowledgeTopic;
 use App\Models\KnowledgeTopicLink;
 use App\Models\Run;
 use App\Services\Knowledge\Enrichment\SectionEnrichment;
+use App\Services\Knowledge\Entities\EntityAwareness;
+use App\Services\Knowledge\Entities\EntityLinks;
 use App\Services\Knowledge\Facts\FactSourcePresenter;
-use App\Services\Runs\RunError;
+use App\Services\Knowledge\Review\VersionReviewPresenter;
 use App\Services\Runs\RunPresenter;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -38,11 +38,13 @@ class DocumentInspectorController extends Controller
         private readonly FactSourcePresenter $sources,
         private readonly SectionEnrichment $enrichment,
         private readonly RunPresenter $presenter,
+        private readonly VersionReviewPresenter $review,
+        private readonly EntityLinks $entities,
     ) {}
 
     public function show(Request $request, Document $document): Response
     {
-        $document->load(['currentVersion', 'latestVersion.currentRun.steps', 'uploadedBy']);
+        $document->load(['currentVersion', 'latestVersion.currentRun.steps', 'uploadedBy', 'ignoredBy']);
 
         // The version on screen is the one that is live, unless a newer one
         // is in progress or waiting for approval.
@@ -88,9 +90,41 @@ class DocumentInspectorController extends Controller
             ]),
             'section' => fn () => $selectedId ? $this->section($sections->firstWhere('id', $selectedId)) : null,
             'runs' => fn () => $version === null ? [] : $this->runs($version),
-            'review' => fn () => $version === null ? null : $this->review($document, $version),
+            'entities' => fn () => $version === null ? [] : $this->entities->chips($version->entityLinks()->with('entity.type')->get()),
+            // How many of its facts that count are about each of them: they go along when that changes.
+            'entityFacts' => fn () => EntityLink::query()
+                ->whereIn('knowledge_fact_id', KnowledgeFact::query()->where('document_id', $document->id)->whereIn('status', FactStatus::live())->select('id'))
+                ->selectRaw('entity_id, count(*) as facts')
+                ->groupBy('entity_id')
+                ->pluck('facts', 'entity_id')
+                ->map(fn (mixed $count): int => (int) $count)
+                ->all(),
+            'ignored' => $document->isIgnored() ? ['by' => $document->ignoredBy?->name, 'at' => $document->ignored_at?->toIso8601String()] : null,
+            // Being held against what holds where it goes, or waiting for the check page.
+            'correction' => fn () => $this->correction($document),
+            'entityAwareness' => EntityAwareness::enabled(),
+            'waiting' => fn () => $version === null ? null : $this->waiting($version),
             'canManage' => $request->user()->isAdminOf(Tenancy::account()),
         ]);
+    }
+
+    /**
+     * @return array{runId: int|null, waits: bool, restore: bool}|null
+     */
+    private function correction(Document $document): ?array
+    {
+        $correction = KnowledgeCorrection::query()
+            ->where('document_id', $document->id)
+            ->whereIn('status', [CorrectionStatus::Judging, CorrectionStatus::Waiting])
+            ->latest('id')
+            ->first();
+
+        return $correction === null ? null : [
+            'runId' => $correction->run_id,
+            'waits' => $correction->status === CorrectionStatus::Waiting,
+            // Put back, rather than about something else.
+            'restore' => $correction->answer === CorrectionAnswer::Restore,
+        ];
     }
 
     /**
@@ -110,6 +144,22 @@ class DocumentInspectorController extends Controller
     }
 
     /**
+     * It waits for approval: on the page of the mail or upload it came with.
+     *
+     * @return array{runId: int, subject: string|null, misfit: array<string, mixed>|null}|null
+     */
+    private function waiting(DocumentVersion $version): ?array
+    {
+        $run = $version->awaitsApproval() ? $version->currentRun : null;
+
+        return $run === null ? null : [
+            'runId' => $run->id,
+            'subject' => $run->root?->email?->subject,
+            'misfit' => $version->misfit(),
+        ];
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     private function section(?DocumentSection $section): ?array
@@ -122,7 +172,7 @@ class DocumentInspectorController extends Controller
 
         // What it states, also where the fact is cited from somewhere else.
         $facts = KnowledgeFact::query()
-            ->with(['sources.version', 'sources.section', 'relatedFact.document', 'relatedFact.version'])
+            ->with(['sources.version', 'sources.section', 'relatedFact.document', 'relatedFact.version', 'entityLinks.entity.type', 'ignoredBy'])
             ->whereHas('sources', fn ($query) => $query->where('section_id', $section->id))
             ->orderBy('id')
             ->get();
@@ -161,14 +211,16 @@ class DocumentInspectorController extends Controller
                 'id' => $fact->id,
                 'statement' => $fact->statement,
                 'status' => $fact->status->value,
+                'ignored' => $fact->isIgnored() ? ['by' => $fact->ignoredBy?->name, 'at' => $fact->ignored_at?->toIso8601String(), 'withDocument' => $fact->ignored_with_document] : null,
                 // Waiting for approval, what counts is how it compares with what is known.
                 'verdict' => $fact->status === FactStatus::Proposed ? (isset($repeats[$fact->id]) ? 'carried' : ($fact->review_verdict ?? 'unchecked')) : null,
-                'known' => $fact->status === FactStatus::Proposed ? $this->judgedFact($fact)['existing'] : null,
-                'explanation' => $fact->status === FactStatus::Proposed ? $this->readable($fact->review_explanation) : null,
+                'known' => $fact->status === FactStatus::Proposed && $fact->relatedFact !== null ? $this->review->known($fact->relatedFact) : null,
+                'explanation' => $fact->status === FactStatus::Proposed ? $this->review->readable($fact->review_explanation) : null,
                 'validFrom' => $fact->valid_from?->toDateString(),
                 'validUntil' => $fact->valid_until?->toDateString(),
                 'pageFrom' => $fact->page_from,
                 'sources' => $this->sources->present($fact),
+                'entities' => $this->entities->chips($fact->entityLinks),
             ]),
             'topics' => $topics->map(fn (KnowledgeTopicLink $link): array => [
                 'id' => $link->topic->id,
@@ -176,222 +228,5 @@ class DocumentInspectorController extends Controller
                 'origin' => $link->origin->value,
             ]),
         ];
-    }
-
-    /**
-     * What approving this version would change, for the administrator who
-     * decides: what it replaces, which sections differ, what it adds.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function review(Document $document, DocumentVersion $version): ?array
-    {
-        if (! $version->awaitsApproval()) {
-            return null;
-        }
-
-        $previous = $version->previous();
-        $sections = DocumentSection::query()->where('document_version_id', $version->id)->get();
-        $matched = $sections->pluck('previous_section_id')->filter()->unique()->count();
-
-        $topics = KnowledgeTopic::query()
-            ->whereIn('id', KnowledgeTopicLink::query()
-                ->select('topic_id')
-                ->where('linkable_type', 'document_section')
-                ->whereIn('linkable_id', $sections->pluck('id')))
-            ->orderBy('name')
-            ->get();
-
-        $sources = DocumentSource::query()->with(['user', 'email'])->where('document_version_id', $version->id)->orderBy('id')->get();
-
-        // What approving does to the facts of the version this one follows.
-        $plan = $this->enrichment->handOverPlan($version);
-        $repeats = array_map(fn (array $carry): int => $carry['proposed']->id, $plan['carry'] ?? []);
-        $expiring = $plan === null ? [] : $this->expiring($plan['expire'], $version, $repeats);
-        $staying = $plan === null ? [] : array_values(array_map(fn (array $keep): array => [
-            'id' => $keep['fact']->id,
-            'statement' => $keep['fact']->statement,
-            'source' => $this->sources->one($keep['source']->loadMissing(['version', 'section'])),
-        ], array_filter($plan['keep'], fn (array $keep): bool => $keep['elsewhere'])));
-
-        $facts = KnowledgeFact::query()
-            ->with(['section:id,heading_path,ordinal', 'relatedFact.document', 'relatedFact.version'])
-            ->where('document_version_id', $version->id)
-            ->where('status', FactStatus::Proposed)
-            ->whereKeyNot($repeats)
-            ->orderBy('id')
-            ->get();
-
-        return [
-            'replaces' => $previous === null || $previous->id !== $document->current_version_id ? null : $previous->version_number,
-            'previousVersionId' => $previous?->id,
-            // Nothing to compare with: every section is simply there.
-            'firstVersion' => $previous === null,
-            'uploadedBy' => $version->uploadedBy?->name,
-            // Every upload and every mail thread that brought this file.
-            'sources' => $sources->map(fn (DocumentSource $source): array => [
-                'kind' => $source->kind->value,
-                'filename' => $source->filename,
-                'user' => $source->user?->name,
-                'emailId' => $source->email_id,
-                'subject' => $source->email?->subject,
-                'from' => $source->email === null ? null : ($source->email->from_name ?? $source->email->from_email),
-                'context' => $source->context,
-                'createdAt' => $source->created_at?->toIso8601String(),
-            ])->values()->all(),
-            'summary' => $version->summary?->text,
-            'error' => RunError::shown($version->currentRun?->error),
-            'sections' => [
-                'unchanged' => $sections->where('change_type', SectionChange::Unchanged)->count(),
-                'changed' => $sections->where('change_type', SectionChange::Changed)->count(),
-                'added' => $sections->where('change_type', SectionChange::Added)->count(),
-                'removed' => $previous === null ? 0 : max(0, DocumentSection::query()->where('document_version_id', $previous->id)->count() - $matched),
-            ],
-            'placement' => $this->placement($version),
-            // Why it may not belong in this knowledge base.
-            'misfit' => $version->misfit(),
-            'facts' => [
-                'new' => $facts->where('review_verdict', 'new')->count(),
-                'duplicate' => $facts->where('review_verdict', 'duplicate')->count(),
-                'conflict' => $facts->where('review_verdict', 'conflict')->count(),
-                'unchecked' => $facts->whereNull('review_verdict')->count(),
-                'expire' => count($expiring),
-            ],
-            'conflicts' => $facts->where('review_verdict', 'conflict')->map($this->judgedFact(...))->values()->all(),
-            'duplicates' => $facts->where('review_verdict', 'duplicate')->take(20)->map($this->judgedFact(...))->values()->all(),
-            // What approving adds, in the order of the document.
-            'newFacts' => $this->listed($facts->where('review_verdict', 'new')),
-            'uncheckedFacts' => $this->listed($facts->whereNull('review_verdict')),
-            // What goes on approval, and what stays because something else says it too.
-            'expiring' => $expiring,
-            'staying' => $staying,
-            // Said word for word again in a changed section: carries on as it is.
-            'carried' => array_map(fn (array $carry): array => [
-                'id' => $carry['fact']->id,
-                'statement' => $carry['fact']->statement,
-                'sectionId' => $carry['to']->id,
-                'heading' => $carry['to']->heading_path,
-            ], $plan['carry'] ?? []),
-            'folders' => $topics->map(fn (KnowledgeTopic $topic): array => [
-                'id' => $topic->id,
-                'name' => $topic->name,
-                'isNew' => $topic->review_status === TopicReview::New,
-            ])->values()->all(),
-        ];
-    }
-
-    /**
-     * The facts of the previous version that expire on approval, in the order
-     * of that version: whether their section is gone or changed, and the new
-     * fact that takes their place (the same words, else the same subject in
-     * the section it became).
-     *
-     * @param  list<KnowledgeFact>  $facts
-     * @param  list<int>  $repeats  facts of this version that carry an old one on, not new
-     * @return list<array{id: int, statement: string, sectionId: int|null, heading: string|null, sectionRemoved: bool, replacedBy: string|null}>
-     */
-    private function expiring(array $facts, DocumentVersion $version, array $repeats): array
-    {
-        $sections = DocumentSection::query()->whereKey(array_values(array_unique(array_filter(array_map(fn (KnowledgeFact $fact): ?int => $fact->section_id, $facts)))))->get()->keyBy('id');
-        $became = DocumentSection::query()->where('document_version_id', $version->id)->whereNotNull('previous_section_id')->pluck('id', 'previous_section_id');
-        $proposed = KnowledgeFact::query()->where('document_version_id', $version->id)->where('status', FactStatus::Proposed)->whereKeyNot($repeats)->get(['id', 'statement', 'subject', 'section_id', 'content_hash']);
-
-        return array_values(collect($facts)
-            ->sortBy(fn (KnowledgeFact $fact): array => [$sections->get((int) $fact->section_id)->ordinal ?? PHP_INT_MAX, $fact->id])
-            ->map(function (KnowledgeFact $fact) use ($sections, $became, $proposed): array {
-                $now = $became[(int) $fact->section_id] ?? null;
-                $there = $proposed->where('section_id', $now);
-                $replacement = $now === null ? null : ($there->firstWhere('content_hash', $fact->content_hash)
-                    ?? ($fact->subject === null ? null : $there->firstWhere('subject', $fact->subject)));
-
-                return [
-                    'id' => $fact->id,
-                    'statement' => $fact->statement,
-                    'sectionId' => $fact->section_id,
-                    'heading' => $sections->get((int) $fact->section_id)?->heading_path,
-                    'sectionRemoved' => $now === null,
-                    'replacedBy' => $replacement?->statement,
-                ];
-            })
-            ->all());
-    }
-
-    /**
-     * Facts by where they are in the document, with the section they come from.
-     *
-     * @param  Collection<int, KnowledgeFact>  $facts
-     * @return list<array{id: int, statement: string, sectionId: int|null, heading: string|null, omitted: bool}>
-     */
-    private function listed(Collection $facts): array
-    {
-        return array_values($facts
-            ->sortBy(fn (KnowledgeFact $fact): array => [$fact->section->ordinal ?? PHP_INT_MAX, $fact->id])
-            ->map(fn (KnowledgeFact $fact): array => [
-                'id' => $fact->id,
-                'statement' => $fact->statement,
-                'sectionId' => $fact->section_id,
-                'heading' => $fact->section?->heading_path,
-                'omitted' => $fact->review_choice === 'omit',
-            ])
-            ->all());
-    }
-
-    /**
-     * Where the version was put and why, with the document it points at.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function placement(DocumentVersion $version): ?array
-    {
-        $placement = $version->placement;
-
-        if ($placement === null || $placement['kind'] === 'new') {
-            return $placement;
-        }
-
-        $documentId = $placement['document_id'] ?? null;
-
-        return [
-            ...$placement,
-            'title' => $documentId === null ? null : Document::query()->whereKey($documentId)->value('title'),
-        ];
-    }
-
-    /**
-     * A new fact with the known one it duplicates or contradicts, and where
-     * that one comes from.
-     *
-     * @return array<string, mixed>
-     */
-    private function judgedFact(KnowledgeFact $fact): array
-    {
-        $known = $fact->relatedFact;
-        $email = $known?->source_type === 'email' ? Email::query()->whereKey($known->source_id)->first(['id', 'subject']) : null;
-
-        return [
-            'id' => $fact->id,
-            'statement' => $fact->statement,
-            'explanation' => $this->readable($fact->review_explanation),
-            // What the reviewer chose so far, kept until approval.
-            'choice' => in_array($fact->review_choice, ['new', 'keep'], true) ? $fact->review_choice : null,
-            'sectionId' => $fact->section_id,
-            'heading' => $fact->section?->heading_path,
-            'existing' => $known === null ? null : [
-                'statement' => $known->statement,
-                'status' => $known->status->value,
-                'source' => $email !== null
-                    ? ['type' => 'email', 'id' => $email->id, 'title' => (string) $email->subject]
-                    : ['type' => 'document', 'id' => $known->document_id, 'title' => $known->documentTitle(), 'versionNumber' => $known->version?->version_number],
-            ],
-        ];
-    }
-
-    /**
-     * Explanations written before the check stopped naming facts by id read
-     * "fact 182 says": say "the known fact" instead.
-     */
-    private function readable(?string $explanation): ?string
-    {
-        return $explanation === null ? null : (string) preg_replace('/\b(?:fact|feit)\s+#?\d+\b/iu', __('the known fact'), $explanation);
     }
 }

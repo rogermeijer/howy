@@ -26,6 +26,7 @@ tab).
 | embed               | `EmbedChunks`                                        | `text-embedding-3-large` @ 1024 dims; then swaps this version in (`is_current`) → **searchable**                                                                                                            | skipped, searchable by full text          |
 | enrich              | `EnrichDocumentVersion` (+ `CollectEnrichmentBatch`) | carries over unchanged sections; summary + facts per section via the Batch API (or sync)                                                                                                                    | skipped → ready                           |
 | topics, embed_facts | `FinishEnrichment`                                   | document summary, folder tree / filing, fact embeddings → **ready**; queues `RefreshTopicSummaries`                                                                                                         | —                                         |
+| entities            | `FinishEnrichment`                                   | what the document and each fact are about (`DocumentEntities`), when the account keeps track of that; before anything is compared                                                                           | skipped                                   |
 | reconcile           | `FinishEnrichment`                                   | waiting for approval: each new fact against other documents and mail (`FactReconciler`)                                                                                                                     | —                                         |
 | fit                 | `FinishEnrichment`                                   | waiting for approval: the document as a whole against what the knowledge base is about (`DocumentFit`) → **review**                                                                                         | —                                         |
 
@@ -44,32 +45,56 @@ is put together from the version (`approved_at`, `rejected_at`) and its run; nei
 Every new version — uploaded or mailed — is processed in full and then waits (a `confirm_publish` step): its chunks are not
 current and its facts stay `proposed`, so nothing of it is searched. `documents.current_version_id` is the
 **published** version; a new version of a live document leaves the old one answering until it is approved.
-A version waiting for approval opens on its **Review** tab (`DocumentInspectorController::review`,
-`version-review.tsx`); the document's sections and its processing are tabs beside it. A decision bar on top
-holds Approve and Reject. Each choice is saved the moment it is made (`knowledge_facts.review_choice`,
-`knowledge.documents.versions.facts.choice`), so a review can be left and picked up later: per conflict "the new
-fact" (`new`) or "the known fact" (`keep`), and for a new fact "leave out" (`omit`). Approving acts on the saved
-choices and is refused while a conflict has none; left-out facts are never added. Below: conflicts side by side with the known fact and its source, new facts per section, what
-expires, and folded rows for what needs no decision (already known, carried over, stays elsewhere). Picking a
-fact shows where the document says it (`knowledge.documents.facts.source`, `FactPassage`): the section's
-passage with the words marked — the `quote` the enricher copied from the section, kept only when it really
-stands there; for facts from before quotes, the sentence sharing the most names and numbers with the fact.
 
-**One approval place.** Everything that waits — document versions, uploaded or mailed, and the statements mail
-would add or change — is listed on _Knowledge base → Ready for approval_ (`knowledge.approvals`,
-`ApprovalController`, `ApprovalQueue`): the runs with a step that waits, what one mail brought together. A document is
-judged on its own page; a mail's statements are approved or rejected right there. The top bar's knowledge base count
-and the banner on the knowledge page count the mails and uploads something of waits (`knowledge.awaitingApproval`,
-admins only). The mail itself shows as waiting too ("Action required", or "Waiting for approval" for who cannot act
-on it).
+**The check page.** What one mail or upload brought is checked on **one** page, `knowledge/approvals/{run}`
+(`knowledge.contributions.show`, `ContributionController`, `pages/knowledge/contribution.tsx`), and nowhere else. It is
+known by the run at the top (reading the mail, or learning from the upload); any other run of it, replaced ones too,
+leads there. _Ready for approval_ (`knowledge.approvals`) is a list of links; the document's page, the thread and
+the inbox say that something waits and link to it. Everyone in the account reads the page, its administrators decide. The
+top bar's count and the banner on the knowledge page count the mails and uploads something of waits
+(`ApprovalQueue`, `knowledge.awaitingApproval`, admins only).
+
+`App\Services\Knowledge\Review\Contribution`:
+
+- `Contributions` finds what belongs to one: the mail's text (by mail, since an earlier reading's statements wait on
+  until the new reading learned something), its documents, and an attachment added by hand to a mail Howy did not read.
+- `ContributionClaims` works out what each claim comes to. **Howy suggests, a person's choice goes before it, and only
+  where both are missing must someone choose**: a flagged statement and a section that does not belong are left out, a
+  misfit is left out as a whole, the conflict check says which side holds (`statements.holds`,
+  `knowledge_facts.review_holds`: `new`, `known`, or null when it cannot tell). Choices are saved as they are made
+  (`statements.choice`, `knowledge_facts.review_choice`, `document_versions.review_choice` and `left_out`) and approve
+  nothing. Everything against one known fact is one choice, also a claim of the mail against its own document; the same
+  claim in both is shown once and left out of both; of two versions of a document only the newest can go in.
+- `ContributionReview` approves the whole: text before documents, in one transaction, all of it or nothing. The page
+  sends the fingerprints of what it showed (`seen`); when something is different by then, nothing is decided. Leaving
+  out a whole document is confirmed, because its file goes. What is still being processed is not touched, and follows
+  on the same page.
+- What is about one client or project does not contradict a rule of the whole organisation: it is an exception, shown next
+  to the rule and added like anything new ([`entities.md`](entities.md)).
+- `ClaimRelease`: what was "already known" only from something that is turned down, or contradicted it, stands on its
+  own from then on and waits; also when that was another mail or upload.
+
+A fact opens where the document says it (`knowledge.documents.facts.source`, `FactPassage`): the section's passage with
+the words marked — the `quote` the enricher copied from the section, kept only when it really stands there; for facts
+from before quotes, the sentence sharing the most names and numbers with the fact. A fact left out is not added; the
+text it stands in is still found. A **section** left out is not found either: `document_versions.left_out` keeps its
+content hash, `makeCurrent` and processing again leave its chunks out of search, its facts are not taken again, and the
+next version has it left out as a suggestion.
 
 `DocumentReview::approve` publishes in one transaction: chunks swap (`DocumentVersion::makeCurrent`), the
 previous version hands over (`SectionEnrichment::handOver`: unchanged facts move, the rest expire and are
 superseded), facts become `core` (core document) or `supplementary`, a contradicted fact expires — unless the
-reviewer keeps it, then the new fact goes. An older draft of the same document is turned down; a newer one is
+known one is kept, then the new fact goes. Only a fact that still waits replaces anything. An older draft of the same document is turned down; a newer one is
 processed again against what is now live. `reject` removes everything the version brought but keeps the row
-with `rejected_at` and its run, so the same file sent again is recognised and stays out; uploading it again on purpose is a new
-decision. A document with only rejected versions is not listed.
+with `rejected_at` and its run, so the same file sent again is recognised. A document with only rejected versions is not listed.
+
+**Turning down goes for that time.** A file a person turned down (`DocumentVersion::wasTurnedDown`) is put before them
+again when someone means it: it is mailed to Howy itself, its mail or its own run is run again, an administrator
+presses _Process it anyway_ (thread, a run's sheet, check page), or it is uploaded. Only copied along, it stays out, and says
+so: "Rejected before by … on …", never "already known" (`EmailAttachment::standing`). `DocumentIntake::takeInAgain`
+brings the same version back with its file, fetched from the mailbox, in a new run; the runs it had stay, so who turned it
+down can still be seen, also while it waits again. What Howy left out by itself (it has a `rejection_reason`: decoration,
+an older draft) only comes back by hand. Without the mailbox, uploading is what is left.
 
 ## What it is about, and what belongs in it
 
@@ -97,9 +122,10 @@ replace) against the profile, the folders and the published documents. `document
 no say: "our privacy policy" is no evidence. With no profile, nothing is judged; a call that fails leaves the document
 reviewable without it. A new or changed subject of the organisation itself is no reason for doubt.
 
-It decides nothing. A doubt or misfit is shown on the review, in the approvals, at the attachment in the thread and on
-the run; approving a misfit has to be confirmed (`confirm_misfit`, checked in `DocumentReviewController`). When the
-profile changes, what waits is judged again. The mail classifier gets the profile too, as context: it sets aside an
+It suggests and decides nothing: on the check page a misfit has "leave out" filled in, and so have the sections that do
+not belong of a document that otherwise fits or may fit; someone can take them in. A doubt or misfit is also shown in
+the approvals, at the attachment in the thread, on the document and on the run. When the profile changes, what waits is
+judged again. The mail classifier gets the profile too, as context: it sets aside an
 attachment that beyond doubt has nothing to do with the organisation, and flags a statement about another one.
 
 ## Knowledge base language
@@ -152,6 +178,15 @@ so a removed document can still be named.
   stated elsewhere too always stays, cited from there. One stated only there is kept ("keep": it keeps counting
   and names the removed document) or removed ("remove"). Proposed and expired facts go with the document either
   way (`FactSources::release`).
+- **Ignored**: what someone said does not belong here, a fact (`FactStatus::Ignored`) or a whole document
+  (`documents.ignored_at`). It is kept and shown with who and when, but counts nowhere: not searched, not answered
+  from, not held against what comes in, not in summaries or the profile. Use `FactStatus::live()` for what counts and
+  `gone()` for what does not; a test refuses a new `'!=', FactStatus::Expired`. Ignoring a document takes its passages
+  out of search (`makeCurrent()` keeps them out, also when processed again) and the facts only it states
+  (`FactSources::onlyIn`), marked `ignored_with_document`; a fact stated elsewhere too still holds. Putting back is a
+  correction that is judged first (`IgnoredKnowledge`, `KnowledgeCorrections::restore`). A new version of an ignored
+  document waits like any other, with "leave out" filled in; approving it takes the document and what it took along back
+  in.
 - **Pages**: a folder lists every fact stated in its sections; a section in the inspector lists what it states,
   with the other places as "Also in"; search shows the cited source and how many more there are.
 
@@ -159,14 +194,14 @@ so a removed document can still be named.
 
 Nothing is processed or added twice. Each unit has a fingerprint, and what is known is context, never a source:
 
-| Unit              | Fingerprint                                                                                    | When it was seen before                                                                        |
-| ----------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| file              | `document_versions.sha256` (rejected ones included)                                            | an upload is refused; a mail is added as one more `document_sources` row, nothing is processed |
-| file content      | `document_versions.text_sha256`                                                                | a re-exported copy by mail is mapped to the existing version; an upload gets a hint            |
-| document          | section `content_hash` overlap (≥ `placement.min_section_overlap`) or the file name's stem     | a mailed file becomes the next version, so only what changed is processed and reviewed         |
-| mail message      | `message_id_header` across the account's mailboxes                                             | the same mail in a second mailbox is not read again (`skip_reason`)                            |
-| paragraph / quote | `email_fingerprints` (normalised: letters and digits only, per paragraph and whole message)    | left out of the text the classifier gets; a mail with nothing new makes **no AI call**         |
-| statement         | `content_hash`, then the nearest facts — published and **pending** — via `FactConflictChecker` | `duplicate` (not proposed again) or `conflict` (shown side by side)                            |
+| Unit              | Fingerprint                                                                                    | When it was seen before                                                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| file              | `document_versions.sha256` (rejected ones included)                                            | an upload is refused; a mail is added as one more `document_sources` row, nothing is processed; turned down before: see above |
+| file content      | `document_versions.text_sha256`                                                                | a re-exported copy by mail is mapped to the existing version; an upload gets a hint                                           |
+| document          | section `content_hash` overlap (≥ `placement.min_section_overlap`) or the file name's stem     | a mailed file becomes the next version, so only what changed is processed and reviewed                                        |
+| mail message      | `message_id_header` across the account's mailboxes                                             | the same mail in a second mailbox is not read again (`skip_reason`)                                                           |
+| paragraph / quote | `email_fingerprints` (normalised: letters and digits only, per paragraph and whole message)    | left out of the text the classifier gets; a mail with nothing new makes **no AI call**                                        |
+| statement         | `content_hash`, then the nearest facts — published and **pending** — via `FactConflictChecker` | `duplicate` (not proposed again) or `conflict` (shown side by side)                                                           |
 
 `MailNovelty` splits a mail into its new text (paragraphs read before replaced by `[…]`), known quotes
 (context) and unseen quotes (a source). Fingerprints are written once what a mail says was learned (`read`), when history is
@@ -187,6 +222,7 @@ chunks and facts have a `source` so mail-derived knowledge can share the same in
   `php artisan knowledge:reembed`. Changing only the model needs just the command.
 - `knowledge_topics.path` is an `ltree` of ids (`12.45.88`): subtree queries are `path <@ '12.45'`. Depth is at
   most `knowledge.topics.max_depth` (3), enforced by a check constraint and by `TopicTree`.
+- What knowledge is about, a client or a project, is in `entity_links`: see [`entities.md`](entities.md).
 
 ## Search
 
@@ -195,7 +231,8 @@ chunks and facts have a `source` so mail-derived knowledge can share the same in
 search found must also clear `min_similarity_vector_only`, 0.45) and full text (OR of the
 question's words, `ts_rank_cd`) — and fuses the ranks with reciprocal rank fusion (k = 60). Hits widen to their
 whole section when it fits, else to the hit and its neighbours, until `maxTokens`. Facts are ranked the same
-way and count against the budget first. Filters: document type, effective date, fact status, folder subtree.
+way and count against the budget first. Filters: document type, effective date, fact status, folder subtree, and what it
+is about ([`entities.md`](entities.md)).
 
 **Tenancy**: the query is built only from `KnowledgeChunk` / `KnowledgeFact` Eloquent builders, so the account
 scope is in every subquery; the fusion step selects from those subqueries, never from a table. Raw SQL
@@ -218,7 +255,9 @@ no batch support).
 
 What leaves the application: document text (and, for scanned pages, those pages), images shared as documents,
 attachment file names, what the knowledge base is about, earlier mails of a mail's thread as context, and the senders' names and dates of those and of
-quoted history (addresses masked) — never account or
+quoted history (addresses masked), and, while it keeps track of clients and projects, the kinds with what the account wrote of them, the names, other names and
+descriptions of the ones a text may be about with a few of their facts, what people said before of a name, and the mail's date
+— never their mail domains, addresses or codes, account or
 user names, ids or addresses. `OPENAI_STORE=false` is the default.
 
 | Setting                                                  | Default                                            |
@@ -280,8 +319,8 @@ forwarded `.eml`), downloads the rest and hashes it. A file the knowledge base h
 more source — the thread is linked to the existing document, nothing is processed again. The new ones are
 listed in the prompt; the classifier decides per attachment (`knowledge` / `ignore`, with a reason), and
 knowledge goes through `DocumentIntake` and waits for approval like an upload, its facts proposed like a
-mail's, in a `learn` run of its own under the mail's. The decision is kept in `email_attachments`; an admin can add a left-out attachment by hand
-(`emails.attachments.store`). The document waits in the approvals. The
+mail's, in a `learn` run of its own under the mail's. The decision is kept in `email_attachments`; an admin can add a left-out or
+turned-down attachment by hand (`emails.attachments.store`). The document waits in the approvals. The
 classifier never makes a statement that only announces or describes an attachment ("the new handbook is
 attached"): a mail whose point is to send a file has no statements, its attachments carry the content.
 
@@ -292,9 +331,8 @@ are marked `from_history`; longer — or a mail longer than `mail.document_min_c
 through the pipeline and review like any other.
 
 **Review.** Nothing from mail reaches the knowledge base by itself: every new or conflicting statement waits
-(a `confirm_statements` step) until an administrator of the account approves or rejects it in the
-knowledge base's approvals (`EmailStatementController`, `StatementReview`); the thread page only shows that it
-waits. Approving a new statement makes its fact `supplementary`; approving a conflict adds it and expires the
+(a `confirm_statements` step) until an administrator of the account approves it with the rest of what the mail
+brought, on the check page (`ContributionReview`, `StatementReview`); the thread page only shows that it waits. Approving a new statement makes its fact `supplementary`; approving a conflict adds it and expires the
 fact it contradicts (`superseded_by_id`); rejecting removes the proposed fact.
 
 The run records where it stands and what came of it (`RunOutcome`: `answered`, `not_found`, `unsure`, `added`,
@@ -411,7 +449,7 @@ sudo -u postgres psql -d cc -c 'CREATE EXTENSION IF NOT EXISTS vector; CREATE EX
 
 `php artisan knowledge:export-seed` snapshots every account's processed knowledge base — originals, extracted
 text, sections, chunks with context lines and embeddings (packed float32), summaries, facts, folders, links,
-runs with their steps and usage — into `database/seeders/data/knowledge/{account}.json.gz` plus `files/`.
+runs with their steps and usage, clients and projects with what is linked to them — into `database/seeders/data/knowledge/{account}.json.gz` plus `files/`.
 `KnowledgeSeeder` (called from `DatabaseSeeder`) restores each snapshot into the account with the same name,
 with new ids and every reference remapped, so `php artisan migrate:fresh --seed` gives back a ready knowledge
 base in seconds without a single AI call. An account that already has documents is skipped.

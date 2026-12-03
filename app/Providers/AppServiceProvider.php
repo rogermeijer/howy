@@ -7,6 +7,7 @@ use App\Models\Document;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\Email;
+use App\Models\Entity;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeProfile;
 use App\Models\KnowledgeTopic;
@@ -82,6 +83,7 @@ class AppServiceProvider extends ServiceProvider
             'user' => User::class,
             'email' => Email::class,
             'document' => Document::class,
+            'entity' => Entity::class,
             'document_version' => DocumentVersion::class,
             'document_section' => DocumentSection::class,
             'knowledge_fact' => KnowledgeFact::class,

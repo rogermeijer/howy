@@ -8,6 +8,8 @@ use App\Models\Document;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\Email;
+use App\Models\EntityLink;
+use App\Models\EntityMentionTarget;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeFactSource;
 use App\Models\KnowledgeTopicLink;
@@ -78,7 +80,25 @@ class FactSources
             }
         }
 
+        $this->moveLinks($duplicate, $known);
         $this->forget($duplicate);
+    }
+
+    /**
+     * What a fact that goes was about, the one that stays is about too.
+     */
+    private function moveLinks(KnowledgeFact $from, KnowledgeFact $to): void
+    {
+        foreach ($from->entityLinks()->get() as $link) {
+            EntityLink::query()->firstOrCreate(
+                ['entity_id' => $link->entity_id, 'knowledge_fact_id' => $to->id],
+                $link->only(['origin', 'confidence', 'created_by_user_id']),
+            );
+        }
+
+        foreach ($from->mentionTargets()->get() as $target) {
+            EntityMentionTarget::query()->firstOrCreate(['entity_mention_id' => $target->entity_mention_id, 'knowledge_fact_id' => $to->id]);
+        }
     }
 
     /**
@@ -116,7 +136,7 @@ class FactSources
 
             $moved += KnowledgeFact::query()
                 ->where('section_id', $previousSectionId)
-                ->where('status', '!=', FactStatus::Expired)
+                ->whereNot('status', FactStatus::Expired)
                 ->update([
                     'section_id' => $section->id,
                     'document_version_id' => $version->id,
@@ -149,6 +169,7 @@ class FactSources
                 $fact->update([...$place, 'source_type' => 'document_version', 'source_id' => $version->id, 'document_id' => $version->document_id]);
             }
 
+            $this->moveLinks($proposed, $fact);
             $this->forget($proposed);
             $moved++;
         }
@@ -221,6 +242,29 @@ class FactSources
         }
 
         return ['only' => $only, 'elsewhere' => $elsewhere];
+    }
+
+    /**
+     * The facts that count that a document alone states: what goes when it
+     * is set aside. One stated somewhere else that counts too still holds
+     * from there.
+     *
+     * @return list<KnowledgeFact>
+     */
+    public function onlyIn(Document $document): array
+    {
+        $ignored = Document::query()->whereNotNull('ignored_at')->pluck('id')->all();
+        $facts = [];
+
+        foreach ($this->stillIn('document_id', $document->id) as [$fact, , $elsewhere]) {
+            $holding = $elsewhere->reject(fn (KnowledgeFactSource $source): bool => in_array($source->document_id, $ignored, true));
+
+            if ($holding->isEmpty() && in_array($fact->status, self::LIVE, true)) {
+                $facts[] = $fact;
+            }
+        }
+
+        return $facts;
     }
 
     /**
@@ -303,7 +347,7 @@ class FactSources
     {
         $facts = KnowledgeFact::query()
             ->with('sources')
-            ->when(! $withExpired, fn ($query) => $query->where('status', '!=', FactStatus::Expired))
+            ->when(! $withExpired, fn ($query) => $query->whereNot('status', FactStatus::Expired))
             ->where(fn ($query) => $query
                 ->where($column, $id)
                 ->orWhereHas('sources', fn ($sources) => $sources->where($column, $id)))

@@ -29,12 +29,14 @@ export type InterpretationSource = {
     sectionId: number | null;
     headingPath: string | null;
     page: number | null;
+    /** What it is about, by name; nothing is the whole organisation. */
+    about?: string[];
 };
 
 export type InterpretedStatement = {
     id: number;
     statement: string;
-    verdict: 'new' | 'duplicate' | 'conflict';
+    verdict: 'new' | 'duplicate' | 'conflict' | 'exception';
     factId: number | null;
     existingStatement: string | null;
     existingSource: InterpretationSource | null;
@@ -67,6 +69,13 @@ export type ReadingDecision = {
 };
 
 /** An attachment of a mail and what became of it. */
+/** Who kept a file out of the knowledge base, or why Howy did. */
+export type KeptOut = {
+    by: string | null;
+    at: string | null;
+    reason: string | null;
+};
+
 export type MailAttachment = {
     index: number;
     filename: string;
@@ -83,6 +92,7 @@ export type MailAttachment = {
         title: string;
         versionNumber: number;
         status: string;
+        keptOut: KeptOut | null;
         misfit: Misfit | null;
     } | null;
 };

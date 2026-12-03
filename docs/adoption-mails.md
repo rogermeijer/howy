@@ -207,7 +207,7 @@ the mail came from, three times an hour at most, and not while that mailbox need
   sender keeps it, takes it back, or says it is not right with a correction (`SenderFeedback`). One still
   waiting for approval is rejected at once, as by the sender. One already in the knowledge base, and any
   correction, waits for an admin (kept on the `Statement`, with a `confirm_sender_request` step on its run): it shows
-  on the mail and in the approvals, counts in their badge, and is marked done there.
+  on the mail and on its check page, counts in the approvals' badge, and is marked done on the check page.
 
 ## Sending and the mail log
 

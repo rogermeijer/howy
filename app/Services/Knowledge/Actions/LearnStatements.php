@@ -12,8 +12,10 @@ use App\Models\KnowledgeFact;
 use App\Models\Run;
 use App\Models\Statement;
 use App\Models\User;
+use App\Services\Knowledge\Entities\EntityScope;
 use App\Services\Knowledge\Facts\FactWriter;
 use App\Services\Knowledge\KnowledgeLanguage;
+use App\Services\Knowledge\Review\ClaimRelease;
 use App\Services\Knowledge\Review\FactReconciler;
 use App\Services\Knowledge\Search\FactHit;
 use App\Services\Knowledge\Search\KnowledgeSearch;
@@ -34,7 +36,7 @@ use Illuminate\Support\Facades\DB;
  * one proposed and nobody decided on goes, what someone did decide stays
  * decided.
  *
- * @phpstan-type Judged array{verdict: StatementVerdict, fact: KnowledgeFact|null, existing: KnowledgeFact|null, explanation: string|null}
+ * @phpstan-type Judged array{verdict: StatementVerdict, fact: KnowledgeFact|null, existing: KnowledgeFact|null, explanation: string|null, holds?: 'new'|'known'|null}
  */
 class LearnStatements
 {
@@ -44,6 +46,7 @@ class LearnStatements
         private readonly FactWriter $facts,
         private readonly RunLedger $ledger,
         private readonly RunRecorder $steps,
+        private readonly ClaimRelease $claims,
     ) {}
 
     /**
@@ -57,7 +60,7 @@ class LearnStatements
             return $run->outcome;
         }
 
-        $statements = $run->statements()->with('corrects')->get();
+        $statements = $run->statements()->with(['corrects', ...EntityScope::LOADS])->get();
         $judged = [];
 
         $this->steps->run($run, RunStepType::Check, function () use ($statements, $source, $locale, &$judged): array {
@@ -76,7 +79,7 @@ class LearnStatements
 
                 $outcome = match (true) {
                     $statements->contains('verdict', StatementVerdict::Conflict) => RunOutcome::Conflict,
-                    $statements->contains('verdict', StatementVerdict::New) => RunOutcome::Added,
+                    $statements->contains(fn (Statement $statement): bool => $statement->verdict?->adds() === true) => RunOutcome::Added,
                     default => RunOutcome::Duplicate,
                 };
 
@@ -97,6 +100,60 @@ class LearnStatements
         $this->facts->embed($source, $written);
 
         return $outcome;
+    }
+
+    /**
+     * A name in them turned out to mean something else: held against what is
+     * known of that, and proposed as it comes out now. What nobody can decide
+     * on any more is left alone, and a choice made about it goes.
+     *
+     * @param  Collection<int, Statement>  $statements
+     */
+    public function judgeAgain(Run $run, Collection $statements): void
+    {
+        $email = $run->email;
+
+        if ($email === null) {
+            return;
+        }
+
+        $statements->load(['corrects', ...EntityScope::LOADS]);
+        $judged = $this->judge($statements, $email, KnowledgeLanguage::locale()->value);
+        $written = [];
+
+        DB::transaction(function () use ($run, $email, $statements, $judged, &$written): void {
+            foreach ($statements as $statement) {
+                $judgement = $judged[$statement->id];
+                $proposed = $statement->fact?->status === FactStatus::Proposed ? $statement->fact : null;
+
+                $statement->update([
+                    'verdict' => $judgement['verdict'],
+                    'existing_fact_id' => $judgement['existing']?->id,
+                    'existing_statement' => $judgement['existing']?->statement,
+                    'explanation' => filled($judgement['explanation']) ? $judgement['explanation'] : null,
+                    'holds' => $judgement['holds'] ?? null,
+                    'choice' => null,
+                    'review' => $judgement['verdict'] === StatementVerdict::Duplicate ? null : StatementReviewStatus::Pending,
+                ]);
+
+                if ($judgement['verdict']->adds()) {
+                    if ($proposed === null) {
+                        $fact = $this->facts->write($email, [$statement], FactStatus::Proposed, $email->received_at?->toDateString())[0];
+                        $statement->update(['fact_id' => $fact->id]);
+                        $written[] = $fact;
+                    }
+                } elseif ($proposed !== null) {
+                    // What was only known from it, or held against it, stands on its own.
+                    $this->claims->release([$proposed->id]);
+                    $statement->update(['fact_id' => null]);
+                    $proposed->delete();
+                }
+            }
+
+            $this->settleConfirmation($run);
+        });
+
+        $this->facts->embed($email, $written);
     }
 
     /**
@@ -148,9 +205,12 @@ class LearnStatements
         $passing = $this->passing($statements, $source);
 
         foreach ($statements->values() as $index => $statement) {
+            $about = EntityScope::names($statement);
+
             $known = KnowledgeFact::query()
+                ->inScope(array_keys($about))
                 ->where('content_hash', $statement->content_hash)
-                ->where('status', '!=', FactStatus::Expired)
+                ->whereNotIn('status', FactStatus::gone())
                 ->whereKeyNot($passing)
                 ->orderByRaw('case when source_type = ? and source_id = ? then 0 else 1 end', [$source->getMorphClass(), $source->getKey()])
                 ->first();
@@ -177,6 +237,7 @@ class LearnStatements
                 'statement' => $statement->statement,
                 'valid_from' => $statement->valid_from?->toDateString(),
                 'candidates' => $candidates,
+                'about' => $about,
             ];
         }
 
@@ -187,6 +248,7 @@ class LearnStatements
                     'fact' => null,
                     'existing' => $judgement['existing'],
                     'explanation' => $judgement['explanation'],
+                    'holds' => $judgement['holds'],
                 ];
             }
         }
@@ -218,25 +280,33 @@ class LearnStatements
     /**
      * The facts most like a statement, as the conflict check's comparison set:
      * published, and pending in another mail or document, so the same claim
-     * is not proposed twice. A fact it corrects is always one of them.
+     * is not proposed twice. Those about the same come first, then the rules
+     * of the whole organisation. A fact it corrects is always one of them.
      *
      * @param  list<int>  $passing
      * @return list<KnowledgeFact>
      */
     private function candidates(Statement $statement, array $passing): array
     {
-        $hits = array_filter(
-            $this->search->search(new SearchQuery(
-                $statement->statement,
-                factStatuses: [FactStatus::Core, FactStatus::Supplementary, FactStatus::Proposed],
-                maxTokens: 500,
-                // Statements and facts are in the knowledge base's language.
-                language: KnowledgeLanguage::searchConfiguration(),
-            ))->facts,
-            fn (FactHit $hit): bool => ! in_array($hit->id, $passing, true),
-        );
+        $about = EntityScope::ids($statement);
+        $hits = [];
 
-        $ids = array_map(fn (FactHit $hit): int => $hit->id, array_slice(array_values($hits), 0, (int) config('knowledge.mail.conflict_candidates')));
+        foreach ($about === [] ? [[]] : [$about, []] as $scope) {
+            $hits = [...$hits, ...array_filter(
+                $this->search->search(new SearchQuery(
+                    $statement->statement,
+                    factStatuses: [...FactStatus::live(), FactStatus::Proposed],
+                    maxTokens: 500,
+                    // Statements and facts are in the knowledge base's language.
+                    language: KnowledgeLanguage::searchConfiguration(),
+                    entityIds: $scope,
+                    companyWide: $scope === [],
+                ))->facts,
+                fn (FactHit $hit): bool => ! in_array($hit->id, $passing, true),
+            )];
+        }
+
+        $ids = array_map(fn (FactHit $hit): int => $hit->id, array_slice($hits, 0, (int) config('knowledge.mail.conflict_candidates')));
         $corrected = $statement->corrects?->fact_id;
 
         if ($corrected !== null && ! in_array($corrected, $passing, true)) {
@@ -247,7 +317,7 @@ class LearnStatements
             return [];
         }
 
-        $facts = KnowledgeFact::query()->whereKey($ids)->where('status', '!=', FactStatus::Expired)->get()->keyBy('id');
+        $facts = KnowledgeFact::query()->with(EntityScope::LOADS)->whereKey($ids)->whereNotIn('status', FactStatus::gone())->get()->keyBy('id');
 
         return array_values(array_filter(array_map(fn (int $id): ?KnowledgeFact => $facts->get($id), $ids)));
     }
@@ -270,6 +340,7 @@ class LearnStatements
                 'existing_fact_id' => $judgement['existing']?->id,
                 'existing_statement' => $judgement['existing']?->statement,
                 'explanation' => filled($judgement['explanation']) ? $judgement['explanation'] : null,
+                'holds' => $judgement['holds'] ?? null,
                 // What would change the knowledge base waits for a person.
                 'review' => $judgement['verdict'] === StatementVerdict::Duplicate ? null : StatementReviewStatus::Pending,
             ]);
@@ -278,7 +349,7 @@ class LearnStatements
             $statement->save();
         }
 
-        $new = $statements->filter(fn (Statement $statement): bool => $statement->verdict === StatementVerdict::New && $statement->fact_id === null && $statement->isPending());
+        $new = $statements->filter(fn (Statement $statement): bool => $statement->verdict?->adds() === true && $statement->fact_id === null && $statement->isPending());
         $facts = $this->facts->write($source, array_values($new->all()), FactStatus::Proposed, $validFrom);
 
         foreach ($new->values() as $index => $statement) {

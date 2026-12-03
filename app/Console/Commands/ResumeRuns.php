@@ -6,6 +6,8 @@ use App\Enums\EmailSource;
 use App\Enums\RunKind;
 use App\Enums\RunStatus;
 use App\Facades\Tenancy;
+use App\Jobs\Knowledge\JudgeCorrection;
+use App\Jobs\Knowledge\LinkKnowledge;
 use App\Jobs\Knowledge\ProcessDocumentVersion;
 use App\Jobs\Mail\AnswerFromMail;
 use App\Jobs\Mail\InterpretEmail;
@@ -66,6 +68,18 @@ class ResumeRuns extends Command
     {
         if ($run->documentVersion !== null) {
             ProcessDocumentVersion::dispatch($run->documentVersion->id, $run->id);
+
+            return true;
+        }
+
+        if ($run->kind === RunKind::Link) {
+            LinkKnowledge::dispatch($run->id);
+
+            return true;
+        }
+
+        if ($run->kind === RunKind::Correct) {
+            JudgeCorrection::dispatch($run->id);
 
             return true;
         }

@@ -63,8 +63,8 @@ class EmailInterpretationIsolationTest extends TestCase
         $this->actingAs($user)
             ->get(route('inbox'))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('threads.data.0.interpretation.status', 'action_required')
-                ->where('threads.data.0.interpretation.outcome', 'conflict'));
+                ->where('conversations.data.0.interpretation.status', 'action_required')
+                ->where('conversations.data.0.interpretation.outcome', 'conflict'));
 
         $this->actingAs($user)
             ->get(route('emails.show', $email))
@@ -102,7 +102,7 @@ class EmailInterpretationIsolationTest extends TestCase
         $this->actingAs($user)->get(route('emails.show', $email))->assertNotFound();
         $this->actingAs($user)
             ->get(route('inbox'))
-            ->assertInertia(fn (Assert $page) => $page->has('threads.data', 0));
+            ->assertInertia(fn (Assert $page) => $page->has('conversations.data', 0));
     }
 
     public function test_a_run_takes_its_account_from_the_context(): void

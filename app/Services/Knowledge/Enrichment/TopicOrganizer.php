@@ -3,7 +3,6 @@
 namespace App\Services\Knowledge\Enrichment;
 
 use App\Enums\KnowledgeOrigin;
-use App\Enums\TopicKind;
 use App\Enums\TopicReview;
 use App\Models\Document;
 use App\Models\DocumentSection;
@@ -212,7 +211,6 @@ class TopicOrganizer
 
         $topic = KnowledgeTopic::create([
             'parent_id' => $parent?->id,
-            'kind' => $parent->kind ?? TopicKind::Theme,
             'name' => $name,
             'slug' => $slug,
             'description' => $description,
@@ -242,7 +240,6 @@ class TopicOrganizer
 
         return [KnowledgeTopic::create([
             'parent_id' => $parent?->id,
-            'kind' => $parent->kind ?? TopicKind::Theme,
             'name' => $name,
             'description' => $description,
             'origin' => KnowledgeOrigin::Manual,

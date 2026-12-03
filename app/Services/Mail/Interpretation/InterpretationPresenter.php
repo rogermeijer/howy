@@ -188,7 +188,7 @@ class InterpretationPresenter
 
     /**
      * @param  Citation  $citation
-     * @return array{type: string, id: int, title: string, sectionId: int|null, headingPath: string|null, page: int|null}
+     * @return array{type: string, id: int, title: string, sectionId: int|null, headingPath: string|null, page: int|null, about: list<string>}
      */
     public function citation(array $citation): array
     {
@@ -199,6 +199,7 @@ class InterpretationPresenter
             'sectionId' => $citation['section_id'],
             'headingPath' => $citation['heading_path'],
             'page' => $citation['page'],
+            'about' => $citation['about'] ?? [],
         ];
     }
 

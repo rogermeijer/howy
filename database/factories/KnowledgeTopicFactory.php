@@ -3,7 +3,6 @@
 namespace Database\Factories;
 
 use App\Enums\KnowledgeOrigin;
-use App\Enums\TopicKind;
 use App\Enums\TopicReview;
 use App\Models\KnowledgeTopic;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -23,7 +22,6 @@ class KnowledgeTopicFactory extends Factory
     {
         return [
             'name' => rtrim(fake()->unique()->sentence(2), '.'),
-            'kind' => TopicKind::Theme,
             'origin' => KnowledgeOrigin::Ai,
             'review_status' => TopicReview::Approved,
             'summary_stale' => false,

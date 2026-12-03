@@ -14,6 +14,12 @@ enum AttachmentDecision: string
     /** Already in the knowledge base: the mail is added as one more source. */
     case Known = 'known';
 
+    /**
+     * Known, but kept out: in the knowledge base it is not. Never stored; a
+     * file that is taken in again is no longer it (EmailAttachment::standing).
+     */
+    case Rejected = 'rejected';
+
     /** Judged not to be knowledge: an invoice, a CV, a logo. */
     case Ignored = 'ignored';
 
@@ -33,6 +39,7 @@ enum AttachmentDecision: string
         return match ($this) {
             self::New => __('Taken in'),
             self::Known => __('Already in the knowledge base'),
+            self::Rejected => __('Rejected before'),
             self::Ignored => __('Not added'),
             self::Unsupported => __('Cannot be read'),
             self::TooLarge => __('Too large'),

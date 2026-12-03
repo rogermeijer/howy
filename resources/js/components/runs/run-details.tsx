@@ -3,11 +3,13 @@ import { CircleHelp, Sparkles } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { formatCost, formatLatency } from '@/components/admin/format';
 import { Confidence } from '@/components/cc/confidence';
+import { AboutTags } from '@/components/knowledge/entities/about-tags';
 import { Tag } from '@/components/cc/tag';
 import {
     EmailSourceChip,
     SourceChip,
 } from '@/components/knowledge/source-chip';
+import { ProcessAnyway, useKeptOut } from '@/components/mail/kept-out';
 import { RatingTag } from '@/components/mail/rating-tag';
 import { SenderRequestNote } from '@/components/mail/sender-request';
 import { SourceLink, StatementCard } from '@/components/mail/statement-card';
@@ -18,6 +20,7 @@ import { useTranslations } from '@/hooks/use-translations';
 import aiCalls from '@/routes/admin/ai';
 import documentRoutes from '@/routes/knowledge/documents';
 import type {
+    Auth,
     InterpretationSource,
     InterpretedStatement,
     LocalizationProps,
@@ -27,32 +30,13 @@ import type {
 /**
  * What a run was given, what it decided and why, and what came of it.
  */
-export function RunDetails({
-    details,
-    inThread = false,
-    decision,
-}: {
-    details: Details;
-    /** Between the emails of its thread: those are not repeated. */
-    inThread?: boolean;
-    /** What an administrator can decide on a statement. */
-    decision?: (statement: InterpretedStatement) => ReactNode;
-}) {
+export function RunDetails({ details }: { details: Details }) {
     const t = useTranslations();
-    const sent = details.reply?.status === 'sent';
 
     return (
         <div className="flex flex-col gap-5">
-            {details.reading && (
-                <Reading reading={details.reading} inThread={inThread} />
-            )}
-            {details.answer && (
-                <AnswerDetails
-                    answer={details.answer}
-                    inThread={inThread}
-                    sent={sent}
-                />
-            )}
+            {details.reading && <Reading reading={details.reading} />}
+            {details.answer && <AnswerDetails answer={details.answer} />}
             {details.statements.length > 0 && (
                 <Block title={t('Statements')}>
                     <ul className="flex flex-col gap-3">
@@ -64,7 +48,6 @@ export function RunDetails({
                                 <KnownAs statement={statement} />
                                 <SenderRequestNote statement={statement} />
                                 <Review statement={statement} />
-                                {decision?.(statement)}
                             </StatementCard>
                         ))}
                     </ul>
@@ -73,27 +56,21 @@ export function RunDetails({
             {details.document && (
                 <DocumentDetails document={details.document} />
             )}
-            {details.reply && !(inThread && sent) && (
-                <Reply reply={details.reply} />
-            )}
+            {details.reply && <Reply reply={details.reply} />}
             {details.calls.length > 0 && <Calls calls={details.calls} />}
         </div>
     );
 }
 
-function Reading({
-    reading,
-    inThread,
-}: {
-    reading: NonNullable<Details['reading']>;
-    inThread: boolean;
-}) {
+function Reading({ reading }: { reading: NonNullable<Details['reading']> }) {
     const t = useTranslations();
     const formatDate = useFormatDate();
+    const keptOut = useKeptOut();
+    const { auth } = usePage<{ auth: Auth }>().props;
 
     return (
         <>
-            {reading.text && !inThread && (
+            {reading.text && (
                 <Block title={t('What came in')}>
                     <div className="flex flex-col gap-2 rounded-xl border border-cc-border bg-cc-bg px-4 py-3">
                         <span className="cc-caption">
@@ -179,13 +156,27 @@ function Reading({
                                         </span>
                                     )}
                                     <span className="cc-caption">
-                                        {attachment.decisionLabel ??
-                                            t('Not decided')}
+                                        {attachment.keptOut
+                                            ? t('Kept out')
+                                            : (attachment.decisionLabel ??
+                                              t('Not decided'))}
                                     </span>
                                 </span>
                                 {attachment.reason && (
                                     <span className="text-[13px] text-cc-muted">
                                         {attachment.reason}
+                                    </span>
+                                )}
+                                {attachment.keptOut && (
+                                    <span className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-cc-muted">
+                                        {keptOut(attachment.keptOut)}
+                                        {auth.isAccountAdmin &&
+                                            attachment.canAdd && (
+                                                <ProcessAnyway
+                                                    emailId={attachment.emailId}
+                                                    index={attachment.index}
+                                                />
+                                            )}
                                     </span>
                                 )}
                             </li>
@@ -197,16 +188,7 @@ function Reading({
     );
 }
 
-function AnswerDetails({
-    answer,
-    inThread,
-    sent,
-}: {
-    answer: NonNullable<Details['answer']>;
-    inThread: boolean;
-    /** Went out as an email, which stands in the thread. */
-    sent: boolean;
-}) {
+function AnswerDetails({ answer }: { answer: NonNullable<Details['answer']> }) {
     const t = useTranslations();
     const formatDate = useFormatDate();
 
@@ -216,10 +198,16 @@ function AnswerDetails({
                 <p className="text-[15px] leading-[1.55] font-medium">
                     {answer.question}
                 </p>
+                {answer.about.length > 0 && (
+                    <span className="flex flex-wrap items-center gap-2 text-[13px] text-cc-muted">
+                        {t('Answered for')}
+                        <AboutTags about={answer.about} />
+                    </span>
+                )}
             </Block>
 
             <Block title={t('Answer')}>
-                {inThread && sent ? null : answer.answer ? (
+                {answer.answer ? (
                     <p className="rounded-xl border border-cc-border bg-cc-bg px-4 py-3 text-[14px] leading-[1.6] whitespace-pre-line">
                         {answer.answer}
                     </p>
@@ -253,7 +241,7 @@ function AnswerDetails({
                         </span>
                     </p>
                 )}
-                {!inThread && answer.rating && answer.ratingLabel && (
+                {answer.rating && answer.ratingLabel && (
                     <div className="flex flex-col gap-1.5">
                         <span className="flex flex-wrap items-center gap-2 text-[13px] text-cc-subtle">
                             <RatingTag
@@ -562,6 +550,11 @@ function Sources({ sources }: { sources: InterpretationSource[] }) {
                             pageFrom={source.page}
                             sectionId={source.sectionId}
                         />
+                    )}
+                    {source.about && source.about.length > 0 && (
+                        <span className="ml-1.5 text-[12px] text-cc-muted">
+                            {source.about.join(', ')}
+                        </span>
                     )}
                 </li>
             ))}

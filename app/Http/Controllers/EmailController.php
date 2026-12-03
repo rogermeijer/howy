@@ -6,6 +6,9 @@ use App\Enums\AttachmentDecision;
 use App\Enums\DocumentFormat;
 use App\Facades\Tenancy;
 use App\Models\Email;
+use App\Services\Inbox\RunSheet;
+use App\Services\Knowledge\Entities\EntityAwareness;
+use App\Services\Knowledge\Entities\EntityLinks;
 use App\Services\Mail\EmailContentExtractor;
 use App\Services\Mail\Interpretation\InterpretationPresenter;
 use App\Services\Mail\MailAttachments;
@@ -14,6 +17,7 @@ use App\Services\Mail\SentMails;
 use App\Services\Runs\ThreadRuns;
 use App\Support\FileName;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -26,10 +30,10 @@ class EmailController extends Controller
      *
      * Typed binding, so another account's email 404s through the tenant scope.
      */
-    public function show(Request $request, Email $email, InterpretationPresenter $presenter, MailNovelty $novelty, MailAttachments $attachments, ThreadRuns $runs, SentMails $sentMails, EmailContentExtractor $extractor): Response
+    public function show(Request $request, Email $email, InterpretationPresenter $presenter, MailNovelty $novelty, MailAttachments $attachments, ThreadRuns $runs, SentMails $sentMails, EmailContentExtractor $extractor, EntityLinks $entities, RunSheet $sheet): Response
     {
         $thread = Email::query()
-            ->with(['readRun', 'mailbox', 'sentMail', 'outboundMail', 'attachmentDecisions.documentVersion.document', 'attachmentDecisions.documentVersion.currentRun.steps'])
+            ->with(['entityLinks.entity.type', 'readRun', 'mailbox', 'sentMail', 'outboundMail', 'attachmentDecisions.documentVersion.document', 'attachmentDecisions.documentVersion.currentRun.steps'])
             ->where('mailbox_id', $email->mailbox_id)
             ->where('provider_thread_id', $email->provider_thread_id)
             ->oldest('received_at')
@@ -55,6 +59,9 @@ class EmailController extends Controller
             'subject' => $oldest->subject ?? $email->subject,
             'mailbox' => $email->mailbox?->email_address,
             'participants' => $participants,
+            // What any of its mails is about.
+            'entities' => $entities->chips($thread->flatMap(fn (Email $item): Collection => $item->entityLinks)->unique('entity_id')),
+            'entityAwareness' => EntityAwareness::enabled(),
             'messages' => $thread->map(fn (Email $item): array => [
                 'id' => $item->id,
                 'fromName' => $item->from_name,
@@ -93,6 +100,10 @@ class EmailController extends Controller
                     $item->quotes ?? [],
                 ),
             ])->values(),
+            // Names in it that wait to be placed, once each.
+            'unplaced' => collect($runsByEmail)->flatten(1)->flatMap(fn (array $run): array => $run['claims']['unplaced'] ?? [])->unique('name')->values()->all(),
+            // Everything about one of its runs, in a sheet: `?run=`.
+            'sheet' => fn (): ?array => $sheet->of($request, $request->user()->isSuperAdmin()),
         ]);
     }
 
@@ -118,7 +129,7 @@ class EmailController extends Controller
         $embedded = [];
 
         foreach ($email->attachments ?? [] as $index => $attachment) {
-            if (($attachment['content_id'] ?? null) !== null && $this->canFetch($email, $attachment) && str_starts_with($attachment['mime_type'], 'image/')) {
+            if (($attachment['content_id'] ?? null) !== null && $email->canFetch($attachment) && str_starts_with($attachment['mime_type'], 'image/')) {
                 $embedded[$attachment['content_id']] = $index;
             }
         }
@@ -129,14 +140,6 @@ class EmailController extends Controller
     private function contentId(string $source): string
     {
         return rawurldecode(html_entity_decode($source, ENT_QUOTES | ENT_HTML5));
-    }
-
-    /**
-     * @param  array{attachment_id: string|null, ...}  $attachment
-     */
-    private function canFetch(Email $email, array $attachment): bool
-    {
-        return $attachment['attachment_id'] !== null && $email->mailbox?->isActive() === true;
     }
 
     /**
@@ -181,16 +184,21 @@ class EmailController extends Controller
                 'index' => $index,
                 'filename' => FileName::clean($attachment['filename']),
                 'size' => $attachment['size'],
-                'canFetch' => $this->canFetch($email, $attachment),
+                'canFetch' => $email->canFetch($attachment),
                 'canView' => DocumentFormat::detect($attachment['filename'], $attachment['mime_type'])?->opensInline() === true,
-                'decision' => $decision?->decision?->value,
+                'decision' => $decision?->standing()?->value,
                 'reason' => $decision?->reason,
-                'canAdd' => $decision?->decision === null || in_array($decision->decision, [AttachmentDecision::Ignored, AttachmentDecision::Decorative, AttachmentDecision::Failed], true),
+                'canAdd' => $version === null
+                    ? $decision?->decision === null || in_array($decision->decision, [AttachmentDecision::Ignored, AttachmentDecision::Decorative, AttachmentDecision::Failed], true)
+                    // Kept out, and looked at once more.
+                    : $version->isRejected() && $email->canFetch($attachment),
                 'document' => $version === null ? null : [
                     'id' => $version->document_id,
                     'title' => $version->document->title,
                     'versionNumber' => $version->version_number,
                     'status' => $version->displayStatus()->value,
+                    // Who kept it out, or why Howy did.
+                    'keptOut' => $version->keptOut(),
                     // What to look out for while someone still decides on it.
                     'misfit' => $version->isApproved() ? null : $version->misfit(),
                 ],

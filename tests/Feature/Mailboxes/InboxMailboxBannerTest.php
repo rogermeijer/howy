@@ -90,16 +90,16 @@ class InboxMailboxBannerTest extends TestCase
         });
 
         $this->actingAs($admin)->get(route('inbox'))->assertInertia(fn (Assert $page) => $page
-            ->has('threads.data', 2)
-            ->where('threads.total', 2)
-            ->where('threads.data.0.id', $latest->id)
-            ->where('threads.data.0.subject', 'Vergunning terras')
-            ->where('threads.data.0.participants', ['Tom Bakker', 'Sanne de Vries'])
-            ->where('threads.data.0.snippet', 'Ik stuur ze vrijdag.')
-            ->where('threads.data.0.messagesCount', 3)
-            ->where('threads.data.0.hasAttachments', true)
-            ->where('threads.data.1.subject', 'Kleurstaal gevel')
-            ->where('threads.data.1.messagesCount', 1));
+            ->has('conversations.data', 2)
+            ->where('conversations.total', 2)
+            ->where('conversations.data.0.emailId', $latest->id)
+            ->where('conversations.data.0.title', 'Vergunning terras')
+            ->where('conversations.data.0.people', ['Tom Bakker', 'Sanne de Vries'])
+            ->where('conversations.data.0.snippet', 'Ik stuur ze vrijdag.')
+            ->where('conversations.data.0.count', 3)
+            ->where('conversations.data.0.hasAttachments', true)
+            ->where('conversations.data.1.title', 'Kleurstaal gevel')
+            ->where('conversations.data.1.count', 1));
     }
 
     public function test_an_email_opens_within_its_whole_conversation_oldest_first(): void

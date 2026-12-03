@@ -9,7 +9,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { WithHowy } from '@/components/brand/howy-name';
+import { EntityChips } from '@/components/knowledge/entities/entity-chips';
 import { EmailSourceChip } from '@/components/knowledge/source-chip';
+import { ProcessAnyway, useKeptOut } from '@/components/mail/kept-out';
 import { messageAnchor, ThreadMessage } from '@/components/mail/thread-message';
 import type { TimelinePlace } from '@/components/mail/timeline';
 import {
@@ -17,7 +19,9 @@ import {
     TimelineItem,
     TimelineNode,
 } from '@/components/mail/timeline';
+import { UnplacedChips } from '@/components/runs/run-claims';
 import { RunLine } from '@/components/runs/run-line';
+import { RunSheet, useRunSheet } from '@/components/runs/run-sheet';
 import { Button } from '@/components/ui/button';
 import { useAccountUpdates } from '@/hooks/use-account-updates';
 import { useFormatDate } from '@/hooks/use-format-date';
@@ -28,7 +32,15 @@ import { cn } from '@/lib/utils';
 import { inbox } from '@/routes';
 import documentRoutes from '@/routes/knowledge/documents';
 import knowledgeRoutes from '@/routes/knowledge';
-import type { ThreadFeedback, ThreadMessage as Message } from '@/types';
+import contributionRoutes from '@/routes/knowledge/contributions';
+import entityLinkRoutes from '@/routes/knowledge/entity-links';
+import type {
+    EntityChip,
+    RunClaims,
+    RunSheetData,
+    ThreadFeedback,
+    ThreadMessage as Message,
+} from '@/types';
 
 type Props = {
     currentId: number;
@@ -36,8 +48,15 @@ type Props = {
     subject: string | null;
     mailbox: string | null;
     participants: string[];
+    /** What the conversation is about. */
+    entities: EntityChip[];
+    entityAwareness: boolean;
     /** Oldest first. */
     messages: Message[];
+    /** Names in it nobody placed yet. */
+    unplaced: RunClaims['unplaced'];
+    /** Everything about one run, when `?run=` asks for it. */
+    sheet: RunSheetData | null;
 };
 
 const SORT_KEY = 'howy.thread.newest-first';
@@ -60,16 +79,25 @@ export default function EmailShow({
     subject,
     mailbox,
     participants,
+    entities,
+    entityAwareness,
     messages,
+    unplaced,
+    sheet,
 }: Props) {
     const t = useTranslations();
     const formatDate = useFormatDate();
+    const keptOut = useKeptOut();
 
     // A reply that comes in, or Howy reading one, shows as it happens.
     useAccountUpdates('mail', ['messages']);
-    useAccountUpdates('runs', ['messages']);
+    useAccountUpdates('runs', ['messages', 'sheet']);
 
     const title = subject || t('(no subject)');
+    const details = useRunSheet(
+        messages.flatMap((message) => message.runs),
+        sheet,
+    );
     const [newestFirst, setNewestFirst] = useState(rememberedSort);
     const [mailsOnly, setMailsOnly] = useState(false);
 
@@ -119,12 +147,15 @@ export default function EmailShow({
         }
     };
 
-    const waiting = new Set(
-        messages
-            .flatMap((message) => message.runs)
-            .filter((run) => run.waitsFor !== null)
-            .map((run) => run.id),
-    ).size;
+    const waitingRuns = messages.flatMap((message) =>
+        message.runs.filter((run) => run.waitsFor !== null),
+    );
+    const waiting = new Set(waitingRuns.map((run) => run.id)).size;
+    // Of one email: its own page. Of several: the list they are on.
+    const oneEmail =
+        messages.filter((message) =>
+            message.runs.some((run) => run.waitsFor !== null),
+        ).length === 1;
     const waitingLabel =
         waiting === 1
             ? t('1 thing waits for approval')
@@ -213,6 +244,7 @@ export default function EmailShow({
                             item.message,
                         )}
                         canReview={canReview}
+                        onDetails={(run) => details.open(run.id)}
                     />
                 );
             case 'reading':
@@ -274,11 +306,15 @@ export default function EmailShow({
                             </TimelineNode>
                         }
                     >
-                        <p className="flex min-h-11 flex-wrap items-center gap-x-1.5 py-2 text-[13px] text-cc-muted">
+                        <div className="flex min-h-11 flex-wrap items-center gap-x-1.5 gap-y-2 py-2 text-[13px] text-cc-muted">
                             <span className="font-semibold text-cc-ink">
                                 {item.attachment.decision === 'known'
-                                    ? t('Already known:')
-                                    : t('Left out')}
+                                    ? item.attachment.unapproved
+                                        ? t('Known, not approved yet:')
+                                        : t('Already known:')
+                                    : item.attachment.keptOut
+                                      ? t('Kept out')
+                                      : t('Left out')}
                             </span>
                             {item.attachment.documentId ? (
                                 <Link
@@ -295,11 +331,19 @@ export default function EmailShow({
                             {item.attachment.decision !== 'known' && (
                                 <span className="text-cc-subtle">
                                     {'· '}
-                                    {item.attachment.reason ??
-                                        item.attachment.decisionLabel}
+                                    {item.attachment.keptOut
+                                        ? keptOut(item.attachment.keptOut)
+                                        : (item.attachment.reason ??
+                                          item.attachment.decisionLabel)}
                                 </span>
                             )}
-                        </p>
+                            {canReview && item.attachment.canAdd && (
+                                <ProcessAnyway
+                                    emailId={item.attachment.emailId}
+                                    index={item.attachment.index}
+                                />
+                            )}
+                        </div>
                     </TimelineItem>
                 );
             case 'feedback':
@@ -341,12 +385,31 @@ export default function EmailShow({
                         <p className="cc-caption break-words">
                             {meta.join(' · ')}
                         </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <EntityChips
+                                target="thread"
+                                chips={entities}
+                                url={entityLinkRoutes.email.url(currentId)}
+                                canManage={canReview && entityAwareness}
+                                title={t('What is this conversation about?')}
+                            />
+                            <UnplacedChips
+                                names={unplaced}
+                                className="min-h-9 text-[13px]"
+                            />
+                        </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2.5">
                         {waiting > 0 &&
                             (canReview ? (
                                 <Link
-                                    href={knowledgeRoutes.approvals()}
+                                    href={
+                                        oneEmail
+                                            ? contributionRoutes.show(
+                                                  waitingRuns[0].id,
+                                              )
+                                            : knowledgeRoutes.approvals()
+                                    }
                                     className="cc-tag cc-tag-pending min-h-10 px-4 text-[13px] hover:underline"
                                 >
                                     {waitingLabel}
@@ -402,6 +465,8 @@ export default function EmailShow({
                     {shown.map((item, index) => render(item, placeOf(index)))}
                 </ol>
             </div>
+
+            <RunSheet {...details.sheet} canReview={canReview} />
         </>
     );
 }

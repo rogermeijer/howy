@@ -2,90 +2,71 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\EntityStatus;
+use App\Enums\InboxSource;
 use App\Enums\MailboxStatus;
+use App\Enums\RunKind;
+use App\Enums\RunStatus;
+use App\Enums\RunTrigger;
 use App\Facades\Tenancy;
-use App\Models\Email;
+use App\Models\Entity;
 use App\Models\Mailbox;
-use App\Services\Mail\Interpretation\InterpretationPresenter;
-use Illuminate\Database\Eloquent\Collection;
+use App\Services\Inbox\InboxConversations;
+use App\Services\Inbox\InboxFilters;
+use App\Services\Inbox\InboxRows;
+use App\Services\Knowledge\Entities\EntityAwareness;
 use Illuminate\Http\Request;
-use Illuminate\Support\Collection as BaseCollection;
-use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
+/**
+ * What came in and what Howy did with it, one row per conversation, for
+ * everyone in the account. Deciding and running again stay with its admins.
+ */
 class InboxController extends Controller
 {
-    /**
-     * The inbox lists conversations, not messages: one row per thread, ordered
-     * by its latest message.
-     */
-    public function index(Request $request, InterpretationPresenter $presenter): Response
+    public function index(Request $request, InboxConversations $conversations, InboxRows $rows): Response
     {
-        $threads = Email::query()
-            ->select(['mailbox_id', 'provider_thread_id'])
-            ->selectRaw('MAX(received_at) as last_received_at')
-            ->selectRaw('COUNT(*) as messages_count')
-            ->selectRaw('BOOL_OR(has_attachments) as any_attachments')
-            ->groupBy('mailbox_id', 'provider_thread_id')
-            ->orderByDesc('last_received_at')
-            ->paginate(50);
-
-        $messages = $this->messagesOf($threads->getCollection());
-
-        $threads->through(function (Email $thread) use ($messages, $presenter): array {
-            /** @var Collection<int, Email> $items */
-            $items = $messages->get($thread->mailbox_id.'|'.$thread->provider_thread_id, new Collection);
-            $first = $items->first();
-            $latest = $items->last();
-            // The thread is about the latest message Howy did something with.
-            $interpretation = $items->reverse()->map(fn (Email $email): ?array => $presenter->brief($email))->first(fn (?array $brief): bool => $brief !== null);
-
-            return [
-                'id' => $latest?->id,
-                'subject' => $first->subject ?? $latest?->subject,
-                'participants' => $items
-                    ->map(fn (Email $email): ?string => $email->senderName())
-                    ->filter()
-                    ->unique()
-                    ->values()
-                    ->all(),
-                // The latest message's own words, not the history it quotes.
-                'snippet' => Str::limit(Str::squish($latest->content_text ?? $latest->snippet ?? ''), 160),
-                'lastReceivedAt' => $latest?->received_at?->toIso8601String(),
-                'messagesCount' => (int) $thread->getAttribute('messages_count'),
-                'hasAttachments' => (bool) $thread->getAttribute('any_attachments'),
-                'interpretation' => $interpretation,
-            ];
-        });
+        $filters = InboxFilters::from($request);
+        $page = $conversations->page($filters);
+        $data = $rows->of(array_values(array_map(fn (object $row): string => $row->conversation, $page->items())));
+        $aware = EntityAwareness::enabled();
 
         return Inertia::render('inbox', [
-            'threads' => $threads,
+            'conversations' => [
+                'data' => $data,
+                'current_page' => $page->currentPage(),
+                'last_page' => $page->lastPage(),
+                'per_page' => $page->perPage(),
+                'total' => $page->total(),
+                'from' => $page->firstItem(),
+                'to' => $page->lastItem(),
+                'prev_page_url' => $page->previousPageUrl(),
+                'next_page_url' => $page->nextPageUrl(),
+            ],
+            'filters' => $filters->toArray(),
+            'counts' => [
+                'waiting' => $conversations->count($filters->withStatus(RunStatus::ActionRequired)),
+                'failed' => $conversations->count($filters->withStatus(RunStatus::Failed)),
+            ],
+            'options' => [
+                'statuses' => array_map(fn (RunStatus $item): array => ['value' => $item->value, 'label' => $item->label()], RunStatus::cases()),
+                'kinds' => array_map(fn (RunKind $item): array => ['value' => $item->value, 'label' => $item->label()], RunKind::cases()),
+                'triggers' => array_map(fn (RunTrigger $item): array => ['value' => $item->value, 'label' => $item->label()], RunTrigger::cases()),
+                'sources' => array_map(fn (InboxSource $item): array => ['value' => $item->value, 'label' => $item->label()], InboxSource::cases()),
+                // Clients, projects and the like, by kind; only while Howy keeps track of them.
+                'about' => $aware ? Entity::query()
+                    ->with('type')
+                    ->where('status', EntityStatus::Active)
+                    ->get()
+                    ->sortBy(fn (Entity $entity): array => [$entity->type->sort_order, $entity->type->name, $entity->name])
+                    ->map(fn (Entity $entity): array => ['value' => (string) $entity->id, 'label' => $entity->name, 'group' => $entity->type->name])
+                    ->values()
+                    ->all() : [],
+            ],
+            'entityAwareness' => $aware,
             'hasMailbox' => Mailbox::query()->where('status', '!=', MailboxStatus::Disconnected)->exists(),
             'canManageMailboxes' => $request->user()->isAdminOf(Tenancy::account()),
         ]);
-    }
-
-    /**
-     * The messages of the listed threads, oldest first, keyed "mailbox|thread".
-     *
-     * @param  Collection<int, Email>  $threads
-     * @return BaseCollection<array-key, Collection<int, Email>>
-     */
-    private function messagesOf(Collection $threads): BaseCollection
-    {
-        if ($threads->isEmpty()) {
-            return new BaseCollection;
-        }
-
-        return Email::query()
-            ->whereIn('provider_thread_id', $threads->pluck('provider_thread_id')->unique()->values())
-            ->whereIn('mailbox_id', $threads->pluck('mailbox_id')->unique()->values())
-            ->with(InterpretationPresenter::briefLoads())
-            ->oldest('received_at')
-            ->oldest('id')
-            ->get(['id', 'mailbox_id', 'provider_thread_id', 'subject', 'from_name', 'from_email', 'snippet', 'content_text', 'received_at', 'source', 'skip_reason', 'skip_reference_ids', 'sent_mail_id'])
-            ->groupBy(fn (Email $email): string => $email->mailbox_id.'|'.$email->provider_thread_id)
-            ->toBase();
     }
 }

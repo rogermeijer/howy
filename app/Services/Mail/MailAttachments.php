@@ -12,6 +12,7 @@ use App\Models\DocumentVersion;
 use App\Models\Email;
 use App\Models\EmailAttachment;
 use App\Models\Run;
+use App\Models\User;
 use App\Services\Gmail\GmailClient;
 use App\Services\Knowledge\DocumentIntake;
 use App\Services\Knowledge\IntakeSource;
@@ -34,7 +35,9 @@ use Throwable;
  *
  * The decision is kept per attachment (EmailAttachment), apart from the mail,
  * so a mail read again does not decide twice. One that could not be downloaded
- * is tried again.
+ * is tried again. And what a person turned down is put before them once more
+ * when someone means it: the mail is written to Howy itself or read again, or
+ * an administrator asks for it. Only copied along, it stays out.
  *
  * @phpstan-import-type Attachment from Email
  */
@@ -44,20 +47,23 @@ class MailAttachments
 
     /**
      * Screen, download and recognise every attachment not decided yet.
+     *
+     * @param  bool  $again  also what was turned down before
      */
-    public function prepare(Email $email): PreparedAttachments
+    public function prepare(Email $email, bool $again = false): PreparedAttachments
     {
         if (! config('knowledge.attachments.enabled')) {
             return new PreparedAttachments;
         }
 
         $decided = $this->decisions($email);
-        $files = [];
+        $files = $returning = [];
 
         foreach ($email->attachments ?? [] as $index => $attachment) {
             $decision = $decided[$index] ?? null;
+            $returns = $again && $decision?->documentVersion?->wasTurnedDown() === true;
 
-            if ($decision?->decision !== null && $decision->decision !== AttachmentDecision::Failed) {
+            if ($decision?->decision !== null && $decision->decision !== AttachmentDecision::Failed && ! $returns) {
                 continue;
             }
 
@@ -73,7 +79,11 @@ class MailAttachments
                 $file = $this->download($email, $attachment);
             } catch (Throwable $e) {
                 report($e);
-                $this->record($email, $index, $attachment, ['decision' => AttachmentDecision::Failed, 'reason' => Str::limit($e->getMessage(), 200)]);
+
+                // Turned down, it stays so when it cannot be fetched.
+                if (! $returns) {
+                    $this->record($email, $index, $attachment, ['decision' => AttachmentDecision::Failed, 'reason' => Str::limit($e->getMessage(), 200)]);
+                }
 
                 continue;
             }
@@ -92,7 +102,19 @@ class MailAttachments
             if ($known !== null) {
                 $this->intake->addSource($known, IntakeSource::mail($email), $attachment['filename']);
                 $this->record($email, $index, $attachment, ['sha256' => $sha256, 'decision' => AttachmentDecision::Known, 'reason' => null, 'document_version_id' => $known->id]);
-                @unlink($file);
+
+                if ($again && $known->wasTurnedDown()) {
+                    $returning[$index] = $file;
+                } else {
+                    @unlink($file);
+                }
+
+                continue;
+            }
+
+            // It is known by its text, not by its file.
+            if ($returns) {
+                $returning[$index] = $file;
 
                 continue;
             }
@@ -101,7 +123,7 @@ class MailAttachments
             $files[$index] = $file;
         }
 
-        return new PreparedAttachments($files);
+        return new PreparedAttachments($files, $returning);
     }
 
     /**
@@ -156,7 +178,8 @@ class MailAttachments
      * Act on the classifier's verdicts: knowledge goes in as a new document,
      * learned from in a run of its own, the rest is left out with its reason.
      * An attachment without a verdict stays undecided, for an administrator to
-     * add by hand.
+     * add by hand. What was turned down before is knowledge to whoever sends
+     * it again: that is for a person to judge, not for the classifier.
      *
      * @param  array<mixed>  $verdicts
      */
@@ -192,14 +215,18 @@ class MailAttachments
             $context = implode(' ', array_filter([$summary, $reason]));
             $this->takeIn($email, $index, $attachment, $path, $context !== '' ? $context : null, $language, $run, $reason);
         }
+
+        foreach ($prepared->returning() as $index => $path) {
+            $this->takeIn($email, $index, $email->attachments[$index], $path, $summary, $language, $run, again: true);
+        }
     }
 
     /**
-     * An administrator adds an attachment by hand: one that was left out, or
-     * came with mail Howy did not read. Its run hangs under the mail's, when
-     * the mail was read.
+     * An administrator adds an attachment by hand: one that was left out or
+     * turned down, or came with mail Howy did not read. Its run hangs under
+     * the mail's, when the mail was read.
      */
-    public function addByHand(Email $email, int $index): ?DocumentVersion
+    public function addByHand(Email $email, int $index, ?User $by = null): ?DocumentVersion
     {
         $attachment = ($email->attachments ?? [])[$index] ?? null;
 
@@ -219,18 +246,36 @@ class MailAttachments
                 return null;
             }
 
-            return DB::transaction(fn (): DocumentVersion => $this->takeIn($email, $index, $attachment, $file, null, $read?->reading?->language, $read));
+            return DB::transaction(fn (): DocumentVersion => $this->takeIn($email, $index, $attachment, $file, null, $read?->reading?->language, $read, again: true, by: $by));
         } finally {
             @unlink($file);
         }
     }
 
     /**
+     * The mail a version can be fetched from again, that file itself first.
+     */
+    public function carrier(DocumentVersion $version): ?EmailAttachment
+    {
+        return EmailAttachment::query()
+            ->with('email.mailbox')
+            ->where('document_version_id', $version->id)
+            ->orderByRaw('sha256 is not distinct from ? desc', [$version->sha256])
+            ->orderByDesc('id')
+            ->get()
+            ->first(fn (EmailAttachment $attachment): bool => $attachment->email->canFetch(($attachment->email->attachments ?? [])[$attachment->position] ?? null));
+    }
+
+    /**
      * @param  Attachment  $attachment
      */
-    private function takeIn(Email $email, int $index, array $attachment, string $path, ?string $context, ?string $language, ?Run $run, ?string $reason = null): DocumentVersion
+    private function takeIn(Email $email, int $index, array $attachment, string $path, ?string $context, ?string $language, ?Run $run, ?string $reason = null, bool $again = false, ?User $by = null): DocumentVersion
     {
-        $version = $this->intake->newDocument($path, $attachment['filename'], IntakeSource::mail($email, $context, RunTrigger::Attachment, $run), [
+        $source = IntakeSource::mail($email, $context, RunTrigger::Attachment, $run, $by);
+        $known = $again ? DocumentVersion::query()->where('sha256', (string) hash_file('sha256', $path))->first() : null;
+        $returned = $known !== null && $this->intake->takeInAgain($known, $path, $attachment['filename'], $source);
+
+        $version = $returned ? $known : $this->intake->newDocument($path, $attachment['filename'], $source, [
             'type' => DocumentType::Other,
             'is_core' => false,
             'language' => Locale::tryFrom((string) $language) ?? Tenancy::account()->locale,
@@ -238,7 +283,7 @@ class MailAttachments
 
         $this->record($email, $index, $attachment, [
             'sha256' => $version->sha256,
-            'decision' => $version->wasRecentlyCreated ? AttachmentDecision::New : AttachmentDecision::Known,
+            'decision' => $returned || $version->wasRecentlyCreated ? AttachmentDecision::New : AttachmentDecision::Known,
             'reason' => $reason,
             'document_version_id' => $version->id,
             'run_id' => $run?->id,

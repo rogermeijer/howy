@@ -5,10 +5,10 @@ namespace App\Services\Adoption;
 use App\Enums\EmailSource;
 use App\Enums\OutboundMailKind;
 use App\Enums\RunOutcome;
-use App\Enums\StatementVerdict;
 use App\Facades\Tenancy;
 use App\Models\Colleague;
 use App\Models\Email;
+use App\Models\Statement;
 
 /**
  * What a mail Howy just read sets off in the flow:
@@ -56,7 +56,7 @@ class AdoptionTriggers
 
         return Tenancy::account()->isLive()
             && $run?->outcome === RunOutcome::Added
-            && $run->statements->contains('verdict', StatementVerdict::New)
+            && $run->statements->contains(fn (Statement $statement): bool => $statement->verdict?->adds() === true)
             && $colleague->welcomed_at !== null
             && $sentAt !== null
             && $colleague->welcomed_at->lt($sentAt)

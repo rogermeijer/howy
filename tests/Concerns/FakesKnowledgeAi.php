@@ -6,6 +6,8 @@ use App\Services\Knowledge\Ai\Agents\ContextLineWriter;
 use App\Services\Knowledge\Ai\Agents\DocumentFitJudge;
 use App\Services\Knowledge\Ai\Agents\DocumentSummarizer;
 use App\Services\Knowledge\Ai\Agents\EmailClassifier;
+use App\Services\Knowledge\Ai\Agents\EntityLinker;
+use App\Services\Knowledge\Ai\Agents\EntitySummarizer;
 use App\Services\Knowledge\Ai\Agents\FactConflictChecker;
 use App\Services\Knowledge\Ai\Agents\ImageInterpreter;
 use App\Services\Knowledge\Ai\Agents\KnowledgeProfiler;
@@ -109,6 +111,10 @@ trait FakesKnowledgeAi
 
             return ['assignments' => $assignments, 'new_folders' => []];
         })->preventStrayPrompts();
+
+        EntitySummarizer::fake(fn (): array => ['summary' => 'Overzicht.'])->preventStrayPrompts();
+
+        EntityLinker::fake(fn (): array => ['mentions' => [], 'document_about' => [], 'facts' => []])->preventStrayPrompts();
 
         TopicSummarizer::fake(fn (string $prompt): array => ['summary' => 'Overzicht: '.strtok(substr($prompt, 8), "\n")])->preventStrayPrompts();
     }

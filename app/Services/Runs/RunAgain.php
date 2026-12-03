@@ -4,13 +4,17 @@ namespace App\Services\Runs;
 
 use App\Enums\RunKind;
 use App\Enums\RunTrigger;
+use App\Jobs\Mail\AddAttachmentToKnowledge;
 use App\Jobs\Mail\AnswerFromMail;
 use App\Jobs\Mail\InterpretEmail;
 use App\Jobs\Mail\LearnFromMail;
 use App\Models\Answer;
+use App\Models\EntityLink;
+use App\Models\EntityMentionTarget;
 use App\Models\Run;
 use App\Models\Statement;
 use App\Models\User;
+use App\Services\Mail\MailAttachments;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -25,6 +29,7 @@ class RunAgain
         private readonly RunLedger $ledger,
         private readonly DocumentRuns $documents,
         private readonly RunPresenter $presenter,
+        private readonly MailAttachments $attachments,
     ) {}
 
     public function start(Run $run, User $by): void
@@ -43,9 +48,18 @@ class RunAgain
 
     private function document(Run $run, User $by): void
     {
-        if ($run->documentVersion !== null) {
-            $this->documents->start($run->documentVersion, RunTrigger::Manual, by: $by);
+        $version = $run->documentVersion;
+
+        if ($version === null) {
+            return;
         }
+
+        // Turned down, its file went: it is fetched from its mail again.
+        $carrier = $version->isRejected() ? $this->attachments->carrier($version) : null;
+
+        $carrier !== null
+            ? AddAttachmentToKnowledge::dispatch($carrier->email_id, $carrier->position, $by->id)
+            : $this->documents->start($version, RunTrigger::Manual, by: $by);
     }
 
     private function answer(Run $run, User $by): void
@@ -55,7 +69,7 @@ class RunAgain
         $again = DB::transaction(function () use ($run, $answer, $by): Run {
             $this->ledger->supersede($run);
             $again = $this->again($run, $by);
-            Answer::create(['run_id' => $again->id, ...$answer->only(['question', 'language'])]);
+            Answer::create(['run_id' => $again->id, ...$answer->only(['question', 'language', 'entity_ids'])]);
 
             return $again;
         });
@@ -72,10 +86,18 @@ class RunAgain
         $again = DB::transaction(function () use ($run, $by): Run {
             $again = $this->again($run, $by);
 
-            foreach ($run->statements as $statement) {
-                Statement::create(['run_id' => $again->id, ...$statement->only([
-                    'position', 'statement', 'content_hash', 'subject', 'valid_from', 'flag', 'from_history', 'corrects_id',
+            foreach ($run->statements()->with(['entityLinks', 'mentionTargets'])->get() as $statement) {
+                $copy = Statement::create(['run_id' => $again->id, ...$statement->only([
+                    'position', 'statement', 'content_hash', 'subject', 'valid_from', 'flag', 'from_history', 'corrects_id', 'choice',
                 ])]);
+
+                foreach ($statement->entityLinks as $link) {
+                    EntityLink::create(['statement_id' => $copy->id, ...$link->only(['entity_id', 'origin', 'confidence', 'created_by_user_id'])]);
+                }
+
+                foreach ($statement->mentionTargets as $target) {
+                    EntityMentionTarget::create(['entity_mention_id' => $target->entity_mention_id, 'statement_id' => $copy->id]);
+                }
             }
 
             return $again;

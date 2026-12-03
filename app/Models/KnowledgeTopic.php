@@ -4,7 +4,6 @@ namespace App\Models;
 
 use App\Concerns\BelongsToAccount;
 use App\Enums\KnowledgeOrigin;
-use App\Enums\TopicKind;
 use App\Enums\TopicReview;
 use Database\Factories\KnowledgeTopicFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -32,7 +31,6 @@ use Illuminate\Support\Str;
  * @property int|null $parent_id
  * @property int $depth
  * @property string $path
- * @property TopicKind $kind
  * @property string $name
  * @property string $slug
  * @property string|null $description
@@ -49,9 +47,10 @@ use Illuminate\Support\Str;
  * @property-read int|null $children_count
  * @property-read Collection<int, KnowledgeTopicLink> $links
  * @property-read int|null $links_count
+ * @property-read Collection<int, EntityLink> $entityLinks
  */
 #[Fillable([
-    'parent_id', 'depth', 'path', 'kind', 'name', 'slug', 'description', 'summary',
+    'parent_id', 'depth', 'path', 'name', 'slug', 'description', 'summary',
     'summary_stale', 'origin', 'review_status', 'embedding',
 ])]
 #[Hidden(['embedding'])]
@@ -140,12 +139,21 @@ class KnowledgeTopic extends Model
     }
 
     /**
+     * What it is about.
+     *
+     * @return HasMany<EntityLink, $this>
+     */
+    public function entityLinks(): HasMany
+    {
+        return $this->hasMany(EntityLink::class);
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array
     {
         return [
-            'kind' => TopicKind::class,
             'origin' => KnowledgeOrigin::class,
             'review_status' => TopicReview::class,
             'summary_stale' => 'boolean',

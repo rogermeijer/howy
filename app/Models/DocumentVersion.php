@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Concerns\BelongsToAccount;
+use App\Enums\ConfirmationResolution;
 use App\Enums\DocumentFormat;
 use App\Enums\KnowledgeFit;
 use App\Enums\ProcessingStatus;
@@ -40,7 +41,9 @@ use Illuminate\Support\Carbon;
  * @property string $sha256
  * @property string|null $text_sha256
  * @property array{kind: string, document_id?: int|null, version_number?: int|null, score?: float|null, reason?: string|null}|null $placement
- * @property array{verdict: string, reason: string|null, sections: int, unfitting: int, headings: list<string>}|null $fit whether it belongs in the knowledge base
+ * @property array{verdict: string, reason: string|null, sections: int, unfitting: int, headings: list<string>, hashes?: list<string>}|null $fit whether it belongs in the knowledge base
+ * @property 'add'|'omit'|null $review_choice what a person chose while it waits
+ * @property array<string, bool>|null $left_out content hash of a section => left out, or taken in on purpose
  * @property int|null $page_count
  * @property string|null $extracted_path
  * @property int|null $uploaded_by_user_id
@@ -62,10 +65,12 @@ use Illuminate\Support\Carbon;
  * @property-read Run|null $currentRun
  * @property-read Collection<int, DocumentSource> $sources
  * @property-read KnowledgeSummary|null $summary
+ * @property-read Collection<int, EntityLink> $entityLinks
+ * @property-read Collection<int, EntityMentionTarget> $mentionTargets
  */
 #[Fillable([
     'document_id', 'version_number', 'original_filename', 'mime_type', 'size_bytes',
-    'disk', 'path', 'sha256', 'text_sha256', 'page_count', 'extracted_path', 'placement', 'fit',
+    'disk', 'path', 'sha256', 'text_sha256', 'page_count', 'extracted_path', 'placement', 'fit', 'review_choice', 'left_out',
     'uploaded_by_user_id', 'processed_at', 'approved_at', 'approved_by_user_id',
     'rejected_at', 'rejection_reason',
 ])]
@@ -199,12 +204,57 @@ class DocumentVersion extends Model
     }
 
     /**
-     * An administrator kept it out. Only the row is left, so the same file is
-     * recognised when it is sent again and not proposed a second time.
+     * Kept out. Only the row is left, so the same file is recognised when it
+     * is sent again.
      */
     public function isRejected(): bool
     {
         return $this->rejected_at !== null;
+    }
+
+    /**
+     * Kept out by a person rather than by Howy, which always says why.
+     */
+    public function wasTurnedDown(): bool
+    {
+        return $this->isRejected() && $this->rejection_reason === null;
+    }
+
+    /**
+     * Who last kept it out, and when; also when it was taken in again since.
+     *
+     * @return array{by: string|null, at: string|null}|null
+     */
+    public function turnedDown(): ?array
+    {
+        if ($this->isRejected() && ! $this->wasTurnedDown()) {
+            return null;
+        }
+
+        $step = RunStep::query()
+            ->with('resolvedBy')
+            ->where('step', RunStepType::ConfirmPublish)
+            ->where('resolution', ConfirmationResolution::Rejected)
+            ->whereHas('run', fn (Builder $runs) => $runs->where('document_version_id', $this->id))
+            ->orderByDesc('resolved_at')
+            ->first();
+
+        return match (true) {
+            $step !== null => ['by' => $step->resolvedBy?->name, 'at' => $step->resolved_at?->toIso8601String()],
+            // It failed, so nobody was asked.
+            $this->isRejected() => ['by' => null, 'at' => $this->rejected_at?->toIso8601String()],
+            default => null,
+        };
+    }
+
+    /**
+     * Kept out: by whom and when, or why Howy did.
+     *
+     * @return array{by: string|null, at: string|null, reason: string|null}|null
+     */
+    public function keptOut(): ?array
+    {
+        return $this->isRejected() ? [...($this->turnedDown() ?? ['by' => null, 'at' => null]), 'reason' => $this->rejection_reason] : null;
     }
 
     /**
@@ -250,7 +300,7 @@ class DocumentVersion extends Model
      * What a page says of it when it may not belong; null when it does, or
      * was not judged.
      *
-     * @return array{verdict: string, label: string, reason: string|null, sections: int, unfitting: int, headings: list<string>}|null
+     * @return array{verdict: string, label: string, reason: string|null, sections: int, unfitting: int, headings: list<string>, hashes?: list<string>}|null
      */
     public function misfit(): ?array
     {
@@ -288,8 +338,19 @@ class DocumentVersion extends Model
     }
 
     /**
+     * The sections a person left out, by content hash: what they say is not
+     * used, nor found.
+     *
+     * @return list<string>
+     */
+    public function leftOutHashes(): array
+    {
+        return array_map(strval(...), array_keys(array_filter($this->left_out ?? [])));
+    }
+
+    /**
      * Swap in one go: this version's chunks become the ones that answer for
-     * the document, every other version's stop.
+     * the document, but for the sections left out; every other version's stop.
      */
     public function makeCurrent(): void
     {
@@ -297,6 +358,36 @@ class DocumentVersion extends Model
 
         (clone $chunks)->where('source_id', '!=', $this->id)->update(['is_current' => false]);
         (clone $chunks)->where('source_id', $this->id)->update(['is_current' => true]);
+
+        (clone $chunks)
+            ->where('source_id', $this->id)
+            ->whereIn('section_id', $this->sections()->whereIn('content_hash', $this->leftOutHashes())->select('id'))
+            ->update(['is_current' => false]);
+
+        // A document set aside is not searched, whichever version it is at.
+        if (Document::query()->whereKey($this->document_id)->whereNotNull('ignored_at')->exists()) {
+            (clone $chunks)->update(['is_current' => false]);
+        }
+    }
+
+    /**
+     * What it is about.
+     *
+     * @return HasMany<EntityLink, $this>
+     */
+    public function entityLinks(): HasMany
+    {
+        return $this->hasMany(EntityLink::class);
+    }
+
+    /**
+     * What it is about as long as it waits.
+     *
+     * @return HasMany<EntityMentionTarget, $this>
+     */
+    public function mentionTargets(): HasMany
+    {
+        return $this->hasMany(EntityMentionTarget::class);
     }
 
     /**
@@ -310,6 +401,7 @@ class DocumentVersion extends Model
             'rejected_at' => 'datetime',
             'placement' => 'array',
             'fit' => 'array',
+            'left_out' => 'array',
         ];
     }
 }

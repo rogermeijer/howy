@@ -5,12 +5,14 @@ import { PageHeader } from '@/components/cc/page-header';
 import { Section } from '@/components/cc/section';
 import { LocaleFields } from '@/components/locale-fields';
 import { MailboxesSection } from '@/components/mailboxes/mailboxes-section';
+import { EntityAwarenessSection } from '@/components/settings/entity-awareness-section';
 import { KnowledgeProfileSection } from '@/components/settings/knowledge-profile-section';
 import { KnowledgeLanguageSection } from '@/components/settings/knowledge-language-section';
 import { LiveSection } from '@/components/settings/live-section';
 import { Button } from '@/components/ui/button';
 import { useTranslations } from '@/hooks/use-translations';
 import type {
+    EntityAwareness,
     KnowledgeProfile,
     LiveState,
     LocaleOption,
@@ -29,6 +31,7 @@ type Props = {
         timezone: string;
     };
     knowledgeProfile: KnowledgeProfile;
+    entityAwareness: EntityAwareness;
     canManageAccount: boolean;
     canManageMailboxes: boolean;
     mailboxes: Mailbox[];
@@ -45,6 +48,7 @@ type Props = {
 export default function Settings({
     account,
     knowledgeProfile,
+    entityAwareness,
     canManageAccount,
     canManageMailboxes,
     mailboxes,
@@ -142,6 +146,11 @@ export default function Settings({
                 <KnowledgeProfileSection
                     key={`${account.id}:${knowledgeProfile.isManual}:${knowledgeProfile.writtenAt}`}
                     profile={knowledgeProfile}
+                    canManage={canManageAccount}
+                />
+
+                <EntityAwarenessSection
+                    awareness={entityAwareness}
                     canManage={canManageAccount}
                 />
             </div>

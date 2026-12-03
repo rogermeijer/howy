@@ -13,6 +13,9 @@ final readonly class SearchQuery
      * @param  list<FactStatus>  $factStatuses
      * @param  int|null  $topicId  only content filed in this folder or below
      * @param  string|null  $language  full-text configuration; null: the account's language
+     * @param  list<int>|null  $entityIds  null: whatever it is about; none: the whole organisation only;
+     *                                     else what is about one of these, and the whole organisation
+     * @param  bool  $companyWide  with entities, also what is about the whole organisation
      */
     public function __construct(
         public string $text,
@@ -25,5 +28,7 @@ final readonly class SearchQuery
         public ?int $candidateLimit = null,
         public ?int $maxTokens = null,
         public ?string $language = null,
+        public ?array $entityIds = null,
+        public bool $companyWide = true,
     ) {}
 }

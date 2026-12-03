@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Knowledge;
 
 use App\Enums\FactStatus;
 use App\Enums\KnowledgeOrigin;
-use App\Enums\TopicKind;
 use App\Enums\TopicReview;
 use App\Facades\Tenancy;
 use App\Http\Controllers\Controller;
@@ -14,12 +13,13 @@ use App\Models\KnowledgeFact;
 use App\Models\KnowledgeFactSource;
 use App\Models\KnowledgeTopic;
 use App\Models\KnowledgeTopicLink;
+use App\Services\Knowledge\Entities\EntityAwareness;
+use App\Services\Knowledge\Entities\EntityLinks;
 use App\Services\Knowledge\Facts\FactSourcePresenter;
 use App\Services\Knowledge\Topics\TopicStats;
 use App\Services\Knowledge\Topics\TopicTree;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -33,6 +33,7 @@ class KnowledgeTopicController extends Controller
         private readonly TopicTree $tree,
         private readonly TopicStats $stats,
         private readonly FactSourcePresenter $sources,
+        private readonly EntityLinks $entities,
     ) {}
 
     /**
@@ -136,6 +137,8 @@ class KnowledgeTopicController extends Controller
                         'summary' => $section->summary?->text,
                     ];
                 })->values(),
+            'entities' => $this->entities->chips($topic->entityLinks()->with('entity.type')->get()),
+            'entityAwareness' => EntityAwareness::enabled(),
             'includeSubfolders' => $includeSubfolders,
             'folders' => KnowledgeTopic::query()->orderBy('path')->get(['id', 'name', 'depth', 'path'])->map(fn (KnowledgeTopic $item): array => [
                 'id' => $item->id, 'name' => $item->name, 'depth' => $item->depth, 'path' => $item->path,
@@ -164,7 +167,6 @@ class KnowledgeTopicController extends Controller
         $this->tree->update($topic, $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:120'],
             'description' => ['sometimes', 'nullable', 'string', 'max:500'],
-            'kind' => ['sometimes', Rule::enum(TopicKind::class)],
         ]));
 
         return back();
@@ -252,7 +254,6 @@ class KnowledgeTopicController extends Controller
         return [
             'id' => $topic->id,
             'name' => $topic->name,
-            'kind' => $topic->kind->value,
             'isNew' => $topic->review_status === TopicReview::New,
             'updatedAt' => $topic->updated_at?->toIso8601String(),
             'sourcesCount' => $counts[$topic->id] ?? 0,

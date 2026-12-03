@@ -25,7 +25,9 @@ use Throwable;
  * lines), for scanned pages the pages themselves, and for mail addressed to a
  * mailbox its subject and new text, and earlier mails of its thread as context
  * (with their senders' names), with any addresses in it masked, and with both what the
- * knowledge base is about (KnowledgeProfile). Never the
+ * knowledge base is about (KnowledgeProfile), and, while the account keeps
+ * track of them, the names, descriptions and a few facts of the clients and
+ * projects a text may be about. Never their domains, addresses or codes, the
  * envelope (senders, recipients), account or user names, email addresses or ids. With OPENAI_STORE=false OpenAI keeps no copy
  * for later retrieval; OpenAI does not train on API data.
  *
