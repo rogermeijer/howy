@@ -71,8 +71,8 @@ class MailboxIsolationTest extends TestCase
         $this->actingAs($this->admin);
 
         $this->get(route('inbox'))->assertInertia(fn (Assert $page) => $page
-            ->has('threads.data', 1)
-            ->where('threads.data.0.subject', 'Ours'));
+            ->has('conversations.data', 1)
+            ->where('conversations.data.0.title', 'Ours'));
 
         $this->get(route('settings'))->assertInertia(fn (Assert $page) => $page
             ->has('mailboxes', 1)

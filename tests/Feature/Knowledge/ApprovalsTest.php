@@ -141,8 +141,8 @@ class ApprovalsTest extends TestCase
             ->get(route('inbox'))
             ->assertInertia(fn (Assert $page) => $page
                 ->missing('inbox')
-                ->where('threads.data.0.id', $later->id)
-                ->missing('threads.data.0.interpretation.needsReview'));
+                ->where('conversations.data.0.emailId', $later->id)
+                ->missing('conversations.data.0.interpretation.needsReview'));
     }
 
     public function test_only_administrators_approve(): void

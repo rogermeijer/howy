@@ -110,7 +110,7 @@ class RateAnswerTest extends TestCase
 
         $this->actingAs($user)
             ->get(route('inbox'))
-            ->assertInertia(fn (Assert $page) => $page->where('threads.data.0.interpretation.rating', 'valuable'));
+            ->assertInertia(fn (Assert $page) => $page->where('conversations.data.0.interpretation.rating', 'valuable'));
     }
 
     public function test_an_expired_link_offers_a_new_one_to_whom_it_went_a_few_times_an_hour(): void

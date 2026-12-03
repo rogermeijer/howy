@@ -2652,5 +2652,11 @@
     "Only for super-admins": "Alleen voor super-admins",
     "Until it is decided, it stays where it was.": "Tot er gekozen is, blijft het waar het was.",
     ":name added version :number": ":name voegde versie :number toe",
-    "every one": "allemaal"
+    "every one": "allemaal",
+    "What came in and what Howy did with it: where it stands and what waits for you.": "Wat binnenkwam en wat Howy ermee deed: waar het staat en wat op je wacht.",
+    "Waits for you · :count": "Wacht op jou · :count",
+    "Failed · :count": "Mislukt · :count",
+    "Every source": "Elke bron",
+    "Anything": "Alles",
+    "Something waits for someone": "Er wacht iets op iemand"
 }

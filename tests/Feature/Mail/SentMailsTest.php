@@ -173,10 +173,10 @@ class SentMailsTest extends TestCase
         $this->actingAs($user)
             ->get(route('inbox'))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('threads.data.0.messagesCount', 2)
-                ->where('threads.data.0.participants', ['Tom Bakker', 'Howy'])
+                ->where('conversations.data.0.count', 2)
+                ->where('conversations.data.0.people', ['Tom Bakker', 'Howy'])
                 // Still about the mail Howy did something with.
-                ->where('threads.data.0.interpretation.status', 'done'));
+                ->where('conversations.data.0.interpretation.status', 'done'));
     }
 
     public function test_another_accounts_sent_mail_is_not_taken_for_ours(): void

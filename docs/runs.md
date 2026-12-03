@@ -92,7 +92,7 @@ nothing to learn. Had learning failed, a forward must still be news.
 
 ## Running again
 
-`RunAgain`, from the activity page, a mail's or a document's runs, for administrators. Always a new run; the old one
+`RunAgain` (`inbox.runs.rerun`), from a run's sheet, the inbox or a document's runs, for administrators. Always a new run; the old one
 stays as history with its steps. What it changes:
 
 - A read run: the mail is read again whole. Its documents move along to the new run. What was learned stays, and can
@@ -117,14 +117,31 @@ promoted one: a job queued before it existed must still unserialise.
 
 ## Pages
 
-_Activity_ (`/activity`, administrators) lists every run by what set it off; a run's page shows the whole tree, the
-steps, what it cost and the runs before it. `RunDetails` adds what is behind each run: the mail as it came in, how it
-was read and the model's own reasoning (`email_readings.reasoning`, `answers.reasoning`), the sources cited and the
-ones found but left out (`answers.considered`), statements with their verdict, contradictions of a document, the
-reply, and, for super-admins only, the model calls per step and what they cost. Nobody else sees anything of the AI
-behind a run: errors that tell of it read "Processing failed." (`RunError`). Runs moved over from before runs
-existed have their result, not their steps or reasoning. The prompts themselves stay in the super-admins' log. A
-thread and a document's _Processing_ tab show their own runs to everyone who sees them. Open pages follow the `runs`
+**The inbox is where what Howy did is shown** (`InboxController`, `pages/inbox.tsx`), to everyone in the account. One
+card per conversation (`InboxConversations`), newest first: the runs nothing else set off are the base, grouped by what
+they are about: an email thread (`t:`), an uploaded document with all its versions (`d:`), finding what is known about
+one client, project or kind (`e:`, `k:`), or a run of its own such as a correction (`r:`). Mail without a run stands in
+its thread: one waiting to be read always, one Howy left alone (`emails.skip_reason`) only with _Also what led to
+nothing_, which also shows runs that came to nothing. The grouping selects from scoped builders, never from a tenant
+table. `InboxRows` says per card who it is from, what it is about (chips; none is the whole organisation; a correction
+underway shows from where to where), the latest run with what it set off plus anything else of it that waits or failed,
+and what to do: _Check_ (admins) or _Look at it_, _Run again_ (admins). Filters: status (with _Waits for you_ and
+_Failed_ as quick ones), kind, trigger, source and, while entity awareness is on, what it is about.
+
+**Everything about a run is in a sheet** (`RunSheet`, `components/runs/run-sheet.tsx`) over the timeline it belongs
+to, opened by _All details_ or by `?run=` in a link: the steps, what it cost and the runs before it. `RunDetails` adds
+what is behind each run: the mail as it came in, how it was read and the model's own reasoning
+(`email_readings.reasoning`, `answers.reasoning`), the sources cited and the ones found but left out
+(`answers.considered`), statements with their verdict, contradictions of a document, the reply, and, for super-admins
+only, the model calls per step and what they cost. Nobody else sees anything of the AI behind a run: errors that tell
+of it read "Processing failed." (`RunError`). Runs moved over from before runs existed have their result, not their
+steps or reasoning. The prompts themselves stay in the super-admins' log. The sheet slides in from the right (320 ms,
+`cubic-bezier(.32,.72,0,1)`), leaves faster (220 ms); with reduced motion it only fades (`cc-sheet` in `app.css`).
+
+**What is not a thread has a timeline of its own** (`inbox.runs.show`, `InboxRunController`, `pages/inbox/run.tsx`):
+each version of a document and the runs on it, or the runs that found what is known about one, or a correction; with
+what it is about and the runs it replaced. A mail's run leads to its thread with the sheet open. `/activity` and
+`/activity/{run}` redirect there. A document's _Processing_ tab shows its own runs as well. Open pages follow the `runs`
 topic.
 
 **A thread is a timeline** (`emails/show`, `resources/js/lib/thread-timeline.ts`): the emails in full size, and in

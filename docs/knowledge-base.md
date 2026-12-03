@@ -50,7 +50,7 @@ current and its facts stay `proposed`, so nothing of it is searched. `documents.
 (`knowledge.contributions.show`, `ContributionController`, `pages/knowledge/contribution.tsx`), and nowhere else. It is
 known by the run at the top (reading the mail, or learning from the upload); any other run of it, replaced ones too,
 leads there. _Ready for approval_ (`knowledge.approvals`) is a list of links; the document's page, the thread and
-Activity say that something waits and link to it. Everyone in the account reads the page, its administrators decide. The
+the inbox say that something waits and link to it. Everyone in the account reads the page, its administrators decide. The
 top bar's count and the banner on the knowledge page count the mails and uploads something of waits
 (`ApprovalQueue`, `knowledge.awaitingApproval`, admins only).
 
@@ -90,7 +90,7 @@ with `rejected_at` and its run, so the same file sent again is recognised. A doc
 
 **Turning down goes for that time.** A file a person turned down (`DocumentVersion::wasTurnedDown`) is put before them
 again when someone means it: it is mailed to Howy itself, its mail or its own run is run again, an administrator
-presses _Process it anyway_ (thread, activity, check page), or it is uploaded. Only copied along, it stays out, and says
+presses _Process it anyway_ (thread, a run's sheet, check page), or it is uploaded. Only copied along, it stays out, and says
 so: "Rejected before by … on …", never "already known" (`EmailAttachment::standing`). `DocumentIntake::takeInAgain`
 brings the same version back with its file, fetched from the mailbox, in a new run; the runs it had stay, so who turned it
 down can still be seen, also while it waits again. What Howy left out by itself (it has a `rejection_reason`: decoration,

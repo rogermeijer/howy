@@ -178,7 +178,7 @@ a second way for data to leave the app, so it carries none:
   it waits in the queue: a burst goes out once, and a change after it went out sends another.
 - The topics: `mail` (mail came in, other than an import), `runs` (a run started, moved on or was settled; an answer
   or a statement saved), `sent-mails` (a logged mail created or moved to another status), `approvals` (a step came to
-  wait for someone or stopped waiting, or a statement was decided on). The inbox, a mail, the activity, the colleagues,
+  wait for someone or stopped waiting, or a statement was decided on). The inbox, a mail, a run's timeline, the colleagues,
   the mail log, the approvals and the count in the top bar listen.
 
 A new channel, or an event that carries data, needs a written reason here and in CLAUDE.md.
