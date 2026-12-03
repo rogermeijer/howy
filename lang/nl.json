@@ -2647,5 +2647,10 @@
     "It stays where it was": "Het blijft waar het was",
     "This fact is gone.": "Dit feit bestaat niet meer.",
     "This is being put back. Something contradicts what is known now: decide on the check page.": "Dit wordt teruggezet. Iets spreekt tegen wat nu bekend is: beslis op de controlepagina.",
-    "This is being put back. Howy first holds it against what is known now.": "Dit wordt teruggezet. Howy vergelijkt het eerst met wat nu bekend is."
+    "This is being put back. Howy first holds it against what is known now.": "Dit wordt teruggezet. Howy vergelijkt het eerst met wat nu bekend is.",
+    "All details": "Alle details",
+    "Only for super-admins": "Alleen voor super-admins",
+    "Until it is decided, it stays where it was.": "Tot er gekozen is, blijft het waar het was.",
+    ":name added version :number": ":name voegde versie :number toe",
+    "every one": "allemaal"
 }

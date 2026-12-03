@@ -157,6 +157,70 @@
     }
 }
 
+/* ---- Sheet over a timeline -------------------------------------------
+ * Slides in fast and lands softly; leaves quicker, speeding up. The content
+ * follows once the sheet stands. Reduced motion only fades. */
+@keyframes cc-sheet-in {
+    from {
+        transform: translateX(100%);
+    }
+    to {
+        transform: none;
+    }
+}
+@keyframes cc-sheet-out {
+    from {
+        transform: none;
+    }
+    to {
+        transform: translateX(100%);
+    }
+}
+@keyframes cc-fade-in {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+@keyframes cc-fade-out {
+    from {
+        opacity: 1;
+    }
+    to {
+        opacity: 0;
+    }
+}
+
+.cc-sheet[data-state='open'] {
+    animation: cc-sheet-in 320ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+.cc-sheet[data-state='closed'] {
+    animation: cc-sheet-out 220ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+.cc-scrim[data-state='open'] {
+    animation: cc-fade-in 280ms ease-out both;
+}
+.cc-scrim[data-state='closed'] {
+    animation: cc-fade-out 200ms ease-in both;
+}
+.cc-sheet[data-state='open'] .cc-sheet-body {
+    animation: cc-fade-in 200ms ease-out 120ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cc-sheet[data-state='open'] {
+        animation: cc-fade-in 150ms ease-out both;
+    }
+    .cc-sheet[data-state='closed'] {
+        animation: cc-fade-out 150ms ease-in both;
+    }
+    .cc-sheet[data-state='open'] .cc-sheet-body {
+        animation: none;
+    }
+}
+
 @layer components {
     /* ---- Type scale ---------------------------------------------------- */
     .cc-title {

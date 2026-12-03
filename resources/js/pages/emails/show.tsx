@@ -20,6 +20,7 @@ import {
     TimelineNode,
 } from '@/components/mail/timeline';
 import { RunLine } from '@/components/runs/run-line';
+import { RunSheet, useRunSheet } from '@/components/runs/run-sheet';
 import { Button } from '@/components/ui/button';
 import { useAccountUpdates } from '@/hooks/use-account-updates';
 import { useFormatDate } from '@/hooks/use-format-date';
@@ -34,6 +35,7 @@ import contributionRoutes from '@/routes/knowledge/contributions';
 import entityLinkRoutes from '@/routes/knowledge/entity-links';
 import type {
     EntityChip,
+    RunSheetData,
     ThreadFeedback,
     ThreadMessage as Message,
 } from '@/types';
@@ -49,6 +51,8 @@ type Props = {
     entityAwareness: boolean;
     /** Oldest first. */
     messages: Message[];
+    /** Everything about one run, when `?run=` asks for it. */
+    sheet: RunSheetData | null;
 };
 
 const SORT_KEY = 'howy.thread.newest-first';
@@ -74,6 +78,7 @@ export default function EmailShow({
     entities,
     entityAwareness,
     messages,
+    sheet,
 }: Props) {
     const t = useTranslations();
     const formatDate = useFormatDate();
@@ -81,9 +86,13 @@ export default function EmailShow({
 
     // A reply that comes in, or Howy reading one, shows as it happens.
     useAccountUpdates('mail', ['messages']);
-    useAccountUpdates('runs', ['messages']);
+    useAccountUpdates('runs', ['messages', 'sheet']);
 
     const title = subject || t('(no subject)');
+    const details = useRunSheet(
+        messages.flatMap((message) => message.runs),
+        sheet,
+    );
     const [newestFirst, setNewestFirst] = useState(rememberedSort);
     const [mailsOnly, setMailsOnly] = useState(false);
 
@@ -230,6 +239,7 @@ export default function EmailShow({
                             item.message,
                         )}
                         canReview={canReview}
+                        onDetails={(run) => details.open(run.id)}
                     />
                 );
             case 'reading':
@@ -444,6 +454,8 @@ export default function EmailShow({
                     {shown.map((item, index) => render(item, placeOf(index)))}
                 </ol>
             </div>
+
+            <RunSheet {...details.sheet} canReview={canReview} />
         </>
     );
 }

@@ -24,7 +24,7 @@ import {
 import { useFormatDate } from '@/hooks/use-format-date';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
-import activity from '@/routes/activity';
+import inboxRuns from '@/routes/inbox/runs';
 import emailRoutes from '@/routes/emails';
 import documentRoutes from '@/routes/knowledge/documents';
 import type { Auth, RunKind, RunView } from '@/types';
@@ -177,7 +177,7 @@ export function RerunButton({ run }: { run: RunView }) {
 
     const rerun = () =>
         router.post(
-            activity.rerun.url(run.id),
+            inboxRuns.rerun.url(run.id),
             {},
             {
                 preserveScroll: true,

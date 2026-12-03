@@ -404,8 +404,8 @@ class EntityKnowledgeTest extends TestCase
             && str_contains($prompt->prompt, 'scope="company">'."\n".self::RULE)
             && ! str_contains($prompt->prompt, self::BETA));
 
-        $this->actingAs($this->admin)->get(route('activity.show', $answer->run_id))
-            ->assertInertia(fn (Assert $page) => $page->where('root.details.answer.about.0.name', 'Zomer'));
+        $this->actingAs($this->admin)->get(route('inbox.runs.show', $answer->run_id).'?run='.$answer->run_id)
+            ->assertInertia(fn (Assert $page) => $page->where('sheet.run.details.answer.about.0.name', 'Zomer'));
     }
 
     public function test_a_question_about_nothing_in_particular_is_told_what_each_source_is_about(): void

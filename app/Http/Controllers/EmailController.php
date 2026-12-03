@@ -6,6 +6,7 @@ use App\Enums\AttachmentDecision;
 use App\Enums\DocumentFormat;
 use App\Facades\Tenancy;
 use App\Models\Email;
+use App\Services\Inbox\RunSheet;
 use App\Services\Knowledge\Entities\EntityAwareness;
 use App\Services\Knowledge\Entities\EntityLinks;
 use App\Services\Mail\EmailContentExtractor;
@@ -29,7 +30,7 @@ class EmailController extends Controller
      *
      * Typed binding, so another account's email 404s through the tenant scope.
      */
-    public function show(Request $request, Email $email, InterpretationPresenter $presenter, MailNovelty $novelty, MailAttachments $attachments, ThreadRuns $runs, SentMails $sentMails, EmailContentExtractor $extractor, EntityLinks $entities): Response
+    public function show(Request $request, Email $email, InterpretationPresenter $presenter, MailNovelty $novelty, MailAttachments $attachments, ThreadRuns $runs, SentMails $sentMails, EmailContentExtractor $extractor, EntityLinks $entities, RunSheet $sheet): Response
     {
         $thread = Email::query()
             ->with(['entityLinks.entity.type', 'readRun', 'mailbox', 'sentMail', 'outboundMail', 'attachmentDecisions.documentVersion.document', 'attachmentDecisions.documentVersion.currentRun.steps'])
@@ -99,6 +100,8 @@ class EmailController extends Controller
                     $item->quotes ?? [],
                 ),
             ])->values(),
+            // Everything about one of its runs, in a sheet: `?run=`.
+            'sheet' => fn (): ?array => $sheet->of($request, $request->user()->isSuperAdmin()),
         ]);
     }
 

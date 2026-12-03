@@ -196,3 +196,11 @@ export type RunRow = RunView & {
         title: string | null;
     })[];
 };
+
+/** The sheet over a timeline for one run: App\Services\Inbox\RunSheet. */
+export type RunSheetData = {
+    run: DetailedRun;
+    earlier: DetailedRun[];
+    /** For super-admins only. */
+    cost: { calls: number; tokens: number; costMicros: number } | null;
+};

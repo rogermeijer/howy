@@ -153,7 +153,7 @@ class ExistingKnowledgeTest extends TestCase
         $this->post(route('knowledge.link-runs.entity', $this->acme));
         $run = Tenancy::for($this->account, fn () => Run::query()->where('kind', RunKind::Link)->sole());
         $this->get(route('knowledge.entities.show', $this->acme))->assertInertia(fn (Assert $page) => $page->where('find.linked', 1)->where('find.active', false));
-        $this->get(route('activity.show', $run))->assertOk();
+        $this->get(route('inbox.runs.show', $run))->assertOk();
 
         $this->delete(route('knowledge.link-runs.destroy', $run))->assertSessionHasNoErrors();
 

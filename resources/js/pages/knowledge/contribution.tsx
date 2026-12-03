@@ -26,7 +26,7 @@ import { useFormatDate } from '@/hooks/use-format-date';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
 import { knowledge } from '@/routes';
-import activity from '@/routes/activity';
+import inboxRuns from '@/routes/inbox/runs';
 import emailRoutes from '@/routes/emails';
 import knowledgeRoutes from '@/routes/knowledge';
 import contributionRoutes from '@/routes/knowledge/contributions';
@@ -715,7 +715,7 @@ function Brought({
                 item.state === 'failed' && (
                     <span className="flex flex-wrap gap-x-4">
                         <Form
-                            {...activity.rerun.form(item.runId ?? 0)}
+                            {...inboxRuns.rerun.form(item.runId ?? 0)}
                             options={{ preserveScroll: true }}
                         >
                             <button type="submit" className={link}>

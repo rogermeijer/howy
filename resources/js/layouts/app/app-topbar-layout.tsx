@@ -15,7 +15,6 @@ import { useCurrentUrl } from '@/hooks/use-current-url';
 import { useInitials } from '@/hooks/use-initials';
 import { cn } from '@/lib/utils';
 import { inbox, knowledge } from '@/routes';
-import activity from '@/routes/activity';
 import colleagues from '@/routes/colleagues';
 import knowledgeRoutes from '@/routes/knowledge';
 import type { Auth } from '@/types';
@@ -33,7 +32,8 @@ function TopBar() {
 
     // Titles are English source strings, translated where they are rendered.
     // The knowledge base counts what waits for approval, documents and mail
-    // alike; none, no badge. Activity and colleagues are for the account's admins.
+    // alike; none, no badge. Colleagues are for the account's admins; what Howy
+    // did is in the inbox, for everyone.
     const navItems = [
         { title: 'Inbox', href: inbox(), badge: null },
         {
@@ -51,7 +51,6 @@ function TopBar() {
         },
         ...(auth.isAccountAdmin
             ? [
-                  { title: 'Activity', href: activity.index(), badge: null },
                   {
                       title: 'Colleagues',
                       href: colleagues.index(),

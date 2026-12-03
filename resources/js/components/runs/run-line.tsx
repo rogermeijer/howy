@@ -1,5 +1,5 @@
-import { Link, usePage } from '@inertiajs/react';
-import { ChevronDown } from 'lucide-react';
+import { Link } from '@inertiajs/react';
+import { ChevronDown, PanelRight } from 'lucide-react';
 import { useState } from 'react';
 import { WithHowy } from '@/components/brand/howy-name';
 import type { NodeTone, TimelinePlace } from '@/components/mail/timeline';
@@ -8,10 +8,9 @@ import { RerunButton, RunIcon } from '@/components/runs/run-card';
 import { RunDetails } from '@/components/runs/run-details';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
-import activity from '@/routes/activity';
 import contributionRoutes from '@/routes/knowledge/contributions';
 import documentRoutes from '@/routes/knowledge/documents';
-import type { Auth, DetailedRun } from '@/types';
+import type { DetailedRun } from '@/types';
 
 type Translate = ReturnType<typeof useTranslations>;
 
@@ -33,6 +32,7 @@ export function RunLine({
     place,
     time,
     canReview,
+    onDetails,
 }: {
     run: DetailedRun;
     /** Every run of the same email. */
@@ -40,9 +40,10 @@ export function RunLine({
     place: TimelinePlace;
     time: string | null;
     canReview: boolean;
+    /** Opens everything about it in a sheet over the timeline. */
+    onDetails: (run: DetailedRun) => void;
 }) {
     const t = useTranslations();
-    const { auth } = usePage<{ auth: Auth }>().props;
     const line = lineOf(run, siblings, t);
     // An answer Howy kept to itself is there for people to judge.
     const [open, setOpen] = useState(
@@ -121,14 +122,14 @@ export function RunLine({
                                     {t('Open document')}
                                 </Link>
                             )}
-                            {auth.isAccountAdmin && (
-                                <Link
-                                    href={activity.show(run.id)}
-                                    className="inline-flex min-h-10 items-center underline underline-offset-4"
-                                >
-                                    {t('See every step')}
-                                </Link>
-                            )}
+                            <button
+                                type="button"
+                                onClick={() => onDetails(run)}
+                                className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 underline underline-offset-4"
+                            >
+                                <PanelRight className="size-4" />
+                                {t('All details')}
+                            </button>
                             {failed && <RerunButton run={run} />}
                         </div>
                     </div>

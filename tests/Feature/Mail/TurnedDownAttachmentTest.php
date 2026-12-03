@@ -196,7 +196,7 @@ class TurnedDownAttachmentTest extends TestCase
     {
         $run = Tenancy::for($this->account, fn () => DocumentVersion::query()->sole()->currentRun()->firstOrFail());
 
-        $this->actingAs($this->admin)->post(route('activity.rerun', $run))->assertRedirect();
+        $this->actingAs($this->admin)->post(route('inbox.runs.rerun', $run))->assertRedirect();
 
         Tenancy::for($this->account, function () use ($run) {
             $this->assertSame(ProcessingStatus::Review, DocumentVersion::query()->sole()->displayStatus());

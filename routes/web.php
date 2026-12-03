@@ -1,7 +1,6 @@
 <?php
 
 use App\Http\Controllers\AccountSwitcherController;
-use App\Http\Controllers\ActivityController;
 use App\Http\Controllers\Auth\RegistrationCodeController;
 use App\Http\Controllers\BetaAccessRequestController;
 use App\Http\Controllers\Colleagues\ColleagueController;
@@ -11,6 +10,7 @@ use App\Http\Controllers\EmailAttachmentController;
 use App\Http\Controllers\EmailController;
 use App\Http\Controllers\EmailStatementController;
 use App\Http\Controllers\InboxController;
+use App\Http\Controllers\InboxRunController;
 use App\Http\Controllers\Knowledge\ApprovalController;
 use App\Http\Controllers\Knowledge\ContributionController;
 use App\Http\Controllers\Knowledge\DocumentController;
@@ -108,12 +108,14 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
             ->name('emails.attachments.store');
     });
 
-    // What Howy does and did: every run, whatever set it off. Admins only.
-    Route::middleware('account.admin')->prefix('activity')->name('activity.')->group(function () {
-        Route::get('/', [ActivityController::class, 'index'])->name('index');
-        Route::get('{run}', [ActivityController::class, 'show'])->whereNumber('run')->name('show');
-        Route::post('{run}/rerun', [ActivityController::class, 'rerun'])->whereNumber('run')->name('rerun');
-    });
+    // A conversation that is not a thread: a document, finding what is known,
+    // a correction. Everyone reads; running again is for admins.
+    Route::get('inbox/runs/{run}', [InboxRunController::class, 'show'])->whereNumber('run')->name('inbox.runs.show');
+    Route::post('inbox/runs/{run}/rerun', [InboxRunController::class, 'rerun'])->whereNumber('run')->middleware('account.admin')->name('inbox.runs.rerun');
+
+    // Activity is part of the inbox now; old links still lead there.
+    Route::redirect('activity', '/inbox');
+    Route::get('activity/{run}', fn (int $run) => to_route('inbox.runs.show', $run))->whereNumber('run');
 
     // The people who mail Howy: what it may do with their mail, where their
     // Howy mails stand, and what they did. Admins only.

@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/dialog';
 import { useAccountUpdates } from '@/hooks/use-account-updates';
 import { useTranslations } from '@/hooks/use-translations';
-import activity from '@/routes/activity';
+import inboxRuns from '@/routes/inbox/runs';
 import contributionRoutes from '@/routes/knowledge/contributions';
 import linkRunRoutes from '@/routes/knowledge/link-runs';
 import type { EntityFind } from '@/types';
@@ -56,7 +56,7 @@ export function FindPanel({
             {find && (
                 <span className="flex flex-wrap items-center gap-x-3">
                     <Link
-                        href={activity.show(find.runId)}
+                        href={inboxRuns.show(find.runId)}
                         className="hover:underline"
                     >
                         {find.active

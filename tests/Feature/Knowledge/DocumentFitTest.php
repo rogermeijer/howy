@@ -98,7 +98,7 @@ class DocumentFitTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->where('contributions.0.documents.0.misfit', KnowledgeFit::Misfit->label()));
 
         $run = Tenancy::for($this->account, fn () => DocumentVersion::query()->sole()->currentRun()->sole());
-        $this->get(route('activity.show', $run))
+        $this->get(route('inbox.runs.show', $run))
             ->assertOk()
             ->assertSee('Dit is van Noordkade');
     }
