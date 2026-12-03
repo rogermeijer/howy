@@ -153,6 +153,7 @@ class ContributionPresenter
             'processing' => $contribution->texts->concat($contribution->documents)->filter(fn (Run $run): bool => $run->status->isActive() && $run->worked_at === null)->count(),
             'requests' => count($this->requests($contribution)),
             'find' => $contribution->root->kind === RunKind::Link,
+            'correction' => false,
             'questions' => $claims->questions->questions->count(),
         ];
     }
@@ -427,7 +428,7 @@ class ContributionPresenter
             ->flatMap(fn (Run $run): Collection => $run->statements->toBase())
             ->filter(fn (Statement $statement): bool => $statement->verdict === StatementVerdict::Duplicate
                 && $statement->review === null
-                && in_array($statement->existingFact?->status, [FactStatus::Core, FactStatus::Supplementary], true))
+                && in_array($statement->existingFact?->status, FactStatus::live(), true))
             ->map(fn (Statement $statement): array => [
                 'statement' => $statement->statement,
                 'existing' => $statement->existingFact === null ? null : $this->versions->known($statement->existingFact),

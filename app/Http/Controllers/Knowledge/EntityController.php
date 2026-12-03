@@ -68,7 +68,7 @@ class EntityController extends Controller
         $entities = Entity::query()
             ->with(['identifiers' => fn ($query) => $query->where('kind', EntityIdentifierKind::Alias), 'relations.type', 'relations.to'])
             ->withCount([
-                'links as facts_count' => fn (Builder $query) => $query->whereHas('fact', fn (Builder $query) => $query->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])),
+                'links as facts_count' => fn (Builder $query) => $query->whereHas('fact', fn (Builder $query) => $query->whereIn('status', FactStatus::live())),
                 'links as documents_count' => fn (Builder $query) => $query->whereHas('documentVersion.document', $this->published(...)),
             ])
             ->where('entity_type_id', $type->id ?? 0)
@@ -111,7 +111,7 @@ class EntityController extends Controller
         $page = KnowledgeFact::query()
             ->with(['sources.version', 'sources.section', 'entityLinks.entity.type', 'relatedFact'])
             ->inScope([$entity->id, ...($related ? array_map(intval(...), $sharing->modelKeys()) : [])])
-            ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
+            ->whereIn('status', FactStatus::live())
             ->orderByDesc('id')
             ->paginate(50, pageName: 'facts')
             ->withQueryString();
@@ -174,6 +174,13 @@ class EntityController extends Controller
                 'linkId' => $link->id,
                 'id' => $link->documentVersion?->document_id,
                 'title' => $link->documentVersion?->document->title,
+                'ignored' => $link->documentVersion?->document->isIgnored() ?? false,
+                // Its facts about this one, which go along when that changes.
+                'facts' => KnowledgeFact::query()
+                    ->where('document_id', $link->documentVersion?->document_id)
+                    ->whereIn('status', FactStatus::live())
+                    ->whereHas('entityLinks', fn (Builder $query) => $query->where('entity_id', $entity->id))
+                    ->count(),
             ])->values(),
             'threads' => $links->whereNotNull('email_id')->unique(fn (EntityLink $link): string => $link->email?->mailbox_id.':'.$link->email?->provider_thread_id)->map(fn (EntityLink $link): array => [
                 'linkId' => $link->id,
@@ -308,7 +315,7 @@ class EntityController extends Controller
      */
     private function rules(Collection $facts): array
     {
-        $live = fn (?KnowledgeFact $rule): bool => in_array($rule?->status, [FactStatus::Core, FactStatus::Supplementary], true);
+        $live = fn (?KnowledgeFact $rule): bool => in_array($rule?->status, FactStatus::live(), true);
         $rules = [];
 
         foreach ($facts->where('review_verdict', 'exception') as $fact) {

@@ -145,7 +145,7 @@ function lineOf(run: DetailedRun, siblings: DetailedRun[], t: Translate): Line {
             ? readLine(run, siblings, t)
             : run.kind === 'answer'
               ? answerLine(run, t)
-              : run.kind === 'link'
+              : run.kind === 'link' || run.kind === 'correct'
                 ? ({
                       lead: run.kindLabel,
                       text: run.title ?? '',

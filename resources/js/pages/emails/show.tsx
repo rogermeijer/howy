@@ -371,6 +371,7 @@ export default function EmailShow({
                             {meta.join(' · ')}
                         </p>
                         <EntityChips
+                            target="thread"
                             chips={entities}
                             url={entityLinkRoutes.email.url(currentId)}
                             canManage={canReview && entityAwareness}

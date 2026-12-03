@@ -10,6 +10,7 @@ import {
     MergeDialog,
     RelationDialog,
 } from '@/components/knowledge/entities/entity-dialogs';
+import { CorrectLink } from '@/components/knowledge/entities/correct-link';
 import { FindPanel } from '@/components/knowledge/entities/find-panel';
 import { FactSources } from '@/components/knowledge/fact-sources';
 import { Button } from '@/components/ui/button';
@@ -59,7 +60,13 @@ type Props = {
     /** Facts about those are on the page too. */
     related: boolean;
     find: EntityFind | null;
-    documents: { linkId: number; id: number; title: string }[];
+    documents: {
+        linkId: number;
+        id: number;
+        title: string;
+        ignored: boolean;
+        facts: number;
+    }[];
     threads: {
         linkId: number;
         id: number;
@@ -321,19 +328,15 @@ export default function EntityPage({
                                             </span>
                                             {canManage &&
                                                 fact.linkId !== null && (
-                                                    <Remove
-                                                        label={t(
-                                                            'Not about :name',
-                                                            {
-                                                                name: entity.name,
-                                                            },
-                                                        )}
-                                                        onRemove={() =>
-                                                            unlink(
-                                                                fact.linkId ??
-                                                                    0,
-                                                            )
-                                                        }
+                                                    <CorrectLink
+                                                        chip={{
+                                                            linkId: fact.linkId,
+                                                            id: entity.id,
+                                                            name: entity.name,
+                                                            type: entity.type
+                                                                .name,
+                                                        }}
+                                                        target="fact"
                                                     />
                                                 )}
                                         </li>
@@ -372,14 +375,14 @@ export default function EntityPage({
                                                     .join(' · ')}
                                             </span>
                                             {canManage && (
-                                                <Remove
-                                                    label={t(
-                                                        'Not about :name',
-                                                        { name: entity.name },
-                                                    )}
-                                                    onRemove={() =>
-                                                        unlink(thread.linkId)
-                                                    }
+                                                <CorrectLink
+                                                    chip={{
+                                                        linkId: thread.linkId,
+                                                        id: entity.id,
+                                                        name: entity.name,
+                                                        type: entity.type.name,
+                                                    }}
+                                                    target="thread"
                                                 />
                                             )}
                                         </li>
@@ -520,15 +523,46 @@ export default function EntityPage({
                                 title={t('Documents')}
                                 count={documents.length}
                             >
-                                <Linked
-                                    items={documents.map((item) => ({
-                                        linkId: item.linkId,
-                                        label: item.title,
-                                        href: documentRoutes.show.url(item.id),
-                                    }))}
-                                    name={entity.name}
-                                    onRemove={canManage ? unlink : undefined}
-                                />
+                                <ul className="flex flex-col gap-1">
+                                    {documents.map((item) => (
+                                        <li
+                                            key={item.linkId}
+                                            className="flex items-center justify-between gap-2"
+                                        >
+                                            <span className="flex min-w-0 flex-wrap items-center gap-2">
+                                                <Link
+                                                    href={documentRoutes.show.url(
+                                                        item.id,
+                                                    )}
+                                                    className={cn(
+                                                        'min-w-0 text-[14px] font-semibold break-words hover:underline',
+                                                        item.ignored &&
+                                                            'text-cc-muted',
+                                                    )}
+                                                >
+                                                    {item.title}
+                                                </Link>
+                                                {item.ignored && (
+                                                    <span className="cc-tag cc-tag-noise">
+                                                        {t('Ignored')}
+                                                    </span>
+                                                )}
+                                            </span>
+                                            {canManage && (
+                                                <CorrectLink
+                                                    chip={{
+                                                        linkId: item.linkId,
+                                                        id: entity.id,
+                                                        name: entity.name,
+                                                        type: entity.type.name,
+                                                    }}
+                                                    target="document"
+                                                    facts={item.facts}
+                                                />
+                                            )}
+                                        </li>
+                                    ))}
+                                </ul>
                             </Panel>
                         )}
 

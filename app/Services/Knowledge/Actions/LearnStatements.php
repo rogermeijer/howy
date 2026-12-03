@@ -210,7 +210,7 @@ class LearnStatements
             $known = KnowledgeFact::query()
                 ->inScope(array_keys($about))
                 ->where('content_hash', $statement->content_hash)
-                ->where('status', '!=', FactStatus::Expired)
+                ->whereNotIn('status', FactStatus::gone())
                 ->whereKeyNot($passing)
                 ->orderByRaw('case when source_type = ? and source_id = ? then 0 else 1 end', [$source->getMorphClass(), $source->getKey()])
                 ->first();
@@ -295,7 +295,7 @@ class LearnStatements
             $hits = [...$hits, ...array_filter(
                 $this->search->search(new SearchQuery(
                     $statement->statement,
-                    factStatuses: [FactStatus::Core, FactStatus::Supplementary, FactStatus::Proposed],
+                    factStatuses: [...FactStatus::live(), FactStatus::Proposed],
                     maxTokens: 500,
                     // Statements and facts are in the knowledge base's language.
                     language: KnowledgeLanguage::searchConfiguration(),
@@ -317,7 +317,7 @@ class LearnStatements
             return [];
         }
 
-        $facts = KnowledgeFact::query()->with(EntityScope::LOADS)->whereKey($ids)->where('status', '!=', FactStatus::Expired)->get()->keyBy('id');
+        $facts = KnowledgeFact::query()->with(EntityScope::LOADS)->whereKey($ids)->whereNotIn('status', FactStatus::gone())->get()->keyBy('id');
 
         return array_values(array_filter(array_map(fn (int $id): ?KnowledgeFact => $facts->get($id), $ids)));
     }

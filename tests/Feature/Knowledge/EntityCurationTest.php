@@ -284,7 +284,7 @@ class EntityCurationTest extends TestCase
         $this->get(route('knowledge.entities.show', $entity))->assertInertia(fn (Assert $page) => $page->has('threads', 2));
 
         $link = Tenancy::for($this->account, fn () => EntityLink::query()->where('email_id', $second->id)->sole());
-        $this->delete(route('knowledge.entity-links.destroy', $link));
+        $this->post(route('knowledge.entity-links.correct', $link), ['answer' => 'company'])->assertSessionHasNoErrors();
 
         Tenancy::for($this->account, fn () => $this->assertSame([$elsewhere->id], EntityLink::query()->pluck('email_id')->all()));
     }
@@ -313,7 +313,7 @@ class EntityCurationTest extends TestCase
         $this->get(route('knowledge.entities.show', $guessed))->assertInertia(fn (Assert $page) => $page->has('documents', 0));
 
         $link = Tenancy::for($this->account, fn () => $version->entityLinks()->sole());
-        $this->delete(route('knowledge.entity-links.destroy', $link));
+        $this->post(route('knowledge.entity-links.correct', $link), ['answer' => 'company'])->assertSessionHasNoErrors();
         $this->get(route('knowledge.entities.show', $entity))->assertInertia(fn (Assert $page) => $page->has('documents', 0));
     }
 

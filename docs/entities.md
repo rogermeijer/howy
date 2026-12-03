@@ -96,6 +96,35 @@ rewritten when one of them changes (`EntityLinks::changed()`).
 kind: identifiers link by themselves, a name goes to `EntityMatchJudge` and is linked from `backfill_min_confidence`,
 asked on the run's own check page from `backfill_ask_confidence`. Its links carry `run_id` and can be taken back.
 
+## Saying what it is not about
+
+Taking a client off knowledge never just deletes the link: what is left without one counts for the whole organisation,
+so that would make a client's terms company rules without anyone seeing it. The `×` on a chip asks what it is about
+then (`EntityLinkController::correct`, `KnowledgeCorrections`):
+
+| Answer                 | On a fact or document                                                               | On a thread |
+| ---------------------- | ----------------------------------------------------------------------------------- | ----------- |
+| another one            | judged against that one's facts and the rules of the whole organisation, then moved | at once     |
+| the whole organisation | judged against the rules of the whole organisation, then moved                      | at once     |
+| does not belong here   | ignored at once (see `knowledge-base.md`, "Ignored")                                | not offered |
+
+- **Judged only when it goes somewhere it was not**: the whole organisation (its last link goes) or another one. Taking
+  off one of several links, adding one, a thread and anything that still waits apply at once. A folder's link is for
+  finding one's way only: its `×` simply removes it (`destroy` refuses every other link).
+- **A `correct` run** (`JudgeCorrection`) holds each fact that moves against the nearest facts that count where it goes
+  (`FactReconciler::nearestIn()` and `check()`, cost on the run). Nothing contradicts it: it moves, in one transaction
+  with the document's links and its facts. Something does: step `confirm_correction` waits, and the run's check page
+  (`knowledge/approvals/{run}`, `CorrectionPresenter`) shows each conflict with Howy's suggestion: it holds and the
+  known one expires, it stays where it was, or it is ignored. One button decides, on what was seen (a fingerprint), as
+  on every check page. Until then it stays where it was. Judging that keeps failing asks about every fact instead of
+  letting it through. A new answer about the same thing replaces one that is still open. A duplicate is not a conflict.
+- **A document takes its facts about it along** (`with_facts`, asked in the dialog, yes filled in). Without them only
+  its passages move.
+- **The answer is kept** (`knowledge_corrections`): `EntityLinks::denied()` stops Howy from linking it again by itself, in
+  reading a mail (`EmailInterpreter::linkThread`), recognising in a document (`DocumentEntities`) and finding existing
+  knowledge (`ExistingKnowledge`). A document's answer goes for each of its versions and, when they went along, its
+  facts; a mail's for its thread. A person can always link it again.
+
 ## Code
 
 In `App\Services\Knowledge\Entities`:
@@ -107,7 +136,8 @@ In `App\Services\Knowledge\Entities`:
   (`knowledge.entities.legal_suffixes`).
 - `EntityCatalog`: the one place that makes, renames, archives and merges entities. Merging moves links, identifiers,
   references and relations without doubling any, and the old name becomes an alias.
-- `EntityLinks`: says what something is about and reads it back.
+- `EntityLinks`: says what something is about and reads it back, and whether a person said it is not.
+- `KnowledgeCorrections`, `CorrectionPresenter`: what it is about after all, see above.
 - `EntityScope`, `EntityRelations`: see above.
 
 `App\Concerns\EntityValidationRules` refuses what says nothing about who it is: a public mail domain, the account's own
@@ -124,7 +154,8 @@ Everyone in the account reads, its administrators change.
   what it is recognised by.
 - The knowledge search has a filter on what it is about, and a page per entity asks with that filled in; it can also show
   the facts of what shares its knowledge with it.
-- Chips on a folder, a document, each of its facts and a thread; adding and removing only while it is switched on.
+- Chips on a folder, a document, each of its facts and a thread; adding and correcting only while it is switched on.
+  The entity page corrects its facts, documents and threads the same way.
 
 A snapshot (`knowledge:export-seed`) takes entities and their links along, not those of mail.
 

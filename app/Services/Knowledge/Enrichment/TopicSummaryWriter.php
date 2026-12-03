@@ -67,13 +67,13 @@ class TopicSummaryWriter
         $sections = DocumentSection::query()
             ->with(['summary', 'document'])
             ->whereKey($sectionIds)
-            ->whereIn('document_version_id', Document::query()->select('current_version_id'))
+            ->whereIn('document_version_id', Document::query()->whereNull('ignored_at')->select('current_version_id'))
             ->get();
 
         foreach ($sections as $section) {
             $facts = KnowledgeFact::query()
                 ->where('section_id', $section->id)
-                ->where('status', '!=', FactStatus::Expired)
+                ->whereIn('status', FactStatus::live())
                 ->pluck('statement')
                 ->map(fn (string $statement): string => '  - '.$statement)
                 ->implode("\n");

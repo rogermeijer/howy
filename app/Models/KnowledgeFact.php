@@ -37,6 +37,10 @@ use Illuminate\Support\Carbon;
  * @property string|null $quote the words in the source that state it, as they stand there
  * @property string|null $subject
  * @property FactStatus $status
+ * @property Carbon|null $ignored_at
+ * @property int|null $ignored_by_user_id
+ * @property bool $ignored_with_document set aside with its document, so it comes back with it
+ * @property string|null $ignored_from the status it had before it was ignored
  * @property string|null $review_verdict
  * @property int|null $related_fact_id
  * @property string|null $review_explanation
@@ -63,6 +67,7 @@ use Illuminate\Support\Carbon;
  * @property-read KnowledgeChunk|null $chunk
  * @property-read KnowledgeFact|null $supersededBy
  * @property-read KnowledgeFact|null $relatedFact
+ * @property-read User|null $ignoredBy
  * @property-read Collection<int, KnowledgeTopicLink> $topicLinks
  * @property-read Collection<int, KnowledgeFactSource> $sources
  * @property-read Collection<int, EntityLink> $entityLinks
@@ -70,7 +75,7 @@ use Illuminate\Support\Carbon;
  */
 #[Fillable([
     'source_type', 'source_id', 'document_id', 'document_version_id', 'section_id', 'chunk_id',
-    'statement', 'quote', 'subject', 'status', 'review_verdict', 'related_fact_id', 'review_explanation', 'review_holds', 'review_choice', 'valid_from', 'valid_until', 'superseded_by_id',
+    'statement', 'quote', 'subject', 'status', 'ignored_at', 'ignored_by_user_id', 'ignored_with_document', 'ignored_from', 'review_verdict', 'related_fact_id', 'review_explanation', 'review_holds', 'review_choice', 'valid_from', 'valid_until', 'superseded_by_id',
     'confidence', 'page_from', 'page_to', 'content_hash', 'embedding', 'embedding_model',
     'search_config',
 ])]
@@ -169,6 +174,19 @@ class KnowledgeFact extends Model
     }
 
     /**
+     * @return BelongsTo<User, $this>
+     */
+    public function ignoredBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'ignored_by_user_id');
+    }
+
+    public function isIgnored(): bool
+    {
+        return $this->status === FactStatus::Ignored;
+    }
+
+    /**
      * @return MorphMany<KnowledgeTopicLink, $this>
      */
     public function topicLinks(): MorphMany
@@ -233,6 +251,8 @@ class KnowledgeFact extends Model
     {
         return [
             'status' => FactStatus::class,
+            'ignored_at' => 'datetime',
+            'ignored_with_document' => 'boolean',
             'valid_from' => 'date',
             'valid_until' => 'date',
             'confidence' => 'float',

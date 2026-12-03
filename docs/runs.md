@@ -27,6 +27,11 @@ A `link` run finds what is known already about a client, a project or a whole ki
 `runs.entity_type_id`; see [`entities.md`](entities.md)). It belongs to no mail or document, may wait for someone in a
 `confirm_entities` step, and is started anew instead of run again.
 
+A `correct` run holds what a person said is about something else, or is put back, against what holds where it goes
+(`knowledge_corrections.run_id`; see "Saying what it is not about" in [`entities.md`](entities.md)). Where something
+contradicts it, it waits in a `confirm_correction` step on its own check page. It is not run again: a new answer is a
+new run, and replaces one that still waits.
+
 `AnswerQuestion` and `LearnStatements` (`app/Services/Knowledge/Actions`) know nothing of mail: the jobs
 `AnswerFromMail` and `LearnFromMail` bring the question or statements and get the result to whoever is due it.
 

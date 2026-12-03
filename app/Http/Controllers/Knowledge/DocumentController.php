@@ -42,7 +42,7 @@ class DocumentController extends Controller
                 'label' => __($type->label()),
             ], DocumentType::cases()),
             'defaultLanguage' => Tenancy::account()->locale->value,
-            'filter' => $request->query('filter') === 'review' ? 'review' : null,
+            'filter' => in_array($request->query('filter'), ['review', 'ignored'], true) ? $request->query('filter') : null,
             'maxUploadMegabytes' => (int) round((int) config('knowledge.upload.max_kilobytes') / 1024),
             'uploadAccept' => implode(',', [
                 ...array_map(fn (string $extension): string => ".{$extension}", DocumentFormat::allExtensions()),

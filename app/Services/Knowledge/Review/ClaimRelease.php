@@ -42,7 +42,7 @@ class ClaimRelease
             $twin = KnowledgeFact::query()
                 ->inScope(EntityScope::ids($fact))
                 ->where('content_hash', $fact->content_hash)
-                ->where('status', '!=', FactStatus::Expired)
+                ->whereNotIn('status', FactStatus::gone())
                 ->whereKeyNot($factIds)
                 ->first();
 
@@ -141,6 +141,6 @@ class ClaimRelease
     {
         $known = $fact->review_verdict === 'conflict' ? $fact->relatedFact : null;
 
-        return $known === null || $known->status === FactStatus::Expired ? null : $known;
+        return $known === null || in_array($known->status, FactStatus::gone(), true) ? null : $known;
     }
 }

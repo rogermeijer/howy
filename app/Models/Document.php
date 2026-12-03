@@ -34,6 +34,8 @@ use Illuminate\Support\Carbon;
  * @property Locale $language
  * @property Carbon|null $effective_date
  * @property int|null $current_version_id
+ * @property Carbon|null $ignored_at set aside as a whole: kept and shown, counted nowhere
+ * @property int|null $ignored_by_user_id
  * @property int|null $uploaded_by_user_id
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -41,11 +43,12 @@ use Illuminate\Support\Carbon;
  * @property-read DocumentVersion|null $currentVersion
  * @property-read DocumentVersion|null $latestVersion
  * @property-read User|null $uploadedBy
+ * @property-read User|null $ignoredBy
  * @property-read Collection<int, DocumentVersion> $versions
  * @property-read int|null $versions_count
  * @property-read Collection<int, KnowledgeTopicLink> $topicLinks
  */
-#[Fillable(['title', 'type', 'is_core', 'language', 'effective_date', 'current_version_id', 'uploaded_by_user_id'])]
+#[Fillable(['title', 'type', 'is_core', 'language', 'effective_date', 'current_version_id', 'ignored_at', 'ignored_by_user_id', 'uploaded_by_user_id'])]
 class Document extends Model
 {
     use BelongsToAccount;
@@ -92,6 +95,23 @@ class Document extends Model
     }
 
     /**
+     * @return BelongsTo<User, $this>
+     */
+    public function ignoredBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'ignored_by_user_id');
+    }
+
+    /**
+     * Set aside as a whole: kept and shown, but nothing of it is searched,
+     * answered from or held against what comes in.
+     */
+    public function isIgnored(): bool
+    {
+        return $this->ignored_at !== null;
+    }
+
+    /**
      * @return MorphMany<KnowledgeTopicLink, $this>
      */
     public function topicLinks(): MorphMany
@@ -129,6 +149,7 @@ class Document extends Model
             'is_core' => 'boolean',
             'language' => Locale::class,
             'effective_date' => 'date',
+            'ignored_at' => 'datetime',
         ];
     }
 }

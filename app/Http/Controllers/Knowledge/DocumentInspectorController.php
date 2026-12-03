@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Knowledge;
 
+use App\Enums\CorrectionAnswer;
+use App\Enums\CorrectionStatus;
 use App\Enums\FactStatus;
 use App\Facades\Tenancy;
 use App\Http\Controllers\Controller;
@@ -9,7 +11,9 @@ use App\Http\Resources\Knowledge\DocumentResource;
 use App\Models\Document;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
+use App\Models\EntityLink;
 use App\Models\KnowledgeChunk;
+use App\Models\KnowledgeCorrection;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeTopicLink;
 use App\Models\Run;
@@ -40,7 +44,7 @@ class DocumentInspectorController extends Controller
 
     public function show(Request $request, Document $document): Response
     {
-        $document->load(['currentVersion', 'latestVersion.currentRun.steps', 'uploadedBy']);
+        $document->load(['currentVersion', 'latestVersion.currentRun.steps', 'uploadedBy', 'ignoredBy']);
 
         // The version on screen is the one that is live, unless a newer one
         // is in progress or waiting for approval.
@@ -87,10 +91,40 @@ class DocumentInspectorController extends Controller
             'section' => fn () => $selectedId ? $this->section($sections->firstWhere('id', $selectedId)) : null,
             'runs' => fn () => $version === null ? [] : $this->runs($version),
             'entities' => fn () => $version === null ? [] : $this->entities->chips($version->entityLinks()->with('entity.type')->get()),
+            // How many of its facts that count are about each of them: they go along when that changes.
+            'entityFacts' => fn () => EntityLink::query()
+                ->whereIn('knowledge_fact_id', KnowledgeFact::query()->where('document_id', $document->id)->whereIn('status', FactStatus::live())->select('id'))
+                ->selectRaw('entity_id, count(*) as facts')
+                ->groupBy('entity_id')
+                ->pluck('facts', 'entity_id')
+                ->map(fn (mixed $count): int => (int) $count)
+                ->all(),
+            'ignored' => $document->isIgnored() ? ['by' => $document->ignoredBy?->name, 'at' => $document->ignored_at?->toIso8601String()] : null,
+            // Being held against what holds where it goes, or waiting for the check page.
+            'correction' => fn () => $this->correction($document),
             'entityAwareness' => EntityAwareness::enabled(),
             'waiting' => fn () => $version === null ? null : $this->waiting($version),
             'canManage' => $request->user()->isAdminOf(Tenancy::account()),
         ]);
+    }
+
+    /**
+     * @return array{runId: int|null, waits: bool, restore: bool}|null
+     */
+    private function correction(Document $document): ?array
+    {
+        $correction = KnowledgeCorrection::query()
+            ->where('document_id', $document->id)
+            ->whereIn('status', [CorrectionStatus::Judging, CorrectionStatus::Waiting])
+            ->latest('id')
+            ->first();
+
+        return $correction === null ? null : [
+            'runId' => $correction->run_id,
+            'waits' => $correction->status === CorrectionStatus::Waiting,
+            // Put back, rather than about something else.
+            'restore' => $correction->answer === CorrectionAnswer::Restore,
+        ];
     }
 
     /**
@@ -138,7 +172,7 @@ class DocumentInspectorController extends Controller
 
         // What it states, also where the fact is cited from somewhere else.
         $facts = KnowledgeFact::query()
-            ->with(['sources.version', 'sources.section', 'relatedFact.document', 'relatedFact.version', 'entityLinks.entity.type'])
+            ->with(['sources.version', 'sources.section', 'relatedFact.document', 'relatedFact.version', 'entityLinks.entity.type', 'ignoredBy'])
             ->whereHas('sources', fn ($query) => $query->where('section_id', $section->id))
             ->orderBy('id')
             ->get();
@@ -177,6 +211,7 @@ class DocumentInspectorController extends Controller
                 'id' => $fact->id,
                 'statement' => $fact->statement,
                 'status' => $fact->status->value,
+                'ignored' => $fact->isIgnored() ? ['by' => $fact->ignoredBy?->name, 'at' => $fact->ignored_at?->toIso8601String(), 'withDocument' => $fact->ignored_with_document] : null,
                 // Waiting for approval, what counts is how it compares with what is known.
                 'verdict' => $fact->status === FactStatus::Proposed ? (isset($repeats[$fact->id]) ? 'carried' : ($fact->review_verdict ?? 'unchecked')) : null,
                 'known' => $fact->status === FactStatus::Proposed && $fact->relatedFact !== null ? $this->review->known($fact->relatedFact) : null,

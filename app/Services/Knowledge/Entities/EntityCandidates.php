@@ -305,7 +305,7 @@ class EntityCandidates
             $facts = KnowledgeFact::query()
                 ->with('entityLinks')
                 ->whereHas('entityLinks')
-                ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
+                ->whereIn('status', FactStatus::live())
                 ->whereNotNull('embedding')
                 ->select('knowledge_facts.*')
                 ->selectRaw('1 - (knowledge_facts.embedding <=> ?::vector) as similarity', [$this->literal($vector)])
@@ -358,7 +358,7 @@ class EntityCandidates
     {
         return array_values(KnowledgeFact::query()
             ->inScope([$entity->id])
-            ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
+            ->whereIn('status', FactStatus::live())
             ->when(
                 $vector !== null,
                 // Over its own facts alone, so exactly, not along the index;

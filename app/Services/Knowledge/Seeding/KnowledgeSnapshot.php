@@ -80,7 +80,8 @@ class KnowledgeSnapshot
             'embedding_model' => config('knowledge.embeddings.model'),
             'dimensions' => (int) config('knowledge.embeddings.dimensions'),
             'documents' => Document::query()->orderBy('id')->get()->map(fn (Document $document): array => [
-                ...$this->raw($document, ['account_id', 'uploaded_by_user_id']),
+                // Who set it aside stays behind; that it is ignored goes along.
+                ...$this->raw($document, ['account_id', 'uploaded_by_user_id', 'ignored_by_user_id']),
                 'uploaded_by' => $emails[$document->uploaded_by_user_id] ?? null,
             ])->all(),
             'versions' => $versions,
@@ -96,7 +97,10 @@ class KnowledgeSnapshot
             'sections' => $this->rows(DocumentSection::query()->orderBy('id')->get()),
             'chunks' => $this->rows(KnowledgeChunk::query()->orderBy('id')->get(), vectors: true),
             'summaries' => $this->rows(KnowledgeSummary::query()->orderBy('id')->get()),
-            'facts' => $this->rows(KnowledgeFact::query()->orderBy('id')->get(), vectors: true),
+            'facts' => array_map(
+                fn (array $row): array => array_diff_key($row, ['ignored_by_user_id' => true]),
+                $this->rows(KnowledgeFact::query()->orderBy('id')->get(), vectors: true),
+            ),
             'topics' => $this->rows(KnowledgeTopic::query()->orderBy('depth')->orderBy('id')->get(), vectors: true),
             'links' => $this->rows(KnowledgeTopicLink::query()->orderBy('id')->get()),
             // Who wrote it stays behind.

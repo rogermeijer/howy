@@ -136,7 +136,7 @@ class FactSources
 
             $moved += KnowledgeFact::query()
                 ->where('section_id', $previousSectionId)
-                ->where('status', '!=', FactStatus::Expired)
+                ->whereNot('status', FactStatus::Expired)
                 ->update([
                     'section_id' => $section->id,
                     'document_version_id' => $version->id,
@@ -245,6 +245,29 @@ class FactSources
     }
 
     /**
+     * The facts that count that a document alone states: what goes when it
+     * is set aside. One stated somewhere else that counts too still holds
+     * from there.
+     *
+     * @return list<KnowledgeFact>
+     */
+    public function onlyIn(Document $document): array
+    {
+        $ignored = Document::query()->whereNotNull('ignored_at')->pluck('id')->all();
+        $facts = [];
+
+        foreach ($this->stillIn('document_id', $document->id) as [$fact, , $elsewhere]) {
+            $holding = $elsewhere->reject(fn (KnowledgeFactSource $source): bool => in_array($source->document_id, $ignored, true));
+
+            if ($holding->isEmpty() && in_array($fact->status, self::LIVE, true)) {
+                $facts[] = $fact;
+            }
+        }
+
+        return $facts;
+    }
+
+    /**
      * A document is being removed. A fact stated somewhere else too stays,
      * cited from there. A fact stated only here goes when the remover says
      * so, and otherwise stays, naming the removed document as its source.
@@ -324,7 +347,7 @@ class FactSources
     {
         $facts = KnowledgeFact::query()
             ->with('sources')
-            ->when(! $withExpired, fn ($query) => $query->where('status', '!=', FactStatus::Expired))
+            ->when(! $withExpired, fn ($query) => $query->whereNot('status', FactStatus::Expired))
             ->where(fn ($query) => $query
                 ->where($column, $id)
                 ->orWhereHas('sources', fn ($sources) => $sources->where($column, $id)))

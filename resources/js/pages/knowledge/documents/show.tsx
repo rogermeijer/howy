@@ -1,5 +1,11 @@
 import { Head, Link, router, usePoll } from '@inertiajs/react';
-import { ExternalLink, FileText, FolderOpen } from 'lucide-react';
+import {
+    ExternalLink,
+    EyeOff,
+    FileText,
+    FolderOpen,
+    Undo2,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/cc/page-header';
 import { ChunkCard } from '@/components/knowledge/chunk-card';
@@ -30,6 +36,7 @@ import { knowledge } from '@/routes';
 import contributionRoutes from '@/routes/knowledge/contributions';
 import documentRoutes from '@/routes/knowledge/documents';
 import entityLinkRoutes from '@/routes/knowledge/entity-links';
+import factRoutes from '@/routes/knowledge/facts';
 import topicRoutes from '@/routes/knowledge/topics';
 import type {
     EntityChip,
@@ -52,6 +59,16 @@ type Props = {
     runs: RunView[];
     /** What the document as a whole is about. */
     entities: EntityChip[];
+    /** Its facts that count, per entity they are about. */
+    entityFacts: Record<number, number>;
+    /** Set aside as a whole: kept and shown, counted nowhere. */
+    ignored: { by: string | null; at: string | null } | null;
+    /** What it is about is being corrected. */
+    correction: {
+        runId: number | null;
+        waits: boolean;
+        restore: boolean;
+    } | null;
     entityAwareness: boolean;
     /** It waits for approval, with everything that came along with it. */
     waiting: {
@@ -69,6 +86,7 @@ const factStatusStyles = {
     supplementary: 'bg-cc-question-bg text-cc-question-fg',
     expired: 'bg-cc-raised text-cc-muted line-through',
     proposed: 'bg-cc-pending-bg text-cc-pending-fg',
+    ignored: 'bg-cc-raised text-cc-muted line-through',
 } as const;
 
 const factStatusLabels = {
@@ -76,6 +94,7 @@ const factStatusLabels = {
     supplementary: 'Supplementary',
     expired: 'Expired',
     proposed: 'Proposed',
+    ignored: 'Ignored',
 } as const;
 
 // A fact waiting for approval is told by how it compares with what is known.
@@ -105,6 +124,9 @@ export default function DocumentInspector({
     section,
     runs,
     entities,
+    entityFacts,
+    ignored,
+    correction,
     entityAwareness,
     waiting,
     canManage,
@@ -127,6 +149,8 @@ export default function DocumentInspector({
                 'runs',
                 'waiting',
                 'entities',
+                'entityFacts',
+                'correction',
             ],
         },
         { autoStart: false },
@@ -197,6 +221,8 @@ export default function DocumentInspector({
                             />
                             {current && (
                                 <EntityChips
+                                    target="document"
+                                    facts={entityFacts}
                                     chips={entities}
                                     url={entityLinkRoutes.document.url([
                                         document.id,
@@ -252,6 +278,26 @@ export default function DocumentInspector({
                                     </SelectContent>
                                 </Select>
                             )}
+                            {canManage &&
+                                !ignored &&
+                                document.publishedVersion && (
+                                    <Button
+                                        variant="outline"
+                                        className="h-10"
+                                        onClick={() =>
+                                            router.post(
+                                                documentRoutes.ignore.url(
+                                                    document.id,
+                                                ),
+                                                {},
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                    >
+                                        <EyeOff />
+                                        {t('Does not belong here')}
+                                    </Button>
+                                )}
                             {current && (
                                 <Button
                                     variant="outline"
@@ -271,6 +317,45 @@ export default function DocumentInspector({
                         </>
                     }
                 />
+
+                {ignored && (
+                    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-2xl bg-cc-raised px-5 py-4">
+                        <p className="min-w-0 flex-[1_1_320px] text-[14px] leading-[1.55]">
+                            <strong className="font-bold">
+                                {t('Ignored: this document counts nowhere.')}
+                            </strong>{' '}
+                            {[
+                                ignored.by &&
+                                    t(':name said it does not belong here.', {
+                                        name: ignored.by,
+                                    }),
+                                ignored.at &&
+                                    formatDate(ignored.at, {
+                                        dateStyle: 'medium',
+                                    }),
+                            ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                        </p>
+                        {canManage && !correction && (
+                            <Button
+                                variant="outline"
+                                className="h-11"
+                                onClick={() =>
+                                    router.delete(
+                                        documentRoutes.restore.url(document.id),
+                                        { preserveScroll: true },
+                                    )
+                                }
+                            >
+                                <Undo2 />
+                                {t('Put back')}
+                            </Button>
+                        )}
+                    </div>
+                )}
+
+                {correction && <CorrectionNotice correction={correction} />}
 
                 {waiting && (
                     <section className="flex flex-col gap-3">
@@ -517,7 +602,13 @@ export default function DocumentInspector({
                                                                       ],
                                                             )}
                                                         </span>
-                                                        <span className="cc-body min-w-[150px] flex-1 break-words">
+                                                        <span
+                                                            className={cn(
+                                                                'cc-body min-w-[150px] flex-1 break-words',
+                                                                fact.ignored &&
+                                                                    'text-cc-muted',
+                                                            )}
+                                                        >
                                                             {fact.statement}
                                                         </span>
                                                         {fact.validFrom && (
@@ -533,6 +624,7 @@ export default function DocumentInspector({
                                                             </span>
                                                         )}
                                                         <EntityChips
+                                                            target="fact"
                                                             chips={
                                                                 fact.entities
                                                             }
@@ -548,6 +640,90 @@ export default function DocumentInspector({
                                                             )}
                                                             compact
                                                         />
+                                                        {canManage &&
+                                                            (fact.status ===
+                                                                'core' ||
+                                                                fact.status ===
+                                                                    'supplementary') && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        router.post(
+                                                                            factRoutes.ignore.url(
+                                                                                fact.id,
+                                                                            ),
+                                                                            {},
+                                                                            {
+                                                                                preserveScroll: true,
+                                                                            },
+                                                                        )
+                                                                    }
+                                                                    className="min-h-9 cursor-pointer text-[13px] font-semibold text-cc-subtle underline-offset-4 hover:text-cc-ink hover:underline"
+                                                                >
+                                                                    {t(
+                                                                        'Does not belong here',
+                                                                    )}
+                                                                </button>
+                                                            )}
+                                                        {fact.ignored && (
+                                                            <span className="cc-caption flex basis-full flex-wrap items-center gap-x-3">
+                                                                {[
+                                                                    fact.ignored
+                                                                        .withDocument
+                                                                        ? t(
+                                                                              'Ignored with the document',
+                                                                          )
+                                                                        : fact
+                                                                                .ignored
+                                                                                .by
+                                                                          ? t(
+                                                                                ':name said it does not belong here.',
+                                                                                {
+                                                                                    name: fact
+                                                                                        .ignored
+                                                                                        .by,
+                                                                                },
+                                                                            )
+                                                                          : null,
+                                                                    fact.ignored
+                                                                        .at &&
+                                                                        formatDate(
+                                                                            fact
+                                                                                .ignored
+                                                                                .at,
+                                                                        ),
+                                                                ]
+                                                                    .filter(
+                                                                        Boolean,
+                                                                    )
+                                                                    .join(
+                                                                        ' · ',
+                                                                    )}
+                                                                {canManage &&
+                                                                    !fact
+                                                                        .ignored
+                                                                        .withDocument && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() =>
+                                                                                router.delete(
+                                                                                    factRoutes.restore.url(
+                                                                                        fact.id,
+                                                                                    ),
+                                                                                    {
+                                                                                        preserveScroll: true,
+                                                                                    },
+                                                                                )
+                                                                            }
+                                                                            className="min-h-9 cursor-pointer font-semibold text-cc-ink underline underline-offset-4"
+                                                                        >
+                                                                            {t(
+                                                                                'Put back',
+                                                                            )}
+                                                                        </button>
+                                                                    )}
+                                                            </span>
+                                                        )}
                                                         {fact.known && (
                                                             <KnownFact
                                                                 known={
@@ -654,5 +830,46 @@ function KnownFact({
             )}
             <span className="self-start">{source}</span>
         </span>
+    );
+}
+
+/**
+ * What it is about is being corrected: held against where it goes first, and
+ * where something contradicts it, decided on the check page.
+ */
+function CorrectionNotice({
+    correction,
+}: {
+    correction: { runId: number | null; waits: boolean; restore: boolean };
+}) {
+    const t = useTranslations();
+
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-2xl bg-cc-pending-bg px-5 py-4">
+            <p className="min-w-0 flex-[1_1_320px] text-[14px] leading-[1.55] text-cc-pending-fg">
+                {correction.restore
+                    ? correction.waits
+                        ? t(
+                              'This is being put back. Something contradicts what is known now: decide on the check page.',
+                          )
+                        : t(
+                              'This is being put back. Howy first holds it against what is known now.',
+                          )
+                    : correction.waits
+                      ? t(
+                            'What this is about is being corrected. Something contradicts it where it goes: decide on the check page.',
+                        )
+                      : t(
+                            'What this is about is being corrected. Howy first holds it against what is known there.',
+                        )}
+            </p>
+            {correction.waits && correction.runId !== null && (
+                <Button className="h-11" asChild>
+                    <Link href={contributionRoutes.show(correction.runId)}>
+                        {t('Check')}
+                    </Link>
+                </Button>
+            )}
+        </div>
     );
 }

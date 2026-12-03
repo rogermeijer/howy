@@ -43,6 +43,9 @@ enum RunOutcome: string
     /** Something known already turned out to be about a client, a project and so on. */
     case Linked = 'linked';
 
+    /** What something is about was corrected, or it was put back. */
+    case Corrected = 'corrected';
+
     /** Nothing to answer or add. */
     case NoAction = 'no_action';
 
@@ -60,6 +63,7 @@ enum RunOutcome: string
             self::Rejected => __('Kept out of the knowledge base'),
             self::Replaced => __('Corrected by a later email'),
             self::Linked => __('Linked'),
+            self::Corrected => __('Corrected'),
             self::NoAction => __('No action'),
         };
     }

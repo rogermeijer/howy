@@ -3,15 +3,20 @@
 namespace App\Http\Controllers\Knowledge;
 
 use App\Enums\MentionAnswer;
+use App\Enums\RunKind;
 use App\Facades\Tenancy;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Knowledge\AnswerMentionRequest;
 use App\Http\Requests\Knowledge\ContributionChoicesRequest;
+use App\Http\Requests\Knowledge\CorrectionChoiceRequest;
 use App\Http\Requests\Knowledge\DecideContributionRequest;
 use App\Models\Entity;
 use App\Models\EntityMention;
 use App\Models\EntityType;
+use App\Models\KnowledgeCorrection;
 use App\Models\Run;
+use App\Services\Knowledge\Entities\CorrectionPresenter;
+use App\Services\Knowledge\Entities\KnowledgeCorrections;
 use App\Services\Knowledge\Review\Contribution\ContributionChoices;
 use App\Services\Knowledge\Review\Contribution\ContributionClaims;
 use App\Services\Knowledge\Review\Contribution\ContributionPresenter;
@@ -40,6 +45,14 @@ class ContributionController extends Controller
 
         if ($root->id !== $run->id) {
             return to_route('knowledge.contributions.show', $root->id);
+        }
+
+        // What a person said something is about after all: its own page.
+        if ($root->kind === RunKind::Correct) {
+            return Inertia::render('knowledge/correction', [
+                'correction' => fn () => app(CorrectionPresenter::class)->page($this->correctionOf($root)),
+                'canManage' => $request->user()->isAdminOf(Tenancy::account()),
+            ]);
         }
 
         $contribution = $this->contributions->of($root);
@@ -87,9 +100,27 @@ class ContributionController extends Controller
         return back();
     }
 
+    /**
+     * Where a fact of a correction goes that contradicts what holds there.
+     */
+    public function correction(CorrectionChoiceRequest $request, Run $run, KnowledgeCorrections $corrections): RedirectResponse
+    {
+        $corrections->choose($this->correctionOf($this->contributions->rootOf($run)), $request->integer('fact_id'), (string) $request->validated('choice'));
+
+        return back();
+    }
+
     public function approve(DecideContributionRequest $request, Run $run, ContributionReview $review): RedirectResponse
     {
         $root = $this->contributions->rootOf($run);
+
+        if ($root->kind === RunKind::Correct) {
+            app(KnowledgeCorrections::class)->approve($this->correctionOf($root), $request->user(), (string) ($request->validated('seen')['correction'] ?? ''));
+            Inertia::flash('toast', ['type' => 'success', 'message' => __('Approved: what it is about is corrected.')]);
+
+            return to_route('knowledge.contributions.show', $root->id);
+        }
+
         $added = $review->approve($root, $request->user(), $request->validated('seen'), $request->boolean('confirmed'));
 
         Inertia::flash('toast', [
@@ -103,10 +134,23 @@ class ContributionController extends Controller
     public function reject(DecideContributionRequest $request, Run $run, ContributionReview $review): RedirectResponse
     {
         $root = $this->contributions->rootOf($run);
+
+        if ($root->kind === RunKind::Correct) {
+            app(KnowledgeCorrections::class)->drop($this->correctionOf($root), $request->user());
+            Inertia::flash('toast', ['type' => 'success', 'message' => __('It stays as it was.')]);
+
+            return to_route('knowledge.contributions.show', $root->id);
+        }
+
         $review->reject($root, $request->user(), $request->validated('seen'));
 
         Inertia::flash('toast', ['type' => 'success', 'message' => __('Kept out of the knowledge base.')]);
 
         return to_route('knowledge.contributions.show', $root->id);
+    }
+
+    private function correctionOf(Run $root): KnowledgeCorrection
+    {
+        return KnowledgeCorrection::query()->where('run_id', $root->id)->firstOrFail();
     }
 }

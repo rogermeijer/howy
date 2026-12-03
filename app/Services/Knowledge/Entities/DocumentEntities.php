@@ -50,7 +50,7 @@ class DocumentEntities
         $facts = KnowledgeFact::query()
             ->where('document_version_id', $version->id)
             ->when(! $version->isApproved(), fn (Builder $query) => $query->where('status', FactStatus::Proposed))
-            ->when($version->isApproved(), fn (Builder $query) => $query->where('status', '!=', FactStatus::Expired))
+            ->when($version->isApproved(), fn (Builder $query) => $query->whereNotIn('status', FactStatus::gone()))
             ->orderBy('id')
             ->get();
 
@@ -220,7 +220,8 @@ class DocumentEntities
             foreach ($ids as $id) {
                 $entity = $entityOf($id) === null ? null : ($seen[$id] ??= Entity::query()->find($entityOf($id)));
 
-                if ($entity !== null) {
+                // Not what a person said it is not about.
+                if ($entity !== null && ! $this->links->denied($entity->id, $target)) {
                     $this->links->link($entity, $target, EntityOrigin::Ai);
                     $linked++;
                 }

@@ -61,7 +61,7 @@ class EntitySummaryWriter
     {
         $facts = KnowledgeFact::query()
             ->inScope([$entity->id])
-            ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
+            ->whereIn('status', FactStatus::live())
             ->orderByRaw('coalesce(valid_from, created_at::date) desc')
             ->orderByDesc('id')
             ->limit((int) config('knowledge.entities.summary_max_facts'))
@@ -70,6 +70,7 @@ class EntitySummaryWriter
 
         $documents = Document::query()
             ->with('currentVersion.summary')
+            ->whereNull('ignored_at')
             ->whereHas('currentVersion.entityLinks', fn (Builder $query) => $query->where('entity_id', $entity->id))
             ->latest('id')
             ->limit(10)

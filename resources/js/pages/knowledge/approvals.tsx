@@ -1,5 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
-import { FileText, Mail } from 'lucide-react';
+import { ArrowRightLeft, FileText, Mail } from 'lucide-react';
 import { WithHowy } from '@/components/brand/howy-name';
 import { PageHeader } from '@/components/cc/page-header';
 import { useAccountUpdates } from '@/hooks/use-account-updates';
@@ -75,7 +75,11 @@ export default function Approvals({ contributions }: Props) {
 function Row({ row }: { row: ContributionRow }) {
     const t = useTranslations();
     const formatDate = useFormatDate();
-    const Icon = row.from === null ? FileText : Mail;
+    const Icon = row.correction
+        ? ArrowRightLeft
+        : row.from === null
+          ? FileText
+          : Mail;
     const misfit = row.documents.find((document) => document.misfit)?.misfit;
 
     const brought = [
@@ -144,12 +148,16 @@ function Row({ row }: { row: ContributionRow }) {
                     </span>
                     <span className="cc-caption">
                         {[
-                            row.find
-                                ? t('Found in what is known already')
-                                : (row.from ??
-                                  t('Uploaded by :name', {
-                                      name: row.uploadedBy ?? t('unknown'),
-                                  })),
+                            row.correction
+                                ? t('Corrected by :name', {
+                                      name: row.by ?? t('unknown'),
+                                  })
+                                : row.find
+                                  ? t('Found in what is known already')
+                                  : (row.from ??
+                                    t('Uploaded by :name', {
+                                        name: row.uploadedBy ?? t('unknown'),
+                                    })),
                             row.at &&
                                 formatDate(row.at, {
                                     dateStyle: 'medium',

@@ -133,7 +133,7 @@ class FactReconciler
         foreach ($facts as $fact) {
             $known = $this->otherSources(KnowledgeFact::query()->inScope(EntityScope::ids($fact)), $version->document_id)
                 ->where('content_hash', $fact->content_hash)
-                ->where('status', '!=', FactStatus::Expired)
+                ->whereNotIn('status', FactStatus::gone())
                 ->first();
 
             if ($known !== null) {
@@ -197,11 +197,53 @@ class FactReconciler
 
             foreach ($about === [] ? [[]] : [$about, []] as $scope) {
                 $nearest = [...$nearest, ...$this->otherSources(KnowledgeFact::query()->with(EntityScope::LOADS)->inScope($scope), $documentId)
-                    ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary, FactStatus::Proposed])
+                    ->whereIn('status', [...FactStatus::live(), FactStatus::Proposed])
                     ->whereNotNull('embedding')
                     ->whereRaw('knowledge_facts.embedding <=> ?::vector <= ?', [$literal, 1 - (float) config('knowledge.review.min_similarity')])
                     ->orderByRaw('knowledge_facts.embedding <=> ?::vector', [$literal])
                     ->limit($limit - count($nearest))
+                    ->get()
+                    ->all()];
+            }
+
+            return $nearest;
+        });
+    }
+
+    /**
+     * The facts that count closest in meaning to one that goes somewhere new:
+     * what holds there, about the same first, then the rules of the whole
+     * organisation. What goes along with it is not held against it.
+     *
+     * @param  list<int>  $scope  what it will be about; none for the whole organisation
+     * @param  list<int>  $except  facts that go along
+     * @return list<KnowledgeFact>
+     */
+    public function nearestIn(KnowledgeFact $fact, array $scope, array $except): array
+    {
+        if ($fact->embedding === null) {
+            return [];
+        }
+
+        $literal = '['.implode(',', $fact->embedding).']';
+        $limit = (int) config('knowledge.review.conflict_candidates');
+
+        return DB::transaction(function () use ($literal, $limit, $scope, $except, $fact): array {
+            DB::statement("SET LOCAL hnsw.iterative_scan = 'relaxed_order'");
+            DB::statement('SET LOCAL hnsw.ef_search = 100');
+
+            $nearest = [];
+
+            foreach ($scope === [] ? [[]] : [$scope, []] as $within) {
+                $nearest = [...$nearest, ...KnowledgeFact::query()
+                    ->with(EntityScope::LOADS)
+                    ->inScope($within)
+                    ->whereIn('status', FactStatus::live())
+                    ->whereKeyNot([$fact->id, ...$except])
+                    ->whereNotNull('embedding')
+                    ->whereRaw('knowledge_facts.embedding <=> ?::vector <= ?', [$literal, 1 - (float) config('knowledge.review.min_similarity')])
+                    ->orderByRaw('knowledge_facts.embedding <=> ?::vector', [$literal])
+                    ->limit(max(0, $limit - count($nearest)))
                     ->get()
                     ->all()];
             }

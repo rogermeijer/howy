@@ -178,6 +178,15 @@ so a removed document can still be named.
   stated elsewhere too always stays, cited from there. One stated only there is kept ("keep": it keeps counting
   and names the removed document) or removed ("remove"). Proposed and expired facts go with the document either
   way (`FactSources::release`).
+- **Ignored**: what someone said does not belong here, a fact (`FactStatus::Ignored`) or a whole document
+  (`documents.ignored_at`). It is kept and shown with who and when, but counts nowhere: not searched, not answered
+  from, not held against what comes in, not in summaries or the profile. Use `FactStatus::live()` for what counts and
+  `gone()` for what does not; a test refuses a new `'!=', FactStatus::Expired`. Ignoring a document takes its passages
+  out of search (`makeCurrent()` keeps them out, also when processed again) and the facts only it states
+  (`FactSources::onlyIn`), marked `ignored_with_document`; a fact stated elsewhere too still holds. Putting back is a
+  correction that is judged first (`IgnoredKnowledge`, `KnowledgeCorrections::restore`). A new version of an ignored
+  document waits like any other, with "leave out" filled in; approving it takes the document and what it took along back
+  in.
 - **Pages**: a folder lists every fact stated in its sections; a section in the inspector lists what it states,
   with the other places as "Also in"; search shows the cited source and how many more there are.
 

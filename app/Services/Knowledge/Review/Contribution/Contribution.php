@@ -63,11 +63,12 @@ class Contribution
 
     public function waits(): bool
     {
-        return $this->waitingTexts()->isNotEmpty() || $this->waitingDocuments()->isNotEmpty() || $this->waitsForNames();
+        return $this->waitingTexts()->isNotEmpty() || $this->waitingDocuments()->isNotEmpty() || $this->waitsForNames()
+            || ($this->root->kind === RunKind::Correct && $this->root->waitingStep(RunStepType::ConfirmCorrection) !== null);
     }
 
     public function isEmpty(): bool
     {
-        return $this->texts->isEmpty() && $this->documents->isEmpty() && $this->root->kind !== RunKind::Link;
+        return $this->texts->isEmpty() && $this->documents->isEmpty() && ! in_array($this->root->kind, [RunKind::Link, RunKind::Correct], true);
     }
 }

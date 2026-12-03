@@ -44,6 +44,8 @@ export type KnowledgeDocument = {
     effectiveDate: string | null;
     updatedAt: string | null;
     uploadedBy: string | null;
+    /** Set aside as a whole: kept and shown, counted nowhere. */
+    ignored: boolean;
     /** The version that answers; null while the first one waits for approval. */
     publishedVersion: { id: number; number: number } | null;
     /** The newest version, published or not. */
@@ -87,7 +89,12 @@ export type ChunkView = {
     isCurrent: boolean;
 };
 
-export type FactStatus = 'core' | 'supplementary' | 'expired' | 'proposed';
+export type FactStatus =
+    | 'core'
+    | 'supplementary'
+    | 'expired'
+    | 'proposed'
+    | 'ignored';
 
 /** One place a fact is stated. */
 export type FactSourceView = {
@@ -127,6 +134,12 @@ export type FactView = {
     explanation: string | null;
     /** What it is about; nothing is the whole organisation. */
     entities: EntityChip[];
+    /** Set aside: kept and shown, counted nowhere. */
+    ignored: {
+        by: string | null;
+        at: string | null;
+        withDocument: boolean;
+    } | null;
 };
 
 export type SectionDetail = {
@@ -477,6 +490,10 @@ export type ContributionRow = {
     requests: number;
     /** Found in what is known already, not brought by a mail or upload. */
     find: boolean;
+    /** What something is about was corrected, and contradicts what holds there. */
+    correction: boolean;
+    /** Who corrected it. */
+    by?: string | null;
     /** Names in it, placed or not. */
     questions: number;
 };

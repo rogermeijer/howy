@@ -363,6 +363,11 @@ class DocumentVersion extends Model
             ->where('source_id', $this->id)
             ->whereIn('section_id', $this->sections()->whereIn('content_hash', $this->leftOutHashes())->select('id'))
             ->update(['is_current' => false]);
+
+        // A document set aside is not searched, whichever version it is at.
+        if (Document::query()->whereKey($this->document_id)->whereNotNull('ignored_at')->exists()) {
+            (clone $chunks)->update(['is_current' => false]);
+        }
     }
 
     /**

@@ -154,7 +154,7 @@ class SectionEnrichment
         $before = KnowledgeFactSource::query()
             ->with('fact')
             ->whereIn('section_id', $changed->pluck('previous_section_id'))
-            ->whereHas('fact', fn ($query) => $query->where('status', '!=', FactStatus::Expired))
+            ->whereHas('fact', fn ($query) => $query->whereNot('status', FactStatus::Expired))
             ->get();
 
         $carried = [];

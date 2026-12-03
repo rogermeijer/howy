@@ -310,7 +310,7 @@ class EntityKnowledgeTest extends TestCase
         $run = $this->runOf($version);
         $link = Tenancy::for($this->account, fn () => EntityLink::query()->where('knowledge_fact_id', $fact->id)->sole());
 
-        $this->actingAs($this->admin)->delete(route('knowledge.entity-links.destroy', $link));
+        $this->actingAs($this->admin)->post(route('knowledge.entity-links.correct', $link), ['answer' => 'company'])->assertSessionHasNoErrors();
 
         $conflict = $this->checkPage($this->admin, $run)['conflicts'][0];
         $this->assertNull($conflict['suggestion']);

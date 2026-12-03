@@ -124,6 +124,7 @@ export default function TopicPage({
                                 <span>{topic.description}</span>
                             )}
                             <EntityChips
+                                target="folder"
                                 chips={entities}
                                 url={entityLinkRoutes.topic.url(topic.id)}
                                 canManage={canManage && entityAwareness}

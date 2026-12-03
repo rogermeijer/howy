@@ -19,6 +19,9 @@ enum RunKind: string
     /** Finds what is known already about a client, a project and so on. */
     case Link = 'link';
 
+    /** Says what knowledge is about after all, held against where it goes. */
+    case Correct = 'correct';
+
     public function label(): string
     {
         return match ($this) {
@@ -26,6 +29,7 @@ enum RunKind: string
             self::Answer => __('Answering'),
             self::Learn => __('Learning'),
             self::Link => __('Finding existing knowledge'),
+            self::Correct => __('Correcting what it is about'),
         };
     }
 }

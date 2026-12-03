@@ -2,12 +2,15 @@
 
 namespace App\Services\Knowledge\Entities;
 
+use App\Enums\CorrectionAnswer;
+use App\Enums\CorrectionStatus;
 use App\Enums\EntityOrigin;
 use App\Jobs\Knowledge\RefreshEntitySummaries;
 use App\Models\DocumentVersion;
 use App\Models\Email;
 use App\Models\Entity;
 use App\Models\EntityLink;
+use App\Models\KnowledgeCorrection;
 use App\Models\KnowledgeFact;
 use App\Models\KnowledgeTopic;
 use App\Models\Statement;
@@ -55,6 +58,27 @@ class EntityLinks
 
         $link->delete();
         $this->changed($entity);
+    }
+
+    /**
+     * A person said it is not about this: Howy does not link it again by
+     * itself. A document's answer goes for every version of it, and for its
+     * facts when they went along; a mail's for its whole thread.
+     */
+    public function denied(int $entityId, KnowledgeFact|DocumentVersion|Email $target): bool
+    {
+        return KnowledgeCorrection::query()
+            ->where('entity_id', $entityId)
+            ->where('status', CorrectionStatus::Applied)
+            ->whereIn('answer', [CorrectionAnswer::Other, CorrectionAnswer::Company])
+            ->where(fn ($query) => match (true) {
+                $target instanceof KnowledgeFact => $query
+                    ->where('knowledge_fact_id', $target->id)
+                    ->when($target->document_id !== null, fn ($query) => $query->orWhere(fn ($query) => $query->where('document_id', $target->document_id)->where('with_facts', true))),
+                $target instanceof DocumentVersion => $query->where('document_id', $target->document_id),
+                default => $query->whereIn('email_id', Email::query()->where('mailbox_id', $target->mailbox_id)->where('provider_thread_id', $target->provider_thread_id)->select('id')),
+            })
+            ->exists();
     }
 
     /**

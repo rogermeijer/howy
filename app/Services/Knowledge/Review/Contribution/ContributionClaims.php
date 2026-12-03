@@ -122,7 +122,9 @@ class ContributionClaims
             // Whose it is decides whether it belongs: what is about a client
             // does, whatever it was held against.
             $outside = $this->questions->outside($version);
-            $misfit = $outside !== null || ($version->knowledgeFit() === KnowledgeFit::Misfit && ! $this->questions->tied($version));
+            // Set aside as a whole: a new version of it is left out too, unless someone takes it back in.
+            $ignored = $version->document->isIgnored();
+            $misfit = $ignored || $outside !== null || ($version->knowledgeFit() === KnowledgeFit::Misfit && ! $this->questions->tied($version));
             $newer = $newest[$version->document_id] ?? null;
             $choice = in_array($version->review_choice, [Claim::ADD, Claim::OMIT], true) ? $version->review_choice : null;
             $forced = $newer !== null;
@@ -133,6 +135,7 @@ class ContributionClaims
                 'decision' => $forced ? Claim::OMIT : ($choice ?? ($misfit ? Claim::OMIT : Claim::ADD)),
                 'reason' => match (true) {
                     $forced => (string) __('Version :version of it came along. Only the newest one can go in.', ['version' => $newer]),
+                    $ignored => (string) __(':name said this document does not belong here, so it is ignored. Approving this version takes it back in.', ['name' => $version->document->ignoredBy->name ?? __('Someone')]),
                     $outside !== null => $outside->reason ?? ($version->fit['reason'] ?? null),
                     $misfit => $version->fit['reason'] ?? null,
                     default => null,
@@ -413,6 +416,6 @@ class ContributionClaims
 
     private function gone(?KnowledgeFact $fact): bool
     {
-        return $fact === null || $fact->status === FactStatus::Expired;
+        return $fact === null || in_array($fact->status, FactStatus::gone(), true);
     }
 }

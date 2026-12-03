@@ -79,7 +79,7 @@ class KnowledgeTranslation
     private function facts(Locale $target): int
     {
         $groups = KnowledgeFact::query()
-            ->where('status', '!=', FactStatus::Expired)
+            ->whereNot('status', FactStatus::Expired)
             ->orderBy('id')
             ->get()
             ->groupBy(fn (KnowledgeFact $fact): string => $fact->source_type === 'email' ? "mail:{$fact->source_id}" : 'document:'.($fact->document_id ?? 0));
@@ -253,7 +253,7 @@ class KnowledgeTranslation
     private function mergeSame(): int
     {
         $hashes = KnowledgeFact::query()
-            ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
+            ->whereIn('status', FactStatus::live())
             ->groupBy('content_hash')
             ->havingRaw('count(*) > 1')
             ->pluck('content_hash');
@@ -263,7 +263,7 @@ class KnowledgeTranslation
         foreach ($hashes as $hash) {
             $same = KnowledgeFact::query()
                 ->with(EntityScope::LOADS)
-                ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
+                ->whereIn('status', FactStatus::live())
                 ->where('content_hash', $hash)
                 ->orderBy('id')
                 ->get()

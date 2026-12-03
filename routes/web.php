@@ -22,6 +22,7 @@ use App\Http\Controllers\Knowledge\EntityController;
 use App\Http\Controllers\Knowledge\EntityIdentifierController;
 use App\Http\Controllers\Knowledge\EntityLinkController;
 use App\Http\Controllers\Knowledge\EntityRelationController;
+use App\Http\Controllers\Knowledge\IgnoredKnowledgeController;
 use App\Http\Controllers\Knowledge\KnowledgeController;
 use App\Http\Controllers\Knowledge\KnowledgeSearchController;
 use App\Http\Controllers\Knowledge\KnowledgeTopicController;
@@ -157,6 +158,7 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
             Route::patch('approvals/{run}/mentions/{mention}', [ContributionController::class, 'answer'])->whereNumber('run')->name('contributions.answer');
             Route::post('approvals/{run}/approve', [ContributionController::class, 'approve'])->whereNumber('run')->name('contributions.approve');
             Route::post('approvals/{run}/reject', [ContributionController::class, 'reject'])->whereNumber('run')->name('contributions.reject');
+            Route::patch('approvals/{run}/correction', [ContributionController::class, 'correction'])->whereNumber('run')->name('contributions.correction');
 
             Route::post('documents', [DocumentController::class, 'store'])->name('documents.store');
             Route::patch('documents/{document}', [DocumentController::class, 'update'])->name('documents.update');
@@ -189,6 +191,13 @@ Route::middleware(['auth', 'verified', 'tenant', 'set-up'])->group(function () {
             Route::post('emails/{email}/entities', [EntityLinkController::class, 'email'])->name('entity-links.email');
             Route::post('folders/{topic}/entities', [EntityLinkController::class, 'topic'])->name('entity-links.topic');
             Route::delete('entity-links/{link}', [EntityLinkController::class, 'destroy'])->name('entity-links.destroy');
+            Route::post('entity-links/{link}/correct', [EntityLinkController::class, 'correct'])->name('entity-links.correct');
+
+            // What does not belong here, and putting it back.
+            Route::post('facts/{fact}/ignore', [IgnoredKnowledgeController::class, 'ignoreFact'])->name('facts.ignore');
+            Route::delete('facts/{fact}/ignore', [IgnoredKnowledgeController::class, 'restoreFact'])->name('facts.restore');
+            Route::post('documents/{document}/ignore', [IgnoredKnowledgeController::class, 'ignoreDocument'])->name('documents.ignore');
+            Route::delete('documents/{document}/ignore', [IgnoredKnowledgeController::class, 'restoreDocument'])->name('documents.restore');
 
             Route::post('folders', [KnowledgeTopicController::class, 'store'])->name('topics.store');
             Route::post('folders/approve', [KnowledgeTopicController::class, 'approveAll'])->name('topics.approve-all');

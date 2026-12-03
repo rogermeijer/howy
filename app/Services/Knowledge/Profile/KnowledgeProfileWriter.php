@@ -142,6 +142,7 @@ class KnowledgeProfileWriter
 
         $documents = Document::query()
             ->whereNotNull('current_version_id')
+            ->whereNull('ignored_at')
             ->whereDoesntHave('currentVersion.entityLinks')
             ->when($except !== null, fn ($query) => $query->whereKeyNot($except?->id))
             ->with('currentVersion.summary')
@@ -153,7 +154,7 @@ class KnowledgeProfileWriter
         $facts = KnowledgeFact::query()
             ->inScope([])
             ->where('source_type', 'email')
-            ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
+            ->whereIn('status', FactStatus::live())
             ->latest('id')
             ->limit(50)
             ->pluck('statement')

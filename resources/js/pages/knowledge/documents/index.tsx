@@ -1,11 +1,13 @@
 import { Head, Link, router, usePoll } from '@inertiajs/react';
 import {
+    EyeOff,
     FilePlus2,
     FileText,
     MoreHorizontal,
     Plus,
     RefreshCw,
     Trash2,
+    Undo2,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/cc/page-header';
@@ -33,7 +35,7 @@ import type { KnowledgeDocument, Option } from '@/types';
 type Props = {
     documents: KnowledgeDocument[];
     types: Option[];
-    filter: 'review' | null;
+    filter: 'review' | 'ignored' | null;
     defaultLanguage: string;
     maxUploadMegabytes: number;
     uploadAccept: string;
@@ -73,12 +75,20 @@ export default function Documents({
         null,
     );
     const [deleting, setDeleting] = useState<KnowledgeDocument | null>(null);
-    const [filter, setFilter] = useState<'review' | null>(initialFilter);
+    const [filter, setFilter] = useState<'review' | 'ignored' | null>(
+        initialFilter,
+    );
 
     const waiting = documents.filter(
         (document) => document.version?.status === 'review',
     );
-    const shown = filter === 'review' ? waiting : documents;
+    const ignored = documents.filter((document) => document.ignored);
+    const shown =
+        filter === 'review'
+            ? waiting
+            : filter === 'ignored'
+              ? ignored
+              : documents;
 
     const processing = documents.some((document) =>
         isProcessing(document.version?.status),
@@ -136,7 +146,9 @@ export default function Documents({
                     }
                 />
 
-                {(waiting.length > 0 || filter !== null) && (
+                {(waiting.length > 0 ||
+                    ignored.length > 0 ||
+                    filter !== null) && (
                     <div className="flex gap-2" role="tablist">
                         <button
                             type="button"
@@ -165,6 +177,23 @@ export default function Documents({
                                 {waiting.length}
                             </span>
                         </button>
+                        {ignored.length > 0 && (
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={filter === 'ignored'}
+                                onClick={() => setFilter('ignored')}
+                                className={cn(
+                                    'cc-pill',
+                                    filter === 'ignored' && 'cc-pill-active',
+                                )}
+                            >
+                                {t('Ignored')}
+                                <span className="ml-1.5 text-cc-subtle">
+                                    {ignored.length}
+                                </span>
+                            </button>
+                        )}
                     </div>
                 )}
 
@@ -275,12 +304,18 @@ export default function Documents({
                                     />
                                 </div>
                                 <div className="col-start-2 lg:col-start-auto">
-                                    {document.version && (
-                                        <StatusPipeline
-                                            status={document.version.status}
-                                            error={document.version.error}
-                                            className="max-w-[210px]"
-                                        />
+                                    {document.ignored ? (
+                                        <span className="cc-tag cc-tag-noise">
+                                            {t('Ignored')}
+                                        </span>
+                                    ) : (
+                                        document.version && (
+                                            <StatusPipeline
+                                                status={document.version.status}
+                                                error={document.version.error}
+                                                className="max-w-[210px]"
+                                            />
+                                        )
                                     )}
                                 </div>
                                 <div className="cc-caption col-start-2 lg:col-start-auto">
@@ -328,6 +363,44 @@ export default function Documents({
                                                     <RefreshCw />
                                                     {t('Process again')}
                                                 </DropdownMenuItem>
+                                                {document.ignored ? (
+                                                    <DropdownMenuItem
+                                                        onSelect={() =>
+                                                            router.delete(
+                                                                documentRoutes.restore.url(
+                                                                    document.id,
+                                                                ),
+                                                                {
+                                                                    preserveScroll: true,
+                                                                },
+                                                            )
+                                                        }
+                                                    >
+                                                        <Undo2 />
+                                                        {t('Put back')}
+                                                    </DropdownMenuItem>
+                                                ) : (
+                                                    document.publishedVersion && (
+                                                        <DropdownMenuItem
+                                                            onSelect={() =>
+                                                                router.post(
+                                                                    documentRoutes.ignore.url(
+                                                                        document.id,
+                                                                    ),
+                                                                    {},
+                                                                    {
+                                                                        preserveScroll: true,
+                                                                    },
+                                                                )
+                                                            }
+                                                        >
+                                                            <EyeOff />
+                                                            {t(
+                                                                'Does not belong here',
+                                                            )}
+                                                        </DropdownMenuItem>
+                                                    )
+                                                )}
                                                 <DropdownMenuSeparator />
                                                 <DropdownMenuItem
                                                     variant="destructive"

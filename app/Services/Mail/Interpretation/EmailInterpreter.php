@@ -456,7 +456,10 @@ class EmailInterpreter
         }
 
         foreach (Entity::query()->whereKey(array_keys($found))->get() as $entity) {
-            $this->links->link($entity, $email, $found[$entity->id]);
+            // A person said the thread is not about it.
+            if (! $this->links->denied($entity->id, $email)) {
+                $this->links->link($entity, $email, $found[$entity->id]);
+            }
         }
     }
 

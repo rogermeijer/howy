@@ -48,6 +48,7 @@ class DocumentReview
         private readonly DocumentRuns $runs,
         private readonly ClaimRelease $claims,
         private readonly EntityLinks $entities,
+        private readonly IgnoredKnowledge $ignored,
     ) {}
 
     /**
@@ -76,10 +77,16 @@ class DocumentReview
                 $this->entities->carryOver($previous, $version);
             }
 
+            // Taken back in, if it was set aside: what it took along comes back with it.
+            $wasIgnored = $document->isIgnored();
+            $document->update(['current_version_id' => $version->id, 'ignored_at' => null, 'ignored_by_user_id' => null]);
             $version->makeCurrent();
-            $document->update(['current_version_id' => $version->id]);
 
             $this->enrichment->handOver($version);
+
+            if ($wasIgnored) {
+                $this->ignored->restoreFacts($this->ignored->takenAlong($document));
+            }
             $this->settleConflicts($version);
             $this->confirmKnown($version);
 
@@ -246,7 +253,7 @@ class DocumentReview
 
             KnowledgeFact::query()
                 ->whereKey($fact->related_fact_id)
-                ->where('status', '!=', FactStatus::Expired)
+                ->whereNotIn('status', FactStatus::gone())
                 ->update(['status' => FactStatus::Expired, 'valid_until' => now()->toDateString(), 'superseded_by_id' => $fact->id]);
         }
     }

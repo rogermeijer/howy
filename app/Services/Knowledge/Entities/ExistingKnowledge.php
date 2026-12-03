@@ -40,6 +40,7 @@ class ExistingKnowledge
     public function __construct(
         private readonly AiGateway $ai,
         private readonly EntityMentions $mentions,
+        private readonly EntityLinks $links,
     ) {}
 
     /**
@@ -62,7 +63,8 @@ class ExistingKnowledge
 
         foreach ($items as $item) {
             foreach ($matcher->match($this->textOf($item), $item instanceof Email ? $this->addressesOf($item) : []) as $id => $match) {
-                if ($this->isLinked($id, $item)) {
+                // Linked already, or a person said it is not about it.
+                if ($this->isLinked($id, $item) || $this->links->denied($id, $item)) {
                     continue;
                 }
 
@@ -130,7 +132,7 @@ class ExistingKnowledge
     private function facts(int $after): Collection
     {
         return KnowledgeFact::query()
-            ->whereIn('status', [FactStatus::Core, FactStatus::Supplementary])
+            ->whereIn('status', FactStatus::live())
             ->where('id', '>', $after)
             ->orderBy('id')
             ->limit(self::BATCH)
@@ -144,7 +146,7 @@ class ExistingKnowledge
     {
         return DocumentVersion::query()
             ->with(['document', 'summary'])
-            ->whereHas('document', fn (Builder $query) => $query->whereColumn('documents.current_version_id', 'document_versions.id'))
+            ->whereHas('document', fn (Builder $query) => $query->whereColumn('documents.current_version_id', 'document_versions.id')->whereNull('documents.ignored_at'))
             ->where('id', '>', $after)
             ->orderBy('id')
             ->limit(self::BATCH)

@@ -1,6 +1,8 @@
 import { Link, router } from '@inertiajs/react';
 import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
+import { CorrectLink } from '@/components/knowledge/entities/correct-link';
+import type { CorrectTarget } from '@/components/knowledge/entities/correct-link';
 import { EntityPicker } from '@/components/knowledge/entities/entity-picker';
 import { useTranslations } from '@/hooks/use-translations';
 import { cn } from '@/lib/utils';
@@ -9,13 +11,17 @@ import entityLinkRoutes from '@/routes/knowledge/entity-links';
 import type { EntityChip } from '@/types';
 
 /**
- * What something is about, with, for administrators, a way to say so.
+ * What something is about, with, for administrators, a way to say so. Taking
+ * one off knowledge or a mail asks what it is about then; a folder's is only
+ * for finding one's way, and simply goes.
  */
 export function EntityChips({
     chips,
     url,
     canManage,
     title,
+    target,
+    facts = {},
     compact = false,
 }: {
     chips: EntityChip[];
@@ -24,6 +30,9 @@ export function EntityChips({
     canManage: boolean;
     /** Asked when choosing one: "What is this about?" */
     title: string;
+    target: CorrectTarget | 'folder';
+    /** A document's facts per entity, which go along when that changes. */
+    facts?: Record<number, number>;
     /** In a list: only a plus to add one. */
     compact?: boolean;
 }) {
@@ -50,7 +59,13 @@ export function EntityChips({
                             {chip.type}
                         </span>
                     </Link>
-                    {canManage ? (
+                    {canManage && target !== 'folder' ? (
+                        <CorrectLink
+                            chip={chip}
+                            target={target}
+                            facts={facts[chip.id] ?? 0}
+                        />
+                    ) : canManage ? (
                         <button
                             type="button"
                             onClick={() =>

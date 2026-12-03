@@ -48,12 +48,18 @@ enum RunStepType: string
     // Finding what is known already.
     case Link = 'link';
 
+    // Correcting what something is about.
+    case Correct = 'correct';
+
     // Waiting for a person.
     case ConfirmPublish = 'confirm_publish';
     case ConfirmStatements = 'confirm_statements';
 
     /** Whether something known already is about a client, a project and so on. */
     case ConfirmEntities = 'confirm_entities';
+
+    /** It contradicts what holds where it goes. */
+    case ConfirmCorrection = 'confirm_correction';
 
     /** The sender asked to change what was taken from their mail. */
     case ConfirmSenderRequest = 'confirm_sender_request';
@@ -81,7 +87,9 @@ enum RunStepType: string
             self::Reconcile => __('Facts checked against what is known'),
             self::Fit => __('Held against what the knowledge base is about'),
             self::Link => __('Looked for what is known already'),
+            self::Correct => __('Held against where it goes'),
             self::ConfirmEntities => __('Approval of what it is about'),
+            self::ConfirmCorrection => __('Approval of the correction'),
             self::ConfirmPublish => __('Approval of the document'),
             self::ConfirmStatements => __('Approval of the statements'),
             self::ConfirmSenderRequest => __('Request of the sender'),
@@ -90,6 +98,6 @@ enum RunStepType: string
 
     public function isConfirmation(): bool
     {
-        return in_array($this, [self::ConfirmPublish, self::ConfirmStatements, self::ConfirmEntities, self::ConfirmSenderRequest], true);
+        return in_array($this, [self::ConfirmPublish, self::ConfirmStatements, self::ConfirmEntities, self::ConfirmCorrection, self::ConfirmSenderRequest], true);
     }
 }

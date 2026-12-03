@@ -73,7 +73,7 @@ class StatementReview
             if (in_array($statement->verdict, [StatementVerdict::Conflict, StatementVerdict::Exception], true) && $statement->existingFact !== null && EntityScope::same($statement, $statement->existingFact)) {
                 KnowledgeFact::query()
                     ->whereKey($statement->existing_fact_id)
-                    ->where('status', '!=', FactStatus::Expired)
+                    ->whereNotIn('status', FactStatus::gone())
                     ->update([
                         'status' => FactStatus::Expired,
                         'valid_until' => now()->toDateString(),

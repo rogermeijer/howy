@@ -18,16 +18,22 @@ const groups: { status: FactStatus; label: string; tone: string }[] = [
         tone: 'bg-cc-question-bg text-cc-question-fg',
     },
     { status: 'expired', label: 'Expired', tone: 'bg-cc-raised text-cc-muted' },
+    { status: 'ignored', label: 'Ignored', tone: 'bg-cc-raised text-cc-muted' },
 ];
+
+/** Kept, but no longer counted: folded away. */
+const folds = (status: FactStatus) =>
+    status === 'expired' || status === 'ignored';
 
 /**
  * Facts grouped by standing. Expired facts are folded away: they are history,
- * kept so a later mail can be told what changed.
+ * kept so a later mail can be told what changed. So are ignored ones: someone
+ * said they do not belong here.
  */
 export function FactList({ facts }: { facts: TopicFact[] }) {
     const t = useTranslations();
     const formatDate = useFormatDate();
-    const [showExpired, setShowExpired] = useState(false);
+    const [shown, setShown] = useState<FactStatus[]>([]);
 
     return (
         <div className="flex flex-col gap-5">
@@ -38,14 +44,23 @@ export function FactList({ facts }: { facts: TopicFact[] }) {
                     return null;
                 }
 
-                const folded = status === 'expired' && !showExpired;
+                const open = shown.includes(status);
+                const folded = folds(status) && !open;
 
                 return (
                     <div key={status} className="flex flex-col gap-2.5">
                         <button
                             type="button"
-                            disabled={status !== 'expired'}
-                            onClick={() => setShowExpired(!showExpired)}
+                            disabled={!folds(status)}
+                            onClick={() =>
+                                setShown(
+                                    open
+                                        ? shown.filter(
+                                              (item) => item !== status,
+                                          )
+                                        : [...shown, status],
+                                )
+                            }
                             className="flex items-center gap-2 self-start disabled:cursor-default"
                         >
                             <span
@@ -57,11 +72,11 @@ export function FactList({ facts }: { facts: TopicFact[] }) {
                                 {t(label)}
                             </span>
                             <span className="cc-caption">{items.length}</span>
-                            {status === 'expired' && (
+                            {folds(status) && (
                                 <ChevronDown
                                     className={cn(
                                         'size-4 text-cc-subtle transition-transform',
-                                        showExpired && 'rotate-180',
+                                        open && 'rotate-180',
                                     )}
                                 />
                             )}
@@ -74,13 +89,13 @@ export function FactList({ facts }: { facts: TopicFact[] }) {
                                         key={fact.id}
                                         className={cn(
                                             'flex flex-col gap-2 rounded-xl border border-cc-border bg-cc-panel px-4 py-3',
-                                            status === 'expired' && 'bg-cc-bg',
+                                            folds(status) && 'bg-cc-bg',
                                         )}
                                     >
                                         <span
                                             className={cn(
                                                 'cc-body',
-                                                status === 'expired' &&
+                                                folds(status) &&
                                                     'text-cc-muted line-through decoration-cc-faint',
                                             )}
                                         >
