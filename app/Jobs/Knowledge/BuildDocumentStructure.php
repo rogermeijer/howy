@@ -2,14 +2,13 @@
 
 namespace App\Jobs\Knowledge;
 
-use App\Enums\FactStatus;
 use App\Enums\RunStepType;
 use App\Enums\SectionChange;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
-use App\Models\KnowledgeFact;
 use App\Services\Knowledge\Chunking\StructuralChunker;
+use App\Services\Knowledge\Enrichment\SectionReuse;
 use App\Services\Knowledge\Structure\SectionMatcher;
 use App\Services\Knowledge\Structure\StructureBuilder;
 use App\Services\Runs\RunRecorder;
@@ -23,16 +22,17 @@ use Illuminate\Support\Facades\DB;
  * version takes over its context line and embedding: that work was paid for
  * once and is not repeated. New chunks stay out of search (is_current = false)
  * until they are embedded, so the previous version keeps answering meanwhile;
- * a version that is processed again keeps answering throughout.
+ * a version that is processed again keeps answering throughout, and its
+ * sections that read the same keep their summary and facts (SectionReuse).
  */
 class BuildDocumentStructure extends KnowledgeJob
 {
-    public function handle(StructureBuilder $builder, SectionMatcher $matcher, StructuralChunker $chunker, RunRecorder $steps): void
+    public function handle(StructureBuilder $builder, SectionMatcher $matcher, StructuralChunker $chunker, RunRecorder $steps, SectionReuse $reuse): void
     {
         $version = DocumentVersion::query()->with('document')->findOrFail($this->versionId);
         $run = $this->currentRun();
 
-        $steps->run($run, RunStepType::Structure, function () use ($version, $builder, $matcher, $chunker): array {
+        $steps->run($run, RunStepType::Structure, function () use ($version, $builder, $matcher, $chunker, $reuse): array {
             $drafts = $builder->build(ExtractDocumentText::load($version));
 
             $previous = $version->previous();
@@ -60,18 +60,15 @@ class BuildDocumentStructure extends KnowledgeJob
             $searchConfig = $version->document->language->searchConfiguration();
             $leftOut = $version->leftOutHashes();
 
-            return DB::transaction(function () use ($version, $drafts, $chunker, $reusable, $searchConfig, $wasCurrent, $leftOut): array {
-                // Idempotent: a retry or "process again" starts from scratch.
-                KnowledgeChunk::query()->where('source_type', 'document_version')->where('source_id', $version->id)->delete();
-                DocumentSection::query()->where('document_version_id', $version->id)->delete();
-
-                // What a version waiting for approval proposed is proposed again
-                // from the new sections; left behind, it would be counted twice.
-                if (! $version->isApproved()) {
-                    KnowledgeFact::query()->where('document_version_id', $version->id)->where('status', FactStatus::Proposed)->delete();
-                }
+            return DB::transaction(function () use ($version, $drafts, $chunker, $reusable, $searchConfig, $wasCurrent, $leftOut, $reuse): array {
+                // Idempotent: a retry or "process again" builds them anew. What
+                // they had goes to the ones that read the same, before they go.
+                $before = DocumentSection::query()->where('document_version_id', $version->id)->orderBy('ordinal')->get();
+                $chunksBefore = KnowledgeChunk::query()->where('source_type', 'document_version')->where('source_id', $version->id)->pluck('content_hash', 'id');
 
                 $ids = [];
+                $sections = [];
+                $chunkIds = [];
                 $chunks = 0;
                 $reused = 0;
                 $ordinal = 0;
@@ -93,12 +90,13 @@ class BuildDocumentStructure extends KnowledgeJob
                         'change_type' => $draft->change,
                     ]);
                     $ids[$draft->ordinal] = $section->id;
+                    $sections[] = $section;
 
                     foreach ($chunker->chunk($draft) as $chunk) {
                         $hash = hash('sha256', $draft->headingPath."\n".$chunk->content);
                         $previous = $reusable[$hash] ?? null;
 
-                        KnowledgeChunk::create([
+                        $created = KnowledgeChunk::create([
                             'source_type' => 'document_version',
                             'source_id' => $version->id,
                             'document_id' => $version->document_id,
@@ -118,16 +116,29 @@ class BuildDocumentStructure extends KnowledgeJob
                             'search_config' => $searchConfig,
                         ]);
 
+                        $chunkIds[$hash] ??= $created->id;
                         $chunks++;
                         $reused += $previous === null ? 0 : 1;
                     }
                 }
+
+                $kept = $reuse->settle(
+                    $version,
+                    $before,
+                    $sections,
+                    array_filter($chunksBefore->map(fn (string $hash): ?int => $chunkIds[$hash] ?? null)->all()),
+                    $this->afresh,
+                );
+
+                KnowledgeChunk::query()->whereKey($chunksBefore->keys())->delete();
+                DocumentSection::query()->whereKey($before->modelKeys())->delete();
 
                 return [
                     'sections' => count($drafts),
                     'unchanged_sections' => count(array_filter($drafts, fn ($draft): bool => $draft->change === SectionChange::Unchanged)),
                     'chunks' => $chunks,
                     'reused_chunks' => $reused,
+                    ...array_filter($kept),
                 ];
             });
         });

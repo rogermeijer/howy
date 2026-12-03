@@ -2,9 +2,11 @@
 
 namespace App\Services\Knowledge\Ai\Agents;
 
+use App\Services\Knowledge\Ai\Agents\Concerns\ThinksAsConfigured;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Attributes\Strict;
 use Laravel\Ai\Contracts\Agent;
+use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasStructuredOutput;
 use Laravel\Ai\Promptable;
 
@@ -13,9 +15,10 @@ use Laravel\Ai\Promptable;
  * language the knowledge base is built in, item by item, meaning for meaning.
  */
 #[Strict]
-class KnowledgeTranslator implements Agent, HasStructuredOutput
+class KnowledgeTranslator implements Agent, HasProviderOptions, HasStructuredOutput
 {
     use Promptable;
+    use ThinksAsConfigured;
 
     public function instructions(): string
     {

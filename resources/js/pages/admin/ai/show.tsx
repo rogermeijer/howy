@@ -69,11 +69,15 @@ export default function AdminAiCall({ call, retentionDays }: Props) {
         ],
         [
             t('Tokens'),
-            t(':input in (:cached cached) · :output out', {
-                input: formatNumber(call.input_tokens),
-                cached: formatNumber(call.cached_input_tokens),
-                output: formatNumber(call.output_tokens),
-            }),
+            t(
+                ':input in (:cached read from the cache, :written written to it) · :output out',
+                {
+                    input: formatNumber(call.input_tokens),
+                    cached: formatNumber(call.cached_input_tokens),
+                    written: formatNumber(call.cache_write_input_tokens),
+                    output: formatNumber(call.output_tokens),
+                },
+            ),
         ],
         [t('Cost'), formatCost(call.cost_micros)],
         [t('Time'), formatLatency(call.latency_ms)],

@@ -66,6 +66,7 @@ export type AiTotals = {
     failed: number;
     input_tokens: number;
     cached_input_tokens: number;
+    cache_write_input_tokens: number;
     output_tokens: number;
     cost_micros: number;
     avg_latency_ms: number | null;
@@ -97,6 +98,7 @@ export type AiCall = {
     input_count: number | null;
     input_tokens: number;
     cached_input_tokens: number;
+    cache_write_input_tokens: number;
     output_tokens: number;
     cost_micros: number;
     is_batch: boolean;

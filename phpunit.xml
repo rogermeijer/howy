@@ -29,6 +29,7 @@
         <env name="MAIL_MAILER" value="array"/>
         <!-- Tests never reach a real AI provider; they enable a fake one explicitly. -->
         <env name="OPENAI_API_KEY" value="" force="true"/>
+        <env name="KNOWLEDGE_LLM_CONCURRENCY" value="1" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>

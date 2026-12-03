@@ -9,6 +9,7 @@ use App\Services\Gmail\GmailClient;
 use App\Services\Gmail\StoreGmailMessage;
 use App\Tenancy\Concerns\InteractsWithTenancy;
 use App\Tenancy\Contracts\TenantAware;
+use DateTimeInterface;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Http\Client\RequestException;
@@ -31,11 +32,27 @@ class SyncGmailMailbox implements ShouldQueue, TenantAware
     /** A safety stop, so a runaway history can never page forever. */
     private const int MAX_PAGES = 20;
 
+    /**
+     * A push that comes in while the mailbox is being synced waits its turn
+     * (WithoutOverlapping releases it), and every wait counts as an attempt:
+     * with the queue's single try it failed right there, and the mail it
+     * announced only came in with the next poll. So it tries until a time,
+     * and a sync that really goes wrong still fails the first time.
+     */
+    public int $tries = 0;
+
+    public int $maxExceptions = 1;
+
     public function __construct(
         public int $mailboxId,
         public EmailSource $source = EmailSource::Poll,
     ) {
         $this->rememberTenant();
+    }
+
+    public function retryUntil(): DateTimeInterface
+    {
+        return now()->addMinutes(10);
     }
 
     /**

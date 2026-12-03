@@ -2,12 +2,12 @@
 
 namespace App\Services\Knowledge\Ai\Agents;
 
+use App\Services\Knowledge\Ai\Agents\Concerns\ThinksAsConfigured;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Attributes\Strict;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasStructuredOutput;
-use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Promptable;
 
 /**
@@ -19,6 +19,7 @@ use Laravel\Ai\Promptable;
 class SectionEnricher implements Agent, HasProviderOptions, HasStructuredOutput
 {
     use Promptable;
+    use ThinksAsConfigured;
 
     public function instructions(): string
     {
@@ -60,13 +61,5 @@ class SectionEnricher implements Agent, HasProviderOptions, HasStructuredOutput
                 ])->withoutAdditionalProperties()
             )->required(),
         ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    public function providerOptions(Lab|string $provider): array
-    {
-        return $provider === Lab::OpenAI || $provider === 'openai' ? ['reasoning' => ['effort' => 'low']] : [];
     }
 }

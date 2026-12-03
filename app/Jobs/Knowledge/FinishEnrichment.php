@@ -3,6 +3,7 @@
 namespace App\Jobs\Knowledge;
 
 use App\Enums\RunStepType;
+use App\Enums\StepStatus;
 use App\Models\DocumentSection;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeFact;
@@ -37,7 +38,9 @@ class FinishEnrichment extends KnowledgeJob
 
         $this->summarize($version, $ai, $tokens);
 
-        $steps->run($run, RunStepType::Topics, fn (): array => $topics->organize($version));
+        if (! $this->doneBefore($run, RunStepType::Topics)) {
+            $steps->run($run, RunStepType::Topics, fn (): array => $topics->organize($version));
+        }
 
         $steps->run($run, RunStepType::EmbedFacts, function () use ($version, $ai): array {
             $facts = KnowledgeFact::query()->where('document_version_id', $version->id)->whereNull('embedding')->get();
@@ -89,7 +92,7 @@ class FinishEnrichment extends KnowledgeJob
      */
     private function recognise(DocumentVersion $version, Run $run, RunRecorder $steps, DocumentEntities $entities): void
     {
-        if (! $entities->enabled()) {
+        if (! $entities->enabled() || $this->doneBefore($run, RunStepType::Entities)) {
             return;
         }
 
@@ -110,6 +113,10 @@ class FinishEnrichment extends KnowledgeJob
      */
     private function judgeFit(DocumentVersion $version, Run $run, RunRecorder $steps, DocumentFit $fit): void
     {
+        if ($this->doneBefore($run, RunStepType::Fit)) {
+            return;
+        }
+
         if (! $fit->canJudge()) {
             $steps->skip($run, RunStepType::Fit, (string) __('There is nothing approved yet to hold it against.'));
 
@@ -133,6 +140,16 @@ class FinishEnrichment extends KnowledgeJob
     }
 
     /**
+     * This job is tried again after a later step failed: what succeeded then
+     * is not asked, and paid for, a second time.
+     */
+    private function doneBefore(Run $run, RunStepType $step): bool
+    {
+        return $this->attempts() > 1
+            && $run->steps()->where('step', $step)->where('status', StepStatus::Succeeded)->exists();
+    }
+
+    /**
      * Built from the section summaries; skipped when they did not change.
      */
     private function summarize(DocumentVersion $version, AiGateway $ai, TokenEstimator $tokens): void
@@ -142,6 +159,11 @@ class FinishEnrichment extends KnowledgeJob
         $outline = $sections->map(fn (DocumentSection $section): string => str_repeat('  ', max(0, $section->level - 1)).'- '.($section->heading ?? '(introduction)').($section->summary ? ': '.$section->summary->text : ''))->implode("\n");
         $hash = hash('sha256', $outline);
 
+        // Processed again, or this job tried again: it has it already.
+        if (KnowledgeSummary::query()->where('summarizable_type', 'document_version')->where('summarizable_id', $version->id)->where('input_hash', $hash)->exists()) {
+            return;
+        }
+
         $previous = $version->previous();
         $carried = $previous === null ? null : KnowledgeSummary::query()
             ->where('summarizable_type', 'document_version')
@@ -150,6 +172,7 @@ class FinishEnrichment extends KnowledgeJob
             ->first();
 
         if ($carried !== null) {
+            KnowledgeSummary::query()->where('summarizable_type', 'document_version')->where('summarizable_id', $version->id)->delete();
             $carried->replicate(['account_id'])->fill(['summarizable_id' => $version->id])->save();
 
             return;

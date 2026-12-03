@@ -98,6 +98,7 @@ return [
 
     'waits' => [
         'redis:default' => 60,
+        'redis:mail' => 60,
     ],
 
     /*
@@ -212,6 +213,22 @@ return [
             'nice' => 0,
         ],
 
+        // Reading a mail, answering it and learning from it: a few calls each,
+        // and someone is waiting for the reply. On its own queue so a mail
+        // never waits behind a document.
+        'supervisor-mail' => [
+            'connection' => 'redis',
+            'queue' => [env('KNOWLEDGE_MAIL_QUEUE', 'mail')],
+            'balance' => 'simple',
+            'maxProcesses' => 1,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 256,
+            'tries' => 3,
+            'timeout' => 600,
+            'nice' => 0,
+        ],
+
         // Knowledge base processing: few, long jobs (extraction and context
         // lines of a large document). Kept apart so they never hold up mail.
         // The jobs set their own tries (3) and backoff; the timeout must stay
@@ -237,6 +254,9 @@ return [
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
             ],
+            'supervisor-mail' => [
+                'maxProcesses' => 3,
+            ],
             'supervisor-knowledge' => [
                 'maxProcesses' => 3,
             ],
@@ -246,8 +266,11 @@ return [
             'supervisor-default' => [
                 'maxProcesses' => 3,
             ],
+            'supervisor-mail' => [
+                'maxProcesses' => 2,
+            ],
             'supervisor-knowledge' => [
-                'maxProcesses' => 1,
+                'maxProcesses' => 2,
             ],
         ],
     ],

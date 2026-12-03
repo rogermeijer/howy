@@ -100,15 +100,21 @@ class DocumentController extends Controller
     }
 
     /**
-     * Run the pipeline again for the newest version, e.g. after a failure.
+     * Run the pipeline again for the newest version, e.g. after a failure:
+     * what reads the same keeps its summary and facts. Asked to interpret it
+     * again, everything is read anew and replaces what was there.
      */
     public function reprocess(Request $request, Document $document, DocumentRuns $runs): RedirectResponse
     {
+        $afresh = $request->boolean('afresh');
+
         if ($document->latestVersion !== null) {
-            $runs->start($document->latestVersion, RunTrigger::Manual, by: $request->user());
+            $runs->start($document->latestVersion, RunTrigger::Manual, by: $request->user(), afresh: $afresh);
         }
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => __('Processing again.')]);
+        Inertia::flash('toast', ['type' => 'success', 'message' => $afresh
+            ? __('Interpreting again: its summaries and facts are written anew.')
+            : __('Processing again.')]);
 
         return back();
     }

@@ -39,7 +39,7 @@ abstract class MailRunJob implements ShouldQueue, TenantAware, WorksOnRun
     public function __construct(public int $runId)
     {
         $this->rememberTenant();
-        $this->onQueue((string) config('knowledge.queue'));
+        $this->onQueue((string) config('knowledge.mail_queue'));
     }
 
     /**

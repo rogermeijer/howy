@@ -33,7 +33,15 @@ trait FakesKnowledgeAi
 {
     protected function fakeKnowledgeAi(): void
     {
-        config(['ai.providers.openai.key' => 'test-key', 'knowledge.enrichment.mode' => 'sync']);
+        config([
+            'ai.providers.openai.key' => 'test-key',
+            'knowledge.enrichment.mode' => 'sync',
+            // One call after another through the faked agents; sending several
+            // together has its own test (AiGatewayManyTest).
+            'knowledge.llm.concurrency' => 1,
+            // Every section is asked about, however short: the tests' sections are.
+            'knowledge.enrichment.verbatim_max_tokens' => 0,
+        ]);
 
         Embeddings::fake(fn (EmbeddingsPrompt $prompt) => new EmbeddingsResponse(
             array_map(fn (string $text): array => $this->fakeVector($text, (int) $prompt->dimensions), $prompt->inputs),
@@ -114,7 +122,7 @@ trait FakesKnowledgeAi
 
         EntitySummarizer::fake(fn (): array => ['summary' => 'Overzicht.'])->preventStrayPrompts();
 
-        EntityLinker::fake(fn (): array => ['mentions' => [], 'document_about' => [], 'facts' => []])->preventStrayPrompts();
+        EntityLinker::fake(fn (): array => ['mentions' => [], 'document_about' => [], 'sections' => []])->preventStrayPrompts();
 
         TopicSummarizer::fake(fn (string $prompt): array => ['summary' => 'Overzicht: '.strtok(substr($prompt, 8), "\n")])->preventStrayPrompts();
     }

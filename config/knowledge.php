@@ -14,9 +14,12 @@ return [
     'disk' => env('KNOWLEDGE_DISK', 'knowledge'),
 
     /*
-    | Processing runs on its own queue so a large document never holds up mail.
+    | Processing runs on its own queue so a large document never holds up mail,
+    | and reading, answering and learning from a mail on another, so a mail
+    | never waits behind a document.
     */
     'queue' => env('KNOWLEDGE_QUEUE', 'knowledge'),
+    'mail_queue' => env('KNOWLEDGE_MAIL_QUEUE', 'mail'),
 
     'upload' => [
         'max_kilobytes' => (int) env('KNOWLEDGE_MAX_UPLOAD_KB', 51200),
@@ -32,6 +35,7 @@ return [
         'pdftohtml' => env('KNOWLEDGE_PDFTOHTML', 'pdftohtml'),
         'pdfinfo' => env('KNOWLEDGE_PDFINFO', 'pdfinfo'),
         'pdftoppm' => env('KNOWLEDGE_PDFTOPPM', 'pdftoppm'),
+        'tesseract' => env('KNOWLEDGE_TESSERACT', 'tesseract'),
         'qpdf' => env('KNOWLEDGE_QPDF', 'qpdf'),
         'pandoc' => env('KNOWLEDGE_PANDOC', 'pandoc'),
     ],
@@ -41,6 +45,13 @@ return [
         'scanned_page_min_chars' => 50,
         // Pages sent to the LLM fallback per request.
         'fallback_pages_per_request' => 20,
+        // "tesseract" reads scanned pages on our own machine first (pdftoppm
+        // and tesseract must be installed, with the languages below); only a
+        // page that does not come out as running text goes to the LLM.
+        'ocr' => env('KNOWLEDGE_OCR'),
+        'ocr_languages' => env('KNOWLEDGE_OCR_LANGUAGES', 'nld+eng'),
+        'ocr_min_chars' => 200,
+        'ocr_min_word_share' => 0.7,
         'timeout_seconds' => 300,
         // What an office file (a zip) may unpack to.
         'max_unpacked_megabytes' => 300,
@@ -51,6 +62,11 @@ return [
         'target_tokens' => 500,
         'max_tokens' => 800,
         'overlap_tokens' => 50,
+        // Context lines per chunk ("contextual retrieval"): "llm" asks a model
+        // for them, "off" leaves them out (the title and heading path are in
+        // the search index either way). Compare with `php artisan
+        // knowledge:eval` before turning them off.
+        'context_lines' => env('KNOWLEDGE_CONTEXT_LINES', 'llm'),
         // Chunks per context-line request; the whole document is the cached prefix.
         'context_group_size' => 16,
         // Above this, the context prompt uses the summary and neighbouring sections.
@@ -66,10 +82,33 @@ return [
 
     /*
     | The model per step. Each step can move to another model or provider on its
-    | own once the evaluation says so.
+    | own once the evaluation says so (php artisan knowledge:replay).
     */
     'llm' => [
         'provider' => env('KNOWLEDGE_LLM_PROVIDER', 'openai'),
+        // A step with a provider of its own, e.g. KNOWLEDGE_PROVIDER_CONTEXT=ollama
+        // with KNOWLEDGE_MODEL_CONTEXT set to a model that provider serves. See
+        // "Another provider for a step" in docs/knowledge-base.md.
+        'providers' => array_filter([
+            'extraction_fallback' => env('KNOWLEDGE_PROVIDER_EXTRACTION'),
+            'image_read' => env('KNOWLEDGE_PROVIDER_IMAGE_READ'),
+            'context' => env('KNOWLEDGE_PROVIDER_CONTEXT'),
+            'summary' => env('KNOWLEDGE_PROVIDER_SUMMARY'),
+            'topics' => env('KNOWLEDGE_PROVIDER_TOPICS'),
+            'topic_summary' => env('KNOWLEDGE_PROVIDER_TOPIC_SUMMARY'),
+            'mail_classify' => env('KNOWLEDGE_PROVIDER_MAIL_CLASSIFY'),
+            'mail_answer' => env('KNOWLEDGE_PROVIDER_MAIL_ANSWER'),
+            'mail_conflicts' => env('KNOWLEDGE_PROVIDER_MAIL_CONFLICTS'),
+            'fact_conflicts' => env('KNOWLEDGE_PROVIDER_FACT_CONFLICTS'),
+            'knowledge_profile' => env('KNOWLEDGE_PROVIDER_PROFILE'),
+            'document_fit' => env('KNOWLEDGE_PROVIDER_DOCUMENT_FIT'),
+            'entity_link' => env('KNOWLEDGE_PROVIDER_ENTITY_LINK'),
+            'entity_backfill' => env('KNOWLEDGE_PROVIDER_ENTITY_BACKFILL'),
+            'entity_summary' => env('KNOWLEDGE_PROVIDER_ENTITY_SUMMARY'),
+            'translate' => env('KNOWLEDGE_PROVIDER_TRANSLATE'),
+        ]),
+        // Providers on our own machines: no key to wait for.
+        'keyless_providers' => ['ollama'],
         'models' => [
             'extraction_fallback' => env('KNOWLEDGE_MODEL_EXTRACTION', 'gpt-6-luna'),
             // Images shared as documents: what they show and the text on them.
@@ -95,15 +134,56 @@ return [
             // What was written in another language, into the knowledge base's.
             'translate' => env('KNOWLEDGE_MODEL_TRANSLATE', 'gpt-6-luna'),
         ],
+        // Calls of one step that do not need each other's answer (a summary per
+        // section, a context line per group of chunks) go out this many at a
+        // time. 1 sends them one after another.
+        'concurrency' => (int) env('KNOWLEDGE_LLM_CONCURRENCY', 8),
+        // How long one call may take before it is given up and asked once more.
+        // The slowest that ever answered took 20 seconds; a connection that
+        // hangs should not hold a document for five minutes.
+        'timeout_seconds' => (int) env('KNOWLEDGE_LLM_TIMEOUT', 90),
+        // How much thinking an agent gets where the provider lets us say: low for
+        // the ones that only rewrite what they are given. One left out thinks as
+        // much as the provider sees fit. Change one only after
+        // `php artisan knowledge:replay` shows what it does to the outcome.
+        'effort' => [
+            'ContextLineWriter' => env('KNOWLEDGE_EFFORT_CONTEXT', 'low'),
+            'SectionEnricher' => env('KNOWLEDGE_EFFORT_SECTIONS', 'low'),
+            'SectionGroupEnricher' => env('KNOWLEDGE_EFFORT_SECTIONS', 'low'),
+            'EmailClassifier' => env('KNOWLEDGE_EFFORT_MAIL_CLASSIFY', 'low'),
+            'DocumentSummarizer' => env('KNOWLEDGE_EFFORT_DOCUMENT_SUMMARY', 'low'),
+            'TopicSummarizer' => env('KNOWLEDGE_EFFORT_TOPIC_SUMMARY', 'low'),
+            'EntitySummarizer' => env('KNOWLEDGE_EFFORT_ENTITY_SUMMARY', 'low'),
+            'KnowledgeTranslator' => env('KNOWLEDGE_EFFORT_TRANSLATE', 'low'),
+            'TopicAssigner' => env('KNOWLEDGE_EFFORT_TOPICS'),
+            'FactConflictChecker' => env('KNOWLEDGE_EFFORT_CONFLICTS'),
+            'EntityLinker' => env('KNOWLEDGE_EFFORT_ENTITY_LINK'),
+            'DocumentFitJudge' => env('KNOWLEDGE_EFFORT_DOCUMENT_FIT'),
+            'QuestionAnswerer' => env('KNOWLEDGE_EFFORT_MAIL_ANSWER'),
+        ],
+        // Prompt caching (see PromptCache): these models write a cache only
+        // where a request says so, instead of at the end of every request.
+        'prompt_cache' => [
+            'explicit' => (bool) env('KNOWLEDGE_PROMPT_CACHE_EXPLICIT', true),
+            'models' => '/^gpt-(5\\.[6-9]|[6-9])/',
+        ],
     ],
 
     /*
-    | Summaries and facts per section: "batch" sends them to the provider's
-    | batch API (half price, results within 24 hours, collected by
-    | knowledge:poll-batches); "sync" runs them right away, e.g. locally.
+    | Summaries and facts per section: "sync" asks for them right away, several
+    | at a time; "batch" sends them to the provider's batch API (half price,
+    | results within 24 hours, collected by knowledge:poll-batches). A document
+    | costs a few cents either way, so batch is for bulk only: with batch_from
+    | set, a version with at least that many sections to ask about goes to the
+    | batch API even in sync mode.
     */
     'enrichment' => [
-        'mode' => env('KNOWLEDGE_ENRICHMENT_MODE', 'batch'),
+        'mode' => env('KNOWLEDGE_ENRICHMENT_MODE', 'sync'),
+        'batch_from' => (int) env('KNOWLEDGE_ENRICHMENT_BATCH_FROM', 0),
+        // A section of at most this many tokens, in the language summaries are
+        // written in, is its own summary: nothing is asked for it, or facts
+        // only. 0 asks for a summary of every section.
+        'verbatim_max_tokens' => (int) env('KNOWLEDGE_ENRICHMENT_VERBATIM_TOKENS', 80),
     ],
 
     'search' => [
@@ -204,16 +284,16 @@ return [
         'ngram_max_words' => 4,
         // A proposed one whose name is this like an existing one is that one, as a guess.
         'similar_entity' => 0.85,
-        // The overview of one: how many facts, and how long to wait for more changes.
+        // The overview of one: how many facts, and how long to wait for more
+        // changes, so that what happens shortly after one another (a correction,
+        // then the document processed again) is written up once.
         'summary_max_facts' => 60,
-        'summary_delay_seconds' => 20,
+        'summary_delay_seconds' => (int) env('KNOWLEDGE_SUMMARY_DELAY', 180),
         // Finding what is known already: names per call, from where a match is
         // linked, and from where someone is asked.
         'backfill_group_size' => 40,
         'backfill_min_confidence' => 0.7,
         'backfill_ask_confidence' => 0.3,
-        // Facts of a document per call that says what they are about.
-        'link_group_size' => 60,
         // What a source mail tells of what its document is.
         'mail_context_chars' => 2000,
     ],
@@ -225,6 +305,9 @@ return [
         'dedupe_similarity' => 0.88,
         // A topic with more direct links than this gets a split proposal.
         'split_threshold' => 25,
+        // How long the overviews wait for more changes before they are rewritten:
+        // each is a call that reads the whole folder, and the profile follows.
+        'summary_delay_seconds' => (int) env('KNOWLEDGE_SUMMARY_DELAY', 180),
     ],
 
     /*
@@ -232,6 +315,8 @@ return [
     | at half. Update when the provider's prices change.
     */
     'pricing' => [
+        // cache_write: what a token written to the prompt cache costs; 1.25
+        // times the input price where it is left out.
         'gpt-6-luna' => ['input' => 0.10, 'cached_input' => 0.01, 'output' => 0.50],
         'gpt-5.4-mini' => ['input' => 0.75, 'cached_input' => 0.075, 'output' => 4.50],
         'text-embedding-3-large' => ['input' => 0.13, 'cached_input' => 0.13, 'output' => 0.0],

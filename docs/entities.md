@@ -71,8 +71,13 @@ facts never wait for a mention.
    names (n-grams; up to three letters only as written in capitals), abbreviations, what is known (the linked facts most
    like the text) and spelling (embedding, `EmbedEntities`). At most `candidates_per_type` of each kind.
 2. **The model** gets the kinds, the candidates with a few facts, and earlier answers (`EntityPrompt`): mail in
-   `EmailClassifier(entities: true)`, a document and its facts in `EntityLinker` (step `entity_link`, with what was
-   written along as the best evidence of a tie). Switched off, prompt and schema are as they always were.
+   `EmailClassifier(entities: true)`, a document in `EntityLinker` (step `entity_link`, with what was written along
+   as the best evidence of a tie). Switched off, prompt and schema are as they always were. A document is one request,
+   without its facts: it says whose document it is and names only the sections that are about someone else (or about
+   ourselves). A fact is about what its section is about, else what the document is about
+   (`DocumentEntities::recognise`); what it is really about instead is a person's to say (`KnowledgeCorrections`). A
+   published version processed again with nothing changed that the answer depends on (text, facts, mails, who is
+   known: `input_hash` on the step) is not asked about again.
 3. **`MentionReading`** holds the answer to what is known: only ids it was offered, no new one of a closed kind or by a
    known name, and certain only where something says who it is. An abbreviation is always a guess. A role or a blank in
    a document (Controller, opdrachtgever, "[name of customer]") is no name: the model marks it (`role`), it is called after

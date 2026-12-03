@@ -204,6 +204,9 @@ class LearnStatements
         // and so does what a statement corrects: neither is known.
         $passing = $this->passing($statements, $source);
 
+        // One call embeds them all, instead of one per statement as it is looked up.
+        $this->search->prepare(array_values($statements->pluck('statement')->all()));
+
         foreach ($statements->values() as $index => $statement) {
             $about = EntityScope::names($statement);
 

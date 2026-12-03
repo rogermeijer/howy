@@ -310,6 +310,69 @@ class FactSources
     }
 
     /**
+     * A version is processed again, and some of its sections no longer read
+     * as they did, or are read anew. What they stated is stated there no
+     * more; so is what the version states in no section at all, left behind
+     * by an earlier run. A fact stated elsewhere too stays, cited from there;
+     * one stated only here expires, its sources kept as history. What was
+     * only proposed goes: it is proposed again from what is read now. What a
+     * person set aside stays set aside.
+     *
+     * @param  list<int>  $sectionIds
+     * @return array{expired: int, kept: int, removed: int}
+     */
+    public function vacate(DocumentVersion $version, array $sectionIds): array
+    {
+        $there = fn ($query) => $query
+            ->where('document_version_id', $version->id)
+            ->where(fn ($query) => $query->whereIn('section_id', $sectionIds)->orWhereNull('section_id'));
+
+        $facts = KnowledgeFact::query()
+            ->with('sources')
+            ->whereNot('status', FactStatus::Expired)
+            ->where(fn ($query) => $query->where($there)->orWhereHas('sources', $there))
+            ->get();
+
+        $counts = ['expired' => 0, 'kept' => 0, 'removed' => 0];
+        $gone = fn (?int $versionId, ?int $sectionId): bool => $versionId === $version->id && ($sectionId === null || in_array($sectionId, $sectionIds, true));
+
+        foreach ($facts as $fact) {
+            $primary = $gone($fact->document_version_id, $fact->section_id);
+
+            if ($fact->status === FactStatus::Proposed) {
+                if ($primary) {
+                    $this->forget($fact);
+                    $counts['removed']++;
+                }
+
+                continue;
+            }
+
+            [$here, $other] = $fact->sources->partition(fn (KnowledgeFactSource $source): bool => $gone($source->document_version_id, $source->section_id));
+            $elsewhere = $other->filter(fn (KnowledgeFactSource $source): bool => $source->isLive())->values();
+
+            if ($elsewhere->isNotEmpty()) {
+                KnowledgeFactSource::query()->whereKey($here->modelKeys())->delete();
+
+                if ($primary) {
+                    $this->promote($fact, $elsewhere->first());
+                }
+
+                $counts['kept']++;
+
+                continue;
+            }
+
+            if (in_array($fact->status, self::LIVE, true)) {
+                $fact->update(['status' => FactStatus::Expired, 'valid_until' => now()->toDateString()]);
+                $counts['expired']++;
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
      * Cite a fact from another of its sources.
      */
     public function promote(KnowledgeFact $fact, KnowledgeFactSource $source): void

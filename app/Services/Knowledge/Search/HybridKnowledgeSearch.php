@@ -381,6 +381,33 @@ class HybridKnowledgeSearch implements KnowledgeSearch
             ->whereIn('topic_id', KnowledgeTopic::query()->subtreeOf($topic)->select('id')));
     }
 
+    public function prepare(array $texts): void
+    {
+        if (! $this->ai->enabled()) {
+            return;
+        }
+
+        $new = array_values(array_unique(array_filter($texts, fn (string $text): bool => trim($text) !== '' && ! Cache::has($this->vectorKey($text)))));
+
+        if (count($new) < 2) {
+            return;
+        }
+
+        try {
+            foreach ($this->ai->embed($new, 'search') as $index => $vector) {
+                Cache::put($this->vectorKey($new[$index]), $vector, now()->addHours((int) config('knowledge.search.query_embedding_cache_hours')));
+            }
+        } catch (Throwable $e) {
+            // Each search asks for its own, or answers from full text.
+            report($e);
+        }
+    }
+
+    private function vectorKey(string $text): string
+    {
+        return 'knowledge:query-vector:'.Tenancy::id().':'.sha1(config('knowledge.embeddings.model').'|'.config('knowledge.embeddings.dimensions').'|'.$text);
+    }
+
     /**
      * The question's embedding, cached briefly: the same question is often
      * asked again (and evaluated) without paying for it twice.
@@ -393,7 +420,7 @@ class HybridKnowledgeSearch implements KnowledgeSearch
             return null;
         }
 
-        $key = 'knowledge:query-vector:'.Tenancy::id().':'.sha1(config('knowledge.embeddings.model').'|'.config('knowledge.embeddings.dimensions').'|'.$text);
+        $key = $this->vectorKey($text);
 
         try {
             /** @var list<float> $vector */

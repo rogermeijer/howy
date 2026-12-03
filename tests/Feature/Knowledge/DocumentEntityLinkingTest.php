@@ -11,6 +11,7 @@ use App\Enums\SenderAccess;
 use App\Enums\SourceKind;
 use App\Facades\Tenancy;
 use App\Models\Account;
+use App\Models\AiUsageRecord;
 use App\Models\Document;
 use App\Models\DocumentSource;
 use App\Models\DocumentVersion;
@@ -106,6 +107,75 @@ class DocumentEntityLinkingTest extends TestCase
 
         EntityLinker::assertNeverPrompted();
         Tenancy::for($this->account, fn () => $this->assertFalse($this->version()->currentRun?->steps->contains('step', RunStepType::Entities)));
+    }
+
+    public function test_it_is_asked_once_and_its_facts_follow_the_document(): void
+    {
+        $this->says([$this->mention(['id' => 'M1', 'text' => 'Acme B.V.', 'type' => 'T1', 'is' => 'existing', 'entity' => 'K1', 'certain' => true])], ['M1']);
+
+        $page = $this->checkPage($this->admin, $this->runOf($this->upload('Contract Acme B.V.')));
+
+        // Not a line of the request, or of the answer, per fact.
+        EntityLinker::assertPrompted(fn (AgentPrompt $prompt): bool => ! str_contains($prompt->prompt, self::SICK) && str_contains($prompt->prompt, '- [S0] '));
+        $this->assertSame(1, Tenancy::for($this->account, fn () => AiUsageRecord::query()->where('step', 'entity_link')->count()));
+
+        $rows = collect($page['documents'][0]['groups'])->flatMap(fn (array $group): array => $group['facts']);
+        $this->assertSame(['Acme B.V.', 'Acme B.V.'], $rows->map(fn (array $row): ?string => $row['about'][0]['name'] ?? null)->all());
+    }
+
+    public function test_a_section_about_someone_else_takes_its_facts_along(): void
+    {
+        Tenancy::for($this->account, fn () => app(EntityCatalog::class)->create($this->client, 'Nachtwerk B.V.'));
+
+        $mentions = [
+            $this->mention(['id' => 'M1', 'text' => 'Acme B.V.', 'type' => 'T1', 'is' => 'existing', 'entity' => 'K1', 'certain' => true]),
+            $this->mention(['id' => 'M2', 'text' => 'Nachtwerk B.V.', 'type' => 'T1', 'is' => 'existing', 'entity' => 'K2', 'certain' => true]),
+        ];
+        EntityLinker::fake(function (string $prompt) use ($mentions): array {
+            preg_match('/- \[(S\d+)\] [^\n]*3 Ziekmelding/', $prompt, $sick);
+            preg_match('/- \[(S\d+)\] [^\n]*2\.1 Vakantiedagen/', $prompt, $leave);
+
+            return ['mentions' => $mentions, 'document_about' => ['M1'], 'sections' => [
+                ['id' => $sick[1], 'about' => ['M2']],
+                // How we ourselves always work.
+                ['id' => $leave[1], 'about' => []],
+                ['id' => 'S999', 'about' => ['M2']],
+            ]];
+        })->preventStrayPrompts();
+
+        $page = $this->checkPage($this->admin, $this->runOf($this->upload('Contract Acme B.V. en Nachtwerk B.V.')));
+
+        $about = collect($page['documents'][0]['groups'])->flatMap(fn (array $group): array => $group['facts'])
+            ->mapWithKeys(fn (array $row): array => [$row['statement'] => array_column($row['about'], 'name')]);
+
+        $this->assertSame(['Acme B.V.'], array_column($page['documents'][0]['about'], 'name'));
+        $this->assertSame(['Nachtwerk B.V.'], $about[self::SICK]);
+        $this->assertSame([], $about[self::LEAVE]);
+    }
+
+    public function test_published_and_processed_again_with_nothing_changed_it_is_not_asked_again(): void
+    {
+        $this->says([$this->mention(['id' => 'M1', 'text' => 'Acme B.V.', 'type' => 'T1', 'is' => 'existing', 'entity' => 'K1', 'certain' => true])], ['M1']);
+        $document = $this->upload('Contract Acme B.V.');
+        $this->approveOnPage($this->admin, $this->runOf($document))->assertSessionHasNoErrors();
+
+        $asked = fn (): int => Tenancy::for($this->account, fn () => AiUsageRecord::query()->where('step', 'entity_link')->count());
+        $links = fn (): array => Tenancy::for($this->account, fn () => EntityLink::query()->orderBy('id')->pluck('id')->all());
+
+        // The first time as a published version it is looked at; after that it stands.
+        $this->actingAs($this->admin)->post(route('knowledge.documents.reprocess', $document))->assertSessionHasNoErrors();
+        $this->assertSame(2, $asked());
+        $before = $links();
+
+        $this->actingAs($this->admin)->post(route('knowledge.documents.reprocess', $document))->assertSessionHasNoErrors();
+        $this->assertSame(2, $asked());
+        $this->assertSame($before, $links());
+        Tenancy::for($this->account, fn () => $this->assertArrayHasKey('reason', $this->version()->currentRun->steps->firstWhere('step', RunStepType::Entities)->meta));
+
+        // Someone new it could be about: asked again.
+        Tenancy::for($this->account, fn () => app(EntityCatalog::class)->create($this->client, 'Contract B.V.'));
+        $this->actingAs($this->admin)->post(route('knowledge.documents.reprocess', $document))->assertSessionHasNoErrors();
+        $this->assertSame(3, $asked());
     }
 
     public function test_what_its_facts_are_about_decides_what_they_are_held_against(): void
@@ -356,18 +426,22 @@ class DocumentEntityLinkingTest extends TestCase
     }
 
     /**
-     * What the model says of the document: the same for each of its facts.
+     * What the model says of the document, and of its sections when those
+     * are about something else: its facts follow.
      *
      * @param  list<array<string, mixed>>  $mentions
      * @param  list<string>  $document
-     * @param  list<string>  $facts
+     * @param  list<string>|null  $facts
      */
-    private function says(array $mentions, array $document, array $facts): void
+    private function says(array $mentions, array $document, ?array $facts = null): void
     {
         EntityLinker::fake(function (string $prompt) use ($mentions, $document, $facts): array {
-            preg_match_all('/<fact id="(F\d+)">/', $prompt, $ids);
+            preg_match_all('/^- \[(S\d+)\]/m', $prompt, $ids);
 
-            return ['mentions' => $mentions, 'document_about' => $document, 'facts' => array_map(fn (string $id): array => ['id' => $id, 'about' => $facts], $ids[1])];
+            // Facts follow their section: about something else than the document, every section is.
+            return ['mentions' => $mentions, 'document_about' => $document, 'sections' => $facts === null || $facts === $document
+                ? []
+                : array_map(fn (string $id): array => ['id' => $id, 'about' => $facts], $ids[1])];
         })->preventStrayPrompts();
     }
 

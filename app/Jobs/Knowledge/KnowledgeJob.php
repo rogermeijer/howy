@@ -45,11 +45,24 @@ abstract class KnowledgeJob implements ShouldQueue, TenantAware, WorksOnRun
     /** Not promoted: jobs queued before runs existed carry none. */
     public ?int $runId = null;
 
+    /**
+     * Read anew on purpose: what the version had makes way, instead of being
+     * kept where it reads the same (SectionReuse). Not promoted either.
+     */
+    public bool $afresh = false;
+
     public function __construct(public int $versionId, ?int $runId = null)
     {
         $this->runId = $runId;
         $this->rememberTenant();
         $this->onQueue((string) config('knowledge.queue'));
+    }
+
+    public function afresh(bool $afresh = true): static
+    {
+        $this->afresh = $afresh;
+
+        return $this;
     }
 
     /**

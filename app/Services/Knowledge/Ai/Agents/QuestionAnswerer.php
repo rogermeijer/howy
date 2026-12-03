@@ -2,9 +2,11 @@
 
 namespace App\Services\Knowledge\Ai\Agents;
 
+use App\Services\Knowledge\Ai\Agents\Concerns\ThinksAsConfigured;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Attributes\Strict;
 use Laravel\Ai\Contracts\Agent;
+use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasStructuredOutput;
 use Laravel\Ai\Promptable;
 
@@ -14,9 +16,10 @@ use Laravel\Ai\Promptable;
  * That gap is what the people in the conversation can fill in.
  */
 #[Strict]
-class QuestionAnswerer implements Agent, HasStructuredOutput
+class QuestionAnswerer implements Agent, HasProviderOptions, HasStructuredOutput
 {
     use Promptable;
+    use ThinksAsConfigured;
 
     /**
      * @param  bool  $entities  the question or a source is about one client or project
