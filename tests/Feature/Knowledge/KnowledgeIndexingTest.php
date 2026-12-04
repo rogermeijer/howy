@@ -13,6 +13,7 @@ use App\Models\KnowledgeChunk;
 use App\Models\RunStep;
 use App\Models\User;
 use App\Services\Knowledge\Ai\Agents\ContextLineWriter;
+use App\Services\Knowledge\Ai\PromptCache;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Process;
@@ -81,9 +82,11 @@ class KnowledgeIndexingTest extends TestCase
         Embeddings::assertGenerated(fn (EmbeddingsPrompt $prompt) => $prompt->dimensions === 1024
             && $prompt->contains("Personeelshandboek Noordkade › 3 Ziekmelding\nContext voor fragment"));
 
-        // The whole document is the prefix of every context request.
+        // The whole document is the prefix of every context request, and
+        // after it the request says which language the lines are written in.
         ContextLineWriter::assertPrompted(fn ($prompt) => str_starts_with($prompt->prompt, '<document title=')
-            && str_contains($prompt->prompt, 'Een ziekmelding per e-mail of WhatsApp is niet voldoende.'));
+            && str_contains($prompt->prompt, 'Een ziekmelding per e-mail of WhatsApp is niet voldoende.')
+            && str_contains($prompt->prompt, "</document>\n\n".PromptCache::MARK."Write in: Nederlands (nl)\n\n<fragments>"));
     }
 
     public function test_a_new_version_takes_over_search_and_only_new_chunks_are_paid_for(): void

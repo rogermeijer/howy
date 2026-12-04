@@ -37,7 +37,8 @@ class ContextLineWriter implements Agent, HasProviderOptions, HasStructuredOutpu
         write one or two short sentences that say where in the document the fragment sits and
         what it is about, using the document's own terms (names, rules, numbers) so it can be
         found by search. Do not repeat the fragment, do not judge it, do not add facts that are
-        not in the document. Write in the language of the document.
+        not in the document. Write in the language the request names, which is the document's
+        own: never in another one, whatever the fragments make you think of.
 
         Return one entry per fragment, with the fragment's id exactly as given.
         TEXT;

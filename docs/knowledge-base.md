@@ -1,7 +1,7 @@
 # Knowledge base
 
 Documents — uploaded, or shared as mail attachments — become a searchable, source-traceable knowledge base per
-account: sections, chunks with context lines and embeddings, summaries, atomic facts and a folder tree. Mail adds
+account: sections, chunks with context lines and embeddings, summaries, facts and a folder tree. Mail adds
 statements, and history too long to read as a mail is filed as a document too. Nothing is searched until an
 administrator approves it, and nothing is read twice. The design and its trade-offs are in
 [`plan-kennisbank.md`](plan-kennisbank.md) (Dutch); this page is how it works and how to run it.
@@ -33,6 +33,19 @@ tab).
 A failing AI step never makes a document unfindable: context lines and embeddings give up after the last
 attempt and the chain continues; once a version is embedded, a later failure leaves it usable (searchable when it is
 published, reviewable when not) with the error on its run.
+
+**What one fact is** (`SectionEnricher`): one thing said of one subject, that someone would look up or that could
+change while the rest stays. A rule goes with its conditions and exceptions, a list is one fact that names every item,
+a table row one fact that says all the row says; a new fact starts where another party gets the duty or another
+matter begins. Asked to split every "and", the model made a fact of each cell and each list item: 26 from a table of
+eight departments, some 3,200 from six documents, each one embedded, held against what is known and put before a
+person. Measured on a handbook and a contract (twice each): 685 facts became about 380 and 299 about 160, with every
+number the finer facts held still there and more of the source text covered by quotes (94% against 88%). The calls
+themselves get little faster (a fifth less output); what follows them has half as much to do. Facts made before
+stay as fine as they are until their document is interpreted again.
+
+A context line is written in the document's own language, and the request says which (`Write in: …`): left to
+tell from the text, a model once wrote a group of an English contract's lines in Spanish.
 
 **Processing again** (`DocumentRuns::start()`) is a new run that pays only for what was not there yet. The sections
 are built anew, and one that reads the same as before (same `content_hash`) keeps its summary, its folders and its

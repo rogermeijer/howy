@@ -149,7 +149,6 @@ return [
         'effort' => [
             'ContextLineWriter' => env('KNOWLEDGE_EFFORT_CONTEXT', 'low'),
             'SectionEnricher' => env('KNOWLEDGE_EFFORT_SECTIONS', 'low'),
-            'SectionGroupEnricher' => env('KNOWLEDGE_EFFORT_SECTIONS', 'low'),
             'EmailClassifier' => env('KNOWLEDGE_EFFORT_MAIL_CLASSIFY', 'low'),
             'DocumentSummarizer' => env('KNOWLEDGE_EFFORT_DOCUMENT_SUMMARY', 'low'),
             'TopicSummarizer' => env('KNOWLEDGE_EFFORT_TOPIC_SUMMARY', 'low'),

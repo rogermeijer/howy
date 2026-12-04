@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Knowledge;
 
+use App\Enums\Locale;
 use App\Enums\RunStepType;
 use App\Models\DocumentVersion;
 use App\Models\KnowledgeChunk;
@@ -75,7 +76,7 @@ class ContextualizeChunks extends KnowledgeJob
 
             foreach ($chunks->chunk((int) config('knowledge.chunking.context_group_size')) as $index => $group) {
                 $groups['group:'.$index] = $group;
-                $requests[] = new BatchRequest('group:'.$index, $agent, $document.$this->fragments($group), 'context');
+                $requests[] = new BatchRequest('group:'.$index, $agent, $document.$this->fragments($group, $version->document->language), 'context');
             }
 
             // Every request starts with the document: the first one writes it
@@ -140,11 +141,15 @@ class ContextualizeChunks extends KnowledgeJob
     }
 
     /**
+     * The fragments, after the language their lines are written in: the
+     * document's own, said outright. Left to guess it, a model once wrote a
+     * third of an English contract's lines in Spanish.
+     *
      * @param  Collection<int, KnowledgeChunk>  $group
      */
-    private function fragments(Collection $group): string
+    private function fragments(Collection $group, Locale $language): string
     {
-        return "<fragments>\n".$group->map(fn (KnowledgeChunk $chunk): string => "<fragment id=\"{$chunk->id}\" section=\"".e($chunk->section->heading_path ?? '')."\">\n{$chunk->content}\n</fragment>")
+        return "Write in: {$language->label()} ({$language->value})\n\n<fragments>\n".$group->map(fn (KnowledgeChunk $chunk): string => "<fragment id=\"{$chunk->id}\" section=\"".e($chunk->section->heading_path ?? '')."\">\n{$chunk->content}\n</fragment>")
             ->implode("\n")."\n</fragments>";
     }
 }
