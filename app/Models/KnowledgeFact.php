@@ -22,7 +22,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
 
 /**
- * An atomic claim taken from a core document ("employees get 25 days of leave").
+ * A claim taken from a core document ("employees get 25 days of leave").
  * Incoming mails will be checked against these for conflicts.
  *
  * @property int $id

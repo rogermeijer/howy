@@ -3,7 +3,7 @@
 namespace App\Enums;
 
 /**
- * The standing of an atomic claim. Core facts come from core documents and are
+ * The standing of a claim. Core facts come from core documents and are
  * what incoming mails get checked against; expired facts are kept for history.
  */
 enum FactStatus: string
